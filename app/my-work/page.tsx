@@ -1,0 +1,1180 @@
+'use client';
+
+import React, { useEffect, useState, useMemo } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { supabase } from '../../src/utils/supabase';
+
+const TIME_SLOTS = [
+  { id: 'รอบเช้า 1', label: 'รอบเช้า 1', time: '09:00 - 10:30' },
+  { id: 'รอบสาย 2', label: 'รอบสาย 2', time: '11:00 - 12:30' },
+  { id: 'รอบบ่าย 3', label: 'รอบบ่าย 3', time: '13:30 - 15:00' },
+  { id: 'รอบเย็น 4', label: 'รอบเย็น 4', time: '15:30 - 17:00' },
+  { id: 'รอบค่ำ 5', label: 'รอบค่ำ 5', time: '17:30 - 19:00' },
+];
+
+const DASHBOARD_ROLES = new Set(['superadmin', 'admin', 'bhubadmin', 'bhub']);
+
+interface Appointment {
+  id: string;
+  project_name: string;
+  room_no: string;
+  date: string;
+  time_slot?: string;
+  time?: string;
+  case_type: string;
+  agent_name?: string;
+  ag_pc?: string | null;
+  ag_fo?: string | null;
+  field_officer?: string | null;
+  assign_status?: string | null;
+  doc_status?: string;
+  status?: string;
+  notes?: string;
+}
+
+interface FieldAvailability {
+  id: string;
+  date: string;
+  officer_name?: string;
+  user_name?: string;
+  name?: string;
+  zone?: string;
+  zones?: string;
+  time_slot?: string;
+  time_slots?: string[];
+  status?: string;
+}
+
+interface UserProfile {
+  id: string;
+  name: string;
+  full_name?: string | null;
+  email_prefix?: string;
+  previous_names?: string[];
+  role: string;
+}
+
+function extractAdminAssignee(rawNotes?: string | null): string {
+  if (!rawNotes) return '';
+  const match = rawNotes.match(/\[ธุรการรับงาน:\s*([^\]]+)\]/);
+  return match ? match[1].trim() : '';
+}
+
+function cleanAgTagFromText(raw?: string | null): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\[AG\(PC\):[^\]]*\]/gi, '')
+    .replace(/\[ธุรการรับงาน:\s*[^\]]*\]/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function parseNotesAndHistory(rawNotes?: string | null): {
+  baseNote: string;
+  historyItems: string[];
+} {
+  const cleaned = cleanAgTagFromText(rawNotes);
+  if (!cleaned) return { baseNote: '', historyItems: [] };
+
+  const bracketMatches = cleaned.match(/\[[^\]]+\]/g) || [];
+  const historyItems = bracketMatches
+    .map((b) => b.slice(1, -1).trim())
+    .filter(Boolean);
+
+  const baseNote = cleaned.replace(/\[[^\]]+\]/g, '').trim();
+  return { baseNote, historyItems };
+}
+
+export default function AgentDashboardPage() {
+  const router = useRouter();
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'WAITING' | 'IN_PROGRESS' | 'DONE'>('ALL');
+  const [searchTerm, setSearchTerm] = useState('');
+
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [editNameInput, setEditNameInput] = useState('');
+  const [savingName, setSavingName] = useState(false);
+
+  const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(null);
+  const [newDate, setNewDate] = useState<string>('');
+  const [newSlot, setNewSlot] = useState<string>('09:00 - 10:30');
+  const [rescheduleReason, setRescheduleReason] = useState<string>('');
+  const [dateAvailabilities, setDateAvailabilities] = useState<FieldAvailability[]>([]);
+  const [loadingAvail, setLoadingAvail] = useState<boolean>(false);
+  const [savingReschedule, setSavingReschedule] = useState<boolean>(false);
+
+  const [cancelTarget, setCancelTarget] = useState<Appointment | null>(null);
+  const [cancelReason, setCancelReason] = useState<string>('');
+  const [savingCancel, setSavingCancel] = useState<boolean>(false);
+
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    loadAgentDashboard();
+  }, []);
+
+  useEffect(() => {
+    if (rescheduleTarget && newDate) {
+      fetchAvailabilityForDate(newDate);
+    }
+  }, [rescheduleTarget, newDate]);
+
+  function showToast(type: 'success' | 'error', text: string) {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 4000);
+  }
+
+  function getStoredAliases(userId: string): string[] {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem(`bhub_aliases_${userId}`);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveStoredAliases(userId: string, aliases: string[]) {
+    if (typeof window === 'undefined') return;
+    try {
+      localStorage.setItem(`bhub_aliases_${userId}`, JSON.stringify(aliases));
+    } catch {
+      // ignore
+    }
+  }
+
+  async function loadAgentDashboard() {
+    setLoading(true);
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        router.replace('/login');
+        return;
+      }
+
+      const { data: profile } = await supabase
+        .from('users')
+        .select('id, name, full_name, role')
+        .eq('id', user.id)
+        .single();
+
+      const emailPrefix = user.email?.split('@')[0] || '';
+      const metaFullName = user.user_metadata?.full_name || '';
+      const metaName = user.user_metadata?.name || '';
+      const metaPrevNames: string[] = Array.isArray(user.user_metadata?.previous_names)
+        ? user.user_metadata.previous_names
+        : [];
+      const localAliases = getStoredAliases(user.id);
+
+      const primaryName =
+        profile?.full_name ||
+        profile?.name ||
+        metaFullName ||
+        metaName ||
+        emailPrefix ||
+        'AG';
+
+      const allAliases = Array.from(
+        new Set(
+          [
+            profile?.name,
+            profile?.full_name,
+            metaName,
+            metaFullName,
+            emailPrefix,
+            ...metaPrevNames,
+            ...localAliases,
+          ]
+            .filter(Boolean)
+            .map((s) => String(s).trim())
+            .filter((s) => s.length > 0)
+        )
+      );
+
+      saveStoredAliases(user.id, allAliases);
+
+      const resolvedUser: UserProfile = {
+        id: user.id,
+        name: profile?.name || metaName || primaryName,
+        full_name: profile?.full_name || metaFullName || primaryName,
+        email_prefix: emailPrefix,
+        previous_names: allAliases,
+        role: profile?.role || 'agent',
+      };
+
+      setCurrentUser(resolvedUser);
+      setEditNameInput(resolvedUser.full_name || resolvedUser.name || '');
+
+      const { data: apptData } = await supabase
+        .from('appointments')
+        .select('*')
+        .order('date', { ascending: true });
+
+      if (apptData) {
+        setAppointments(apptData);
+      }
+    } catch (err) {
+      console.error('Error loading AG dashboard:', err);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function fetchAvailabilityForDate(targetDate: string) {
+    setLoadingAvail(true);
+    try {
+      const { data } = await supabase
+        .from('field_availability')
+        .select('*')
+        .eq('date', targetDate);
+
+      setDateAvailabilities(data || []);
+    } catch {
+      setDateAvailabilities([]);
+    } finally {
+      setLoadingAvail(false);
+    }
+  }
+
+  function openRescheduleModal(job: Appointment) {
+    setRescheduleTarget(job);
+    setNewDate(job.date || '');
+    setNewSlot(job.time_slot || job.time || '09:00 - 10:30');
+    setRescheduleReason('');
+  }
+
+  function openCancelModal(job: Appointment) {
+    setCancelTarget(job);
+    setCancelReason('');
+  }
+
+  const matchingRescheduleAvail = useMemo(() => {
+    return dateAvailabilities.filter((item) => {
+      const slot = (item.time_slot || 'ทั้งวัน').trim();
+      if (!slot || slot === 'ทั้งวัน') return true;
+      if (slot === newSlot) return true;
+      if (Array.isArray(item.time_slots) && item.time_slots.includes(newSlot)) {
+        return true;
+      }
+      return false;
+    });
+  }, [dateAvailabilities, newSlot]);
+
+  async function handleConfirmReschedule(e: React.FormEvent) {
+    e.preventDefault();
+    if (!rescheduleTarget || !newDate || !newSlot) return;
+
+    setSavingReschedule(true);
+    try {
+      const oldDateStr = formatDisplayDate(rescheduleTarget.date);
+      const oldSlotStr = rescheduleTarget.time_slot || rescheduleTarget.time || '-';
+      const newDateStr = formatDisplayDate(newDate);
+
+      const historyEntry = `[เลื่อนนัดจาก ${oldDateStr} (${oldSlotStr}) → ${newDateStr} (${newSlot})${
+        rescheduleReason.trim() ? ` • เหตุผล: ${rescheduleReason.trim()}` : ''
+      }]`;
+
+      const existingAdmin = extractAdminAssignee(rescheduleTarget.notes);
+      const cleanedExistingNotes = cleanAgTagFromText(rescheduleTarget.notes);
+      const updatedNotes = [
+        cleanedExistingNotes,
+        existingAdmin ? `[ธุรการรับงาน: ${existingAdmin}]` : '',
+        historyEntry,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const updatePayload = {
+        date: newDate,
+        time: newSlot,
+        time_slot: newSlot,
+        field_officer: null,
+        assign_status: 'รอรับงาน',
+        status: 'รอดำเนินการ',
+        notes: updatedNotes,
+      };
+
+      const { error } = await supabase
+        .from('appointments')
+        .update(updatePayload)
+        .eq('id', rescheduleTarget.id);
+
+      if (error) throw error;
+
+      setAppointments((prev) =>
+        prev.map((a) =>
+          a.id === rescheduleTarget.id ? { ...a, ...updatePayload } : a
+        )
+      );
+
+      try {
+        await fetch('/api/line-notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'RESCHEDULE_BOOKING',
+            project_name: rescheduleTarget.project_name,
+            room_no: rescheduleTarget.room_no,
+            old_date: rescheduleTarget.date,
+            old_slot: oldSlotStr,
+            ...updatePayload,
+          }),
+        });
+      } catch {
+        // ข้ามหากยังไม่ได้เปิดใช้งาน LINE API
+      }
+
+      showToast(
+        'success',
+        `เลื่อนนัด ${rescheduleTarget.project_name} ห้อง ${rescheduleTarget.room_no} และเปิดคิวหาคนว่างใหม่แล้ว`
+      );
+      setRescheduleTarget(null);
+    } catch (err: any) {
+      showToast('error', err?.message || 'เลื่อนนัดไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setSavingReschedule(false);
+    }
+  }
+
+  async function handleConfirmCancel(e: React.FormEvent) {
+    e.preventDefault();
+    if (!cancelTarget) return;
+
+    setSavingCancel(true);
+    try {
+      const actorName = currentUser?.full_name || currentUser?.name || 'AG';
+      const cancelEntry = `[ยกเลิกเคสโดย ${actorName}${
+        cancelReason.trim() ? ` • เหตุผล: ${cancelReason.trim()}` : ''
+      }]`;
+
+      const existingAdmin = extractAdminAssignee(cancelTarget.notes);
+      const cleanedExistingNotes = cleanAgTagFromText(cancelTarget.notes);
+      const updatedNotes = [
+        cleanedExistingNotes,
+        existingAdmin ? `[ธุรการรับงาน: ${existingAdmin}]` : '',
+        cancelEntry,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const updatePayload = {
+        status: 'ยกเลิก',
+        assign_status: 'ยกเลิก',
+        field_officer: null,
+        notes: updatedNotes,
+      };
+
+      const { error } = await supabase
+        .from('appointments')
+        .update(updatePayload)
+        .eq('id', cancelTarget.id);
+
+      if (error) throw error;
+
+      await supabase
+        .from('task_queue')
+        .update({ status: 'cancelled' })
+        .eq('appointment_id', cancelTarget.id);
+
+      setAppointments((prev) =>
+        prev.map((a) =>
+          a.id === cancelTarget.id ? { ...a, ...updatePayload } : a
+        )
+      );
+
+      try {
+        await fetch('/api/line-notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'CANCEL_BOOKING',
+            project_name: cancelTarget.project_name,
+            room_no: cancelTarget.room_no,
+            date: cancelTarget.date,
+            time_slot: cancelTarget.time_slot || cancelTarget.time,
+            cancelled_by: actorName,
+            reason: cancelReason.trim(),
+          }),
+        });
+      } catch {
+        // ข้ามหากยังไม่ได้เปิดใช้งาน LINE API
+      }
+
+      showToast(
+        'success',
+        `ยกเลิกคิว ${cancelTarget.project_name} ห้อง ${cancelTarget.room_no} เรียบร้อยแล้ว`
+      );
+      setCancelTarget(null);
+    } catch (err: any) {
+      showToast('error', err?.message || 'ยกเลิกเคสไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setSavingCancel(false);
+    }
+  }
+
+  async function handleSaveMyName(e: React.FormEvent) {
+    e.preventDefault();
+    if (!currentUser) return;
+
+    const trimmed = editNameInput.trim();
+    if (!trimmed) return;
+
+    setSavingName(true);
+    try {
+      const oldNames = Array.from(
+        new Set(
+          [
+            currentUser.name,
+            currentUser.full_name,
+            ...(currentUser.previous_names || []),
+          ]
+            .filter(Boolean)
+            .map((s) => String(s).trim())
+            .filter((s) => s.length > 0)
+        )
+      );
+
+      const updatedAliases = Array.from(new Set([...oldNames, trimmed]));
+
+      const { error } = await supabase
+        .from('users')
+        .update({ name: trimmed, full_name: trimmed })
+        .eq('id', currentUser.id);
+
+      if (error) throw error;
+
+      await supabase.auth.updateUser({
+        data: {
+          name: trimmed,
+          full_name: trimmed,
+          previous_names: updatedAliases,
+        },
+      });
+      saveStoredAliases(currentUser.id, updatedAliases);
+
+      const lowerOldSet = new Set(oldNames.map((n) => n.toLowerCase()));
+      const jobsToSync = appointments.filter((item) => {
+        const ag = String(item.agent_name || '').trim().toLowerCase();
+        const pc = String(item.ag_pc || '').trim().toLowerCase();
+        const fo = String(item.ag_fo || '').trim().toLowerCase();
+        return lowerOldSet.has(ag) || lowerOldSet.has(pc) || lowerOldSet.has(fo);
+      });
+
+      for (const job of jobsToSync) {
+        const patch: Record<string, string> = {};
+        if (lowerOldSet.has(String(job.agent_name || '').trim().toLowerCase())) {
+          patch.agent_name = trimmed;
+        }
+        if (lowerOldSet.has(String(job.ag_pc || '').trim().toLowerCase())) {
+          patch.ag_pc = trimmed;
+        }
+        if (lowerOldSet.has(String(job.ag_fo || '').trim().toLowerCase())) {
+          patch.ag_fo = trimmed;
+        }
+
+        if (Object.keys(patch).length > 0) {
+          await supabase.from('appointments').update(patch).eq('id', job.id);
+        }
+      }
+
+      if (jobsToSync.length > 0) {
+        setAppointments((prev) =>
+          prev.map((item) => {
+            const ag = String(item.agent_name || '').trim().toLowerCase();
+            const pc = String(item.ag_pc || '').trim().toLowerCase();
+            const fo = String(item.ag_fo || '').trim().toLowerCase();
+            return {
+              ...item,
+              agent_name: lowerOldSet.has(ag) ? trimmed : item.agent_name,
+              ag_pc: lowerOldSet.has(pc) ? trimmed : item.ag_pc,
+              ag_fo: lowerOldSet.has(fo) ? trimmed : item.ag_fo,
+            };
+          })
+        );
+      }
+
+      setCurrentUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              name: trimmed,
+              full_name: trimmed,
+              previous_names: updatedAliases,
+            }
+          : prev
+      );
+      setIsEditingName(false);
+      showToast('success', `เปลี่ยนชื่อเป็น "${trimmed}" และซิงก์ข้อมูลคิวเดิมเรียบร้อยแล้ว`);
+    } catch (err: any) {
+      showToast('error', err?.message || 'บันทึกชื่อไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setSavingName(false);
+    }
+  }
+
+  async function handleLogout() {
+    await supabase.auth.signOut();
+    router.replace('/login');
+  }
+
+  function formatDisplayDate(dateStr?: string) {
+    if (!dateStr) return '-';
+    const parts = dateStr.split('-');
+    if (parts.length !== 3) return dateStr;
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+
+  const canAccessDashboard = useMemo(() => {
+    const normalizedRole = String(currentUser?.role || '').trim().toLowerCase();
+    return DASHBOARD_ROLES.has(normalizedRole);
+  }, [currentUser]);
+
+  const myCandidateNames = useMemo(() => {
+    if (!currentUser) return [];
+    const raw = [
+      currentUser.name,
+      currentUser.full_name,
+      currentUser.email_prefix,
+      ...(currentUser.previous_names || []),
+    ];
+    return Array.from(
+      new Set(
+        raw
+          .filter(Boolean)
+          .map((n) => String(n).trim().toLowerCase())
+          .filter((n) => n.length > 0)
+      )
+    );
+  }, [currentUser]);
+
+  const relatedBookings = useMemo(() => {
+    if (myCandidateNames.length === 0) return [];
+
+    return appointments.filter((item) => {
+      const agentField = String(item.agent_name || '').trim().toLowerCase();
+      const agPcField = String(item.ag_pc || '').trim().toLowerCase();
+      const agFoField = String(item.ag_fo || '').trim().toLowerCase();
+      const foField = String(item.field_officer || '').trim().toLowerCase();
+      const notesField = String(item.notes || '').trim().toLowerCase();
+
+      return myCandidateNames.some(
+        (myName) =>
+          agentField === myName ||
+          agentField.includes(myName) ||
+          (agPcField !== 'ไม่มี' && agPcField.includes(myName)) ||
+          (agFoField !== 'ไม่มี' && agFoField.includes(myName)) ||
+          foField === myName ||
+          foField.includes(myName) ||
+          notesField.includes(myName)
+      );
+    });
+  }, [appointments, myCandidateNames]);
+
+  const filteredList = useMemo(() => {
+    return relatedBookings.filter((item) => {
+      const isCancelled = item.status === 'ยกเลิก';
+      const hasOfficer = Boolean(item.field_officer && item.field_officer.trim());
+      const hasAdmin = Boolean(extractAdminAssignee(item.notes));
+      const isDone = item.doc_status === 'ทำสัญญาเรียบร้อย';
+
+      if (statusFilter === 'WAITING' && ((hasOfficer && hasAdmin) || isCancelled)) return false;
+      if (statusFilter === 'IN_PROGRESS' && ((!hasOfficer && !hasAdmin) || isDone || isCancelled))
+        return false;
+      if (statusFilter === 'DONE' && (!isDone || isCancelled)) return false;
+
+      if (searchTerm.trim()) {
+        const q = searchTerm.toLowerCase();
+        const matchProj = (item.project_name || '').toLowerCase().includes(q);
+        const matchRoom = (item.room_no || '').toLowerCase().includes(q);
+        const matchFO = (item.field_officer || '').toLowerCase().includes(q);
+        const matchAdmin = extractAdminAssignee(item.notes).toLowerCase().includes(q);
+        if (!matchProj && !matchRoom && !matchFO && !matchAdmin) return false;
+      }
+
+      return true;
+    });
+  }, [relatedBookings, statusFilter, searchTerm]);
+
+  const stats = useMemo(() => {
+    const active = relatedBookings.filter((a) => a.status !== 'ยกเลิก');
+    const waiting = active.filter(
+      (a) =>
+        (!a.field_officer || !a.field_officer.trim()) &&
+        !extractAdminAssignee(a.notes)
+    );
+    const inProgress = active.filter(
+      (a) =>
+        ((a.field_officer && a.field_officer.trim()) ||
+          Boolean(extractAdminAssignee(a.notes))) &&
+        a.doc_status !== 'ทำสัญญาเรียบร้อย'
+    );
+    const done = active.filter((a) => a.doc_status === 'ทำสัญญาเรียบร้อย');
+
+    return {
+      total: active.length,
+      waiting: waiting.length,
+      inProgress: inProgress.length,
+      done: done.length,
+    };
+  }, [relatedBookings]);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600 text-sm">
+        กำลังโหลด Dashboard งานของฉัน...
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 p-4 md:p-8">
+      <div className="max-w-5xl mx-auto space-y-6">
+        {toast && (
+          <div
+            className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-lg text-xs sm:text-sm font-medium border ${
+              toast.type === 'success'
+                ? 'bg-emerald-600 text-white border-emerald-500'
+                : 'bg-rose-600 text-white border-rose-500'
+            }`}
+          >
+            {toast.text}
+          </div>
+        )}
+
+        {/* Top Banner */}
+        <div className="bg-slate-900 text-white p-6 rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="text-xs font-semibold text-amber-400">
+              AG Personal Dashboard • เฉพาะงานของฉันและเคสที่เกี่ยวข้อง
+            </div>
+            <h1 className="text-xl md:text-2xl font-bold">
+              ติดตามสถานะคิวงานของฉัน
+            </h1>
+
+            {!isEditingName ? (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 pt-0.5">
+                <span>
+                  ผู้ใช้งาน:{' '}
+                  <span className="font-semibold text-white">
+                    {currentUser?.full_name || currentUser?.name}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditNameInput(currentUser?.full_name || currentUser?.name || '');
+                    setIsEditingName(true);
+                  }}
+                  className="px-2.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-medium border border-slate-700 transition cursor-pointer"
+                >
+                  ✏️ แก้ไขชื่อ
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleSaveMyName} className="flex flex-wrap items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  required
+                  value={editNameInput}
+                  onChange={(e) => setEditNameInput(e.target.value)}
+                  placeholder="ระบุชื่อเล่นที่ใช้ในระบบ..."
+                  className="px-3 py-1 rounded-lg bg-slate-800 border border-slate-600 text-xs text-white focus:outline-none focus:border-amber-400"
+                />
+                <button
+                  type="submit"
+                  disabled={savingName}
+                  className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                >
+                  {savingName ? 'กำลังบันทึก...' : 'บันทึก'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsEditingName(false)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs transition cursor-pointer"
+                >
+                  ยกเลิก
+                </button>
+              </form>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {canAccessDashboard && (
+              <Link
+                href="/"
+                className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold transition"
+              >
+                ← กลับ Dashboard
+              </Link>
+            )}
+            <Link
+              href="/booking"
+              className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition"
+            >
+              ➕ ลงคิวทำสัญญาใหม่
+            </Link>
+            <button
+              onClick={loadAgentDashboard}
+              className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition cursor-pointer"
+            >
+              รีเฟรช
+            </button>
+            <button
+              onClick={handleLogout}
+              className="px-3.5 py-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-medium transition cursor-pointer"
+            >
+              ออกจากระบบ
+            </button>
+          </div>
+        </div>
+
+        {/* Summary Cards */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <button
+            onClick={() => setStatusFilter('ALL')}
+            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+              statusFilter === 'ALL'
+                ? 'bg-white border-slate-900 ring-2 ring-slate-900/10 shadow-sm'
+                : 'bg-white border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <div className="text-xs text-slate-500">งานทั้งหมดของฉัน</div>
+            <div className="text-2xl font-bold text-slate-900 mt-1">{stats.total}</div>
+          </button>
+
+          <button
+            onClick={() => setStatusFilter('WAITING')}
+            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+              statusFilter === 'WAITING'
+                ? 'bg-amber-50/60 border-amber-500 ring-2 ring-amber-500/15 shadow-sm'
+                : 'bg-white border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <div className="text-xs text-amber-700 font-medium">1. รอรับงาน (ธุรการ &amp; ภาคสนาม)</div>
+            <div className="text-2xl font-bold text-amber-600 mt-1">{stats.waiting}</div>
+          </button>
+
+          <button
+            onClick={() => setStatusFilter('IN_PROGRESS')}
+            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+              statusFilter === 'IN_PROGRESS'
+                ? 'bg-blue-50/60 border-blue-500 ring-2 ring-blue-500/15 shadow-sm'
+                : 'bg-white border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <div className="text-xs text-blue-700 font-medium">2. รับงานแล้ว / กำลังดำเนินการ</div>
+            <div className="text-2xl font-bold text-blue-600 mt-1">{stats.inProgress}</div>
+          </button>
+
+          <button
+            onClick={() => setStatusFilter('DONE')}
+            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+              statusFilter === 'DONE'
+                ? 'bg-emerald-50/60 border-emerald-500 ring-2 ring-emerald-500/15 shadow-sm'
+                : 'bg-white border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <div className="text-xs text-emerald-700 font-medium">3. ทำสัญญาเรียบร้อย</div>
+            <div className="text-2xl font-bold text-emerald-600 mt-1">{stats.done}</div>
+          </button>
+        </div>
+
+        {/* Search Bar */}
+        <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="ค้นหาชื่อโครงการ, เลขห้อง, ผู้รับงานธุรการ, หรือผู้รับงานภาคสนาม..."
+            className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+          />
+        </div>
+
+        {/* Work Cards with Step Progress */}
+        <div className="space-y-4">
+          {filteredList.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-400">
+              ไม่พบรายการคิวงานที่เกี่ยวข้องกับคุณในเงื่อนไขที่เลือก
+            </div>
+          ) : (
+            filteredList.map((item) => {
+              const isCancelled = item.status === 'ยกเลิก';
+              const hasOfficer = Boolean(item.field_officer && item.field_officer.trim());
+              const assignedAdmin = extractAdminAssignee(item.notes);
+              const hasAdmin = Boolean(assignedAdmin);
+              const isDocReady =
+                item.doc_status === 'เอกสารครบพร้อมทำสัญญา' ||
+                item.doc_status === 'ทำสัญญาเรียบร้อย';
+              const isDone = item.doc_status === 'ทำสัญญาเรียบร้อย';
+              const isDocIssue = item.doc_status === 'ต้องแก้ไขเอกสาร';
+              const { baseNote, historyItems } = parseNotesAndHistory(item.notes);
+
+              return (
+                <div
+                  key={item.id}
+                  className={`bg-white rounded-2xl border p-5 shadow-sm space-y-4 ${
+                    isCancelled ? 'border-rose-200 bg-rose-50/30 opacity-75' : 'border-slate-200'
+                  }`}
+                >
+                  {/* Header Row */}
+                  <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-base font-bold text-slate-900">
+                          {item.project_name} (ห้อง {item.room_no})
+                        </span>
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
+                          {item.case_type}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-600">
+                        📅 วันที่นัด: <span className="font-semibold">{formatDisplayDate(item.date)}</span> • ⏰ เวลา:{' '}
+                        <span className="font-semibold">{item.time_slot || item.time || '-'}</span> • ผู้ลงคิว:{' '}
+                        <span>{item.agent_name || '-'}</span>
+                      </div>
+                      {(item.ag_pc || item.ag_fo) && (
+                        <div className="text-xs text-slate-600">
+                          👤 AG(PC): <span className="font-semibold">{item.ag_pc || 'ไม่มี'}</span> • AG(FO):{' '}
+                          <span className="font-semibold">{item.ag_fo || 'ไม่มี'}</span>
+                        </div>
+                      )}
+
+                      {(baseNote || historyItems.length > 0) && (
+                        <div className="text-xs text-slate-500 pt-0.5 space-y-1">
+                          {baseNote && <div>📝 หมายเหตุ: {baseNote}</div>}
+                          {historyItems.length > 0 && (
+                            <div className="space-y-0.5 pl-4">
+                              <div className="font-semibold text-slate-600">
+                                ประวัติการแก้ไข:
+                              </div>
+                              <ol className="list-decimal list-inside space-y-0.5 text-[11px] text-slate-500">
+                                {historyItems.map((entry, idx) => (
+                                  <li key={idx}>{entry}</li>
+                                ))}
+                              </ol>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {isCancelled ? (
+                        <span className="px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700 w-fit">
+                          ❌ ยกเลิกเคสแล้ว
+                        </span>
+                      ) : !isDone ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openRescheduleModal(item)}
+                            className="px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold transition cursor-pointer"
+                          >
+                            📅 เลื่อนนัด / แก้ไขเวลา
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openCancelModal(item)}
+                            className="px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition cursor-pointer"
+                          >
+                            ❌ ยกเลิกเคส
+                          </button>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {/* Stepper Progress */}
+                  {!isCancelled && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3 border-t border-slate-100 text-xs">
+                      <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800">
+                        <div className="font-bold">✓ 1. ลงคิวเรียบร้อย</div>
+                        <div className="text-[11px] text-emerald-700 mt-0.5">ส่งคิวเข้าระบบแล้ว</div>
+                      </div>
+
+                      <div
+                        className={`p-2.5 rounded-xl border ${
+                          hasAdmin && hasOfficer
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : hasAdmin || hasOfficer
+                            ? 'bg-sky-50 border-sky-200 text-sky-900'
+                            : 'bg-amber-50 border-amber-200 text-amber-800'
+                        }`}
+                      >
+                        <div className="font-bold">
+                          {hasAdmin && hasOfficer
+                            ? '✓ 2. รับงานครบทั้ง 2 ฝ่าย'
+                            : hasAdmin || hasOfficer
+                            ? '• 2. รับงานแล้วบางส่วน'
+                            : '⏳ 2. รอรับงาน'}
+                        </div>
+                        <div className="text-[11px] mt-0.5 truncate">
+                          ธุรการ: {hasAdmin ? assignedAdmin : 'รอรับ'} • ภาคสนาม:{' '}
+                          {hasOfficer ? item.field_officer : 'รอรับ'}
+                        </div>
+                      </div>
+
+                      <div
+                        className={`p-2.5 rounded-xl border ${
+                          isDocIssue
+                            ? 'bg-rose-50 border-rose-200 text-rose-800'
+                            : isDocReady
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-slate-50 border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        <div className="font-bold">
+                          {isDocIssue
+                            ? '⚠️ 3. ต้องแก้ไขเอกสาร'
+                            : isDocReady
+                            ? '✓ 3. เอกสารเรียบร้อย'
+                            : '📄 3. ตรวจสอบเอกสาร'}
+                        </div>
+                        <div className="text-[11px] mt-0.5 truncate">
+                          {item.doc_status || 'รอตรวจสอบเอกสาร'}
+                        </div>
+                      </div>
+
+                      <div
+                        className={`p-2.5 rounded-xl border ${
+                          isDone
+                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : 'bg-slate-50 border-slate-200 text-slate-500'
+                        }`}
+                      >
+                        <div className="font-bold">
+                          {isDone ? '🎉 4. ปิดงานสำเร็จ' : '4. ทำสัญญาหน้างาน'}
+                        </div>
+                        <div className="text-[11px] mt-0.5">
+                          {isDone ? 'ทำสัญญาเรียบร้อยแล้ว' : 'รอดำเนินการวันนัด'}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Modal เลื่อนนัดใหม่ + เช็กคนว่าง BHubFO รอบใหม่ */}
+      {rescheduleTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmReschedule}
+            className="bg-white rounded-2xl max-w-xl w-full p-6 space-y-5 shadow-xl max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-slate-900">
+                  📅 เลื่อนนัดทำสัญญา / หาทีมภาคสนามใหม่
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  โครงการ <span className="font-semibold text-slate-800">{rescheduleTarget.project_name}</span> ห้อง{' '}
+                  <span className="font-semibold text-slate-800">{rescheduleTarget.room_no}</span> • นัดเดิม:{' '}
+                  {formatDisplayDate(rescheduleTarget.date)} ({rescheduleTarget.time_slot || rescheduleTarget.time || '-'})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRescheduleTarget(null)}
+                className="text-slate-400 hover:text-slate-700 text-sm font-bold px-2 py-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {rescheduleTarget.field_officer && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                ⚠️ เคสนี้มีผู้รับงานเดิมคือ <span className="font-bold">{rescheduleTarget.field_officer}</span> เมื่อกดยืนยันเลื่อนนัด ระบบจะปลดคิวเดิมออกและส่งเข้ากระดานให้ทีมภาคสนามกดรับใหม่ตามวัน/เวลาใหม่ค่ะ
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                เลือกวันที่นัดใหม่ <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="date"
+                required
+                value={newDate}
+                onChange={(e) => setNewDate(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-2">
+                เลือกรอบเวลาใหม่ (B-HUB Slot) <span className="text-rose-500">*</span>
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {TIME_SLOTS.map((slot) => {
+                  const isSelected = newSlot === slot.time;
+                  return (
+                    <button
+                      key={slot.id}
+                      type="button"
+                      onClick={() => setNewSlot(slot.time)}
+                      className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                        isSelected
+                          ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
+                          : 'bg-white border-slate-200 text-slate-700 hover:border-slate-400'
+                      }`}
+                    >
+                      <div
+                        className={`text-[10px] font-medium ${
+                          isSelected ? 'text-slate-300' : 'text-slate-400'
+                        }`}
+                      >
+                        {slot.label}
+                      </div>
+                      <div className="text-xs font-bold mt-0.5">{slot.time}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700">
+                  ทีมภาคสนาม BHub ที่ว่างในวันและรอบเวลาใหม่ ({formatDisplayDate(newDate)}):
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                  ว่าง {matchingRescheduleAvail.length} คน
+                </span>
+              </div>
+
+              {loadingAvail ? (
+                <div className="text-xs text-slate-400">กำลังตรวจสอบคิวว่าง...</div>
+              ) : matchingRescheduleAvail.length === 0 ? (
+                <div className="text-xs text-slate-400">
+                  ยังไม่มีทีมภาคสนามลงวันว่างในรอบเวลานี้ (สามารถยืนยันเลื่อนนัดไว้ก่อนได้ค่ะ)
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {matchingRescheduleAvail.map((item) => {
+                    const officer =
+                      item.officer_name || item.user_name || item.name || 'ทีม BHub';
+                    const zoneText = item.zone || item.zones || 'ทุกโซน';
+                    const slotText = item.time_slot || 'ทั้งวัน';
+                    return (
+                      <span
+                        key={item.id}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
+                      >
+                        - {officer} ({slotText}) • โซน: {zoneText}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                เหตุผลการเลื่อนนัด / หมายเหตุเพิ่มเติม (ถ้ามี)
+              </label>
+              <input
+                type="text"
+                value={rescheduleReason}
+                onChange={(e) => setRescheduleReason(e.target.value)}
+                placeholder="เช่น ลูกค้าขอเลื่อนเป็นช่วงบ่าย, รอเอกสารเจ้าของห้อง..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+
+            <div className="pt-2 flex flex-col sm:flex-row gap-2">
+              <button
+                type="submit"
+                disabled={savingReschedule}
+                className="flex-1 py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold transition disabled:opacity-50 cursor-pointer"
+              >
+                {savingReschedule ? 'กำลังบันทึกการเลื่อนนัด...' : '✓ ยืนยันเลื่อนนัดและเปิดหาคนรับงานใหม่'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setRescheduleTarget(null)}
+                className="py-3 px-4 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold transition cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal ยืนยันยกเลิกเคส */}
+      {cancelTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmCancel}
+            className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-rose-700">
+                  ❌ ยืนยันการยกเลิกคิวงาน
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  โครงการ <span className="font-semibold text-slate-800">{cancelTarget.project_name}</span> ห้อง{' '}
+                  <span className="font-semibold text-slate-800">{cancelTarget.room_no}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCancelTarget(null)}
+                className="text-slate-400 hover:text-slate-700 text-sm font-bold px-2 py-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 leading-relaxed">
+              เมื่อกดยืนยันยกเลิก ระบบจะยกเลิกคิวนัดวันที่ {formatDisplayDate(cancelTarget.date)} (รอบ{' '}
+              {cancelTarget.time_slot || cancelTarget.time || '-'}) และคืนคิวว่างให้ทีมภาคสนามทันที
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                เหตุผลการยกเลิก <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                placeholder="เช่น ลูกค้ายกเลิกสัญญา, เจ้าของห้องปล่อยเช่าแล้ว..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+              />
+            </div>
+
+            <div className="pt-2 flex flex-col sm:flex-row gap-2">
+              <button
+                type="submit"
+                disabled={savingCancel}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold transition disabled:opacity-50 cursor-pointer"
+              >
+                {savingCancel ? 'กำลังยกเลิกเคส...' : 'ยืนยันยกเลิกคิวนี้'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCancelTarget(null)}
+                className="py-2.5 px-4 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold transition cursor-pointer"
+              >
+                ปิดหน้าต่าง
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

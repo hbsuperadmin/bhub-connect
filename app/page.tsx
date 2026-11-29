@@ -1,69 +1,1213 @@
-import Image from "next/image";
+'use client';
 
-export default function Home() {
+import React, { useEffect, useState, useMemo } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { supabase } from '../src/utils/supabase';
+
+interface Appointment {
+  id: string;
+  project_name: string;
+  room_no: string;
+  date: string;
+  time_slot?: string;
+  time?: string;
+  case_type: string;
+  agent_name?: string;
+  field_officer?: string | null;
+  assign_status?: string | null;
+  doc_status?: string;
+  status?: string;
+  notes?: string;
+  created_at?: string;
+}
+
+interface QueueTask {
+  id: string;
+  appointment_id?: string | null;
+  assigned_to?: string | null;
+  task_type: string;
+  priority: string;
+  status: string;
+  notes?: string | null;
+  due_date?: string | null;
+  created_at: string;
+}
+
+interface UserProfile {
+  id: string;
+  name: string;
+  email?: string;
+  role: string;
+  line_user_id?: string | null;
+}
+
+const CONTRACT_ADMIN_ROLES = new Set([
+  'admin_staff',
+  'bhubadmin',
+  'contract_admin',
+  'staff',
+]);
+
+const FIELD_OFFICER_ROLES = new Set(['bhubfo']);
+
+function extractAdminAssigneeFromNotes(notes?: string | null): string {
+  if (!notes) return '';
+  const match = notes.match(/\[ธุรการรับงาน:\s*([^\]]+)\]/);
+  return match ? match[1].trim() : '';
+}
+
+function upsertAdminAssigneeTag(notes: string | undefined | null, adminName: string): string {
+  const cleaned = String(notes || '')
+    .replace(/\n?\[ธุรการรับงาน:\s*[^\]]+\]/g, '')
+    .trim();
+  if (!adminName) return cleaned;
+  const tag = `[ธุรการรับงาน: ${adminName}]`;
+  return cleaned ? `${cleaned}\n${tag}` : tag;
+}
+
+export default function DashboardPage() {
+  const router = useRouter();
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [queueTasks, setQueueTasks] = useState<QueueTask[]>([]);
+  const [officers, setOfficers] = useState<UserProfile[]>([]);
+  const [adminStaff, setAdminStaff] = useState<UserProfile[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [todayStr, setTodayStr] = useState('');
+
+  // ตัวกรองข้อมูล
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [dateFilter, setDateFilter] = useState('');
+
+  // Modal แก้ไข / เลื่อนนัด / ยกเลิกเคส
+  const [editingItem, setEditingItem] = useState<Appointment | null>(null);
+  const [editProjectName, setEditProjectName] = useState('');
+  const [editRoomNo, setEditRoomNo] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editTimeSlot, setEditTimeSlot] = useState('');
+  const [editCaseType, setEditCaseType] = useState('');
+  const [changeReason, setChangeReason] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  useEffect(() => {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    setTodayStr(`${yyyy}-${mm}-${dd}`);
+  }, []);
+
+  async function sendLineNotify(message: string, to?: string | null) {
+    try {
+      const payload: { message: string; to?: string } = { message };
+      if (to && to.trim()) {
+        payload.to = to.trim();
+      }
+
+      const res = await fetch('/api/line/notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        console.warn('LINE notify warning:', await res.text());
+      }
+    } catch (err) {
+      console.error('LINE notify error:', err);
+    }
+  }
+
+  function getOfficerLineId(officerName?: string | null): string | null {
+    if (!officerName) return null;
+    const found =
+      officers.find((o) => o.name === officerName) ||
+      adminStaff.find((a) => a.name === officerName);
+    return found?.line_user_id || null;
+  }
+
+  function formatDisplayDate(dateStr?: string | null) {
+    if (!dateStr) return '-';
+    const parts = dateStr.split('-');
+    if (parts.length !== 3) return dateStr;
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+
+  useEffect(() => {
+    loadDashboardData();
+  }, []);
+
+  async function loadDashboardData() {
+    setLoading(true);
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        router.push('/login');
+        return;
+      }
+
+      const { data: profile } = await supabase
+        .from('users')
+        .select('*')
+        .eq('id', user.id)
+        .single();
+
+      const resolvedProfile: UserProfile = profile || {
+        id: user.id,
+        name: user.email?.split('@')[0] || 'ผู้ใช้งาน',
+        email: user.email,
+        role: 'agent',
+      };
+
+      const roleLower = String(resolvedProfile.role || '').trim().toLowerCase();
+
+      if (roleLower === 'bhubfo') {
+        router.replace('/field');
+        return;
+      }
+
+      if (roleLower === 'agent' || roleLower === 'ag') {
+        router.replace('/my-work');
+        return;
+      }
+
+      setCurrentUser(resolvedProfile);
+
+      const [{ data: apptData, error: apptError }, { data: taskData }] = await Promise.all([
+        supabase.from('appointments').select('*').order('date', { ascending: true }),
+        supabase.from('task_queue').select('*').order('created_at', { ascending: false }),
+      ]);
+
+      if (!apptError && apptData) {
+        setAppointments(apptData);
+      }
+
+      if (taskData) {
+        setQueueTasks(taskData);
+      }
+
+      const { data: userData } = await supabase
+        .from('users')
+        .select('*')
+        .order('name', { ascending: true });
+
+      const { data: availData } = await supabase
+        .from('officer_availability')
+        .select('*');
+
+      const fieldMap = new Map<string, UserProfile>();
+      const adminMap = new Map<string, UserProfile>();
+
+      if (userData) {
+        userData.forEach((u: any) => {
+          if (!u.name) return;
+          const cleanName = u.name.trim();
+          const r = String(u.role || '').trim().toLowerCase();
+
+          const userObj: UserProfile = {
+            id: u.id,
+            name: cleanName,
+            email: u.email,
+            role: u.role || '',
+            line_user_id: u.line_user_id || null,
+          };
+
+          if (CONTRACT_ADMIN_ROLES.has(r)) {
+            adminMap.set(cleanName, userObj);
+          }
+
+          if (FIELD_OFFICER_ROLES.has(r)) {
+            fieldMap.set(cleanName, userObj);
+          }
+        });
+      }
+
+      if (availData) {
+        availData.forEach((a: any, idx: number) => {
+          const rawName =
+            a.officer_name || a.name || a.full_name || a.staff_name || a.user_name || '';
+          const cleanName = String(rawName).trim();
+          if (cleanName && !fieldMap.has(cleanName)) {
+            fieldMap.set(cleanName, {
+              id: a.officer_id || a.user_id || `avail-${idx}-${cleanName}`,
+              name: cleanName,
+              role: 'BHubFO',
+              line_user_id: null,
+            });
+          }
+        });
+      }
+
+      setOfficers(Array.from(fieldMap.values()));
+      setAdminStaff(Array.from(adminMap.values()));
+    } catch (err) {
+      console.error('Error loading dashboard:', err);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const canAcceptAdminTask = useMemo(() => {
+    const r = String(currentUser?.role || '').trim().toLowerCase();
+    return CONTRACT_ADMIN_ROLES.has(r);
+  }, [currentUser]);
+
+  function getAssignedAdminName(item: Appointment): string {
+    const linkedTask = queueTasks.find((t) => t.appointment_id === item.id);
+    if (linkedTask?.assigned_to) {
+      const matchedUser =
+        adminStaff.find((u) => u.id === linkedTask.assigned_to) ||
+        officers.find((u) => u.id === linkedTask.assigned_to);
+      if (matchedUser?.name) return matchedUser.name;
+    }
+    return extractAdminAssigneeFromNotes(item.notes);
+  }
+
+  async function handleAssignAdmin(appointmentId: string, adminName: string) {
+    const targetAppt = appointments.find((a) => a.id === appointmentId);
+    if (!targetAppt) return;
+
+    const matchedAdmin =
+      adminStaff.find((a) => a.name === adminName) ||
+      officers.find((o) => o.name === adminName);
+
+    const nextDocStatus = adminName
+      ? targetAppt.doc_status === 'ทำสัญญาเรียบร้อย'
+        ? 'ทำสัญญาเรียบร้อย'
+        : 'รับงานแล้ว / กำลังออกสัญญา'
+      : 'รอแอดมินยืนยันรับงาน';
+
+    const updatedNotes = upsertAdminAssigneeTag(targetAppt.notes, adminName);
+
+    const { error } = await supabase
+      .from('appointments')
+      .update({
+        doc_status: nextDocStatus,
+        notes: updatedNotes,
+      })
+      .eq('id', appointmentId);
+
+    if (error) {
+      alert('อัปเดตสถานะรับงานธุรการไม่สำเร็จ: ' + error.message);
+      return;
+    }
+
+    setAppointments((prev) =>
+      prev.map((item) =>
+        item.id === appointmentId
+          ? {
+              ...item,
+              doc_status: nextDocStatus,
+              notes: updatedNotes,
+            }
+          : item
+      )
+    );
+
+    const existingTask = queueTasks.find((t) => t.appointment_id === appointmentId);
+    const nextQueueStatus = adminName ? 'in_progress' : 'queued';
+
+    if (existingTask) {
+      const { data: updatedTask } = await supabase
+        .from('task_queue')
+        .update({
+          assigned_to: matchedAdmin?.id || null,
+          status: nextQueueStatus,
+        })
+        .eq('id', existingTask.id)
+        .select('*')
+        .single();
+
+      if (updatedTask) {
+        setQueueTasks((prev) =>
+          prev.map((t) => (t.id === existingTask.id ? updatedTask : t))
+        );
+      }
+    } else {
+      const mappedTaskType =
+        targetAppt.case_type === 'ย้ายออก / คืนห้อง'
+          ? 'check_out'
+          : targetAppt.case_type === 'ตรวจรับห้องอย่างเดียว'
+          ? 'field_visit'
+          : 'contract_sign';
+
+      const { data: insertedTask } = await supabase
+        .from('task_queue')
+        .insert([
+          {
+            appointment_id: appointmentId,
+            assigned_to: matchedAdmin?.id || null,
+            task_type: mappedTaskType,
+            priority: 'normal',
+            status: nextQueueStatus,
+            due_date: targetAppt.date || null,
+            notes: `${targetAppt.project_name || '-'} ห้อง ${targetAppt.room_no || '-'} • AG: ${
+              targetAppt.agent_name || '-'
+            }`,
+          },
+        ])
+        .select('*')
+        .single();
+
+      if (insertedTask) {
+        setQueueTasks((prev) => [insertedTask, ...prev]);
+      }
+    }
+
+    if (adminName) {
+      const targetLineId = getOfficerLineId(adminName);
+      await sendLineNotify(
+        [
+          `🗂️ ธุรการยืนยันรับงานแล้ว (BHub Connect)`,
+          `ผู้รับงานธุรการ: คุณ ${adminName}`,
+          `โครงการ: ${targetAppt.project_name || '-'} ห้อง ${targetAppt.room_no || '-'}`,
+          `วัน/เวลา: ${formatDisplayDate(targetAppt.date)} (${
+            targetAppt.time_slot || targetAppt.time || '-'
+          })`,
+          `เซลล์ (AG): ${targetAppt.agent_name || '-'}`,
+        ].join('\n'),
+        targetLineId
+      );
+    }
+  }
+
+  async function handleAssignOfficer(appointmentId: string, officerName: string) {
+    const nextAssignStatus = officerName ? 'ยืนยันรับงานแล้ว' : 'รอรับงาน';
+
+    const { error } = await supabase
+      .from('appointments')
+      .update({
+        field_officer: officerName || null,
+        assign_status: nextAssignStatus,
+        accepted_at: officerName ? new Date().toISOString() : null,
+      })
+      .eq('id', appointmentId);
+
+    if (!error) {
+      setAppointments((prev) =>
+        prev.map((item) =>
+          item.id === appointmentId
+            ? {
+                ...item,
+                field_officer: officerName || null,
+                assign_status: nextAssignStatus,
+              }
+            : item
+        )
+      );
+
+      if (officerName) {
+        const targetAppt = appointments.find((a) => a.id === appointmentId);
+        const targetLineId = getOfficerLineId(officerName);
+
+        await sendLineNotify(
+          [
+            `📌 คุณ ${officerName} ได้รับมอบหมายงาน (BHub Connect)`,
+            `โครงการ: ${targetAppt?.project_name || '-'} ห้อง ${targetAppt?.room_no || '-'}`,
+            `วัน/เวลา: ${formatDisplayDate(targetAppt?.date)} (${
+              targetAppt?.time_slot || targetAppt?.time || '-'
+            })`,
+            `ประเภท: ${targetAppt?.case_type || '-'}`,
+            `เซลล์ (AG): ${targetAppt?.agent_name || '-'}`,
+          ].join('\n'),
+          targetLineId
+        );
+      }
+    }
+  }
+
+  async function handleUpdateDocStatus(appointmentId: string, newDocStatus: string) {
+    const { error } = await supabase
+      .from('appointments')
+      .update({ doc_status: newDocStatus })
+      .eq('id', appointmentId);
+
+    if (!error) {
+      setAppointments((prev) =>
+        prev.map((item) =>
+          item.id === appointmentId ? { ...item, doc_status: newDocStatus } : item
+        )
+      );
+
+      if (newDocStatus === 'ทำสัญญาเรียบร้อย') {
+        const linkedTask = queueTasks.find((t) => t.appointment_id === appointmentId);
+        if (linkedTask && linkedTask.status !== 'completed') {
+          await supabase
+            .from('task_queue')
+            .update({
+              status: 'completed',
+              completed_at: new Date().toISOString(),
+            })
+            .eq('id', linkedTask.id);
+
+          setQueueTasks((prev) =>
+            prev.map((t) => (t.id === linkedTask.id ? { ...t, status: 'completed' } : t))
+          );
+        }
+      }
+
+      const targetAppt = appointments.find((a) => a.id === appointmentId);
+      const targetLineId = getOfficerLineId(targetAppt?.field_officer);
+
+      await sendLineNotify(
+        [
+          '📄 BHub Connect: อัปเดตสถานะเอกสาร',
+          `โครงการ: ${targetAppt?.project_name || '-'} ห้อง ${targetAppt?.room_no || '-'}`,
+          `สถานะใหม่: ${newDocStatus}`,
+          `ผู้รับเคส: ${targetAppt?.field_officer || 'รอรับงาน'}`,
+        ].join('\n'),
+        targetLineId
+      );
+    }
+  }
+
+  function openEditModal(item: Appointment) {
+    setEditingItem(item);
+    setEditProjectName(item.project_name || '');
+    setEditRoomNo(item.room_no || '');
+    setEditDate(item.date || '');
+    setEditTimeSlot(item.time_slot || item.time || '');
+    setEditCaseType(item.case_type || 'ทำสัญญาเช่า');
+    setChangeReason('');
+  }
+
+  async function handleSaveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingItem) return;
+
+    const oldSlot = editingItem.time_slot || editingItem.time || '';
+    const isScheduleChanged =
+      editDate !== editingItem.date || editTimeSlot !== oldSlot;
+
+    if (isScheduleChanged && !changeReason.trim()) {
+      alert('กรุณาระบุเหตุผลการเลื่อนนัดก่อนบันทึก');
+      return;
+    }
+
+    setSavingEdit(true);
+    try {
+      const previousOfficer = editingItem.field_officer;
+      const previousOfficerLineId = getOfficerLineId(previousOfficer);
+
+      const updatePayload: Partial<Appointment> = {
+        project_name: editProjectName.trim(),
+        room_no: editRoomNo.trim(),
+        date: editDate,
+        time_slot: editTimeSlot,
+        case_type: editCaseType,
+      };
+
+      if (isScheduleChanged) {
+        updatePayload.field_officer = null;
+        updatePayload.assign_status = 'รอรับงาน';
+      }
+
+      const { error } = await supabase
+        .from('appointments')
+        .update(updatePayload)
+        .eq('id', editingItem.id);
+
+      if (error) throw error;
+
+      setAppointments((prev) =>
+        prev.map((item) =>
+          item.id === editingItem.id ? { ...item, ...updatePayload } : item
+        )
+      );
+
+      const alertText = [
+        isScheduleChanged
+          ? '🔄 BHub Connect: แจ้งเลื่อนนัดทำสัญญา (เปิดให้กดรับงานใหม่)'
+          : '✏️ BHub Connect: แก้ไขรายละเอียดคิวทำสัญญา',
+        `โครงการ: ${editProjectName.trim()} ห้อง ${editRoomNo.trim()}`,
+        `วัน/เวลา: ${formatDisplayDate(editDate)} (${editTimeSlot})`,
+        `ประเภท: ${editCaseType}`,
+        previousOfficer ? `ผู้รับเคสเดิม: ${previousOfficer}` : null,
+        changeReason.trim() ? `เหตุผล: ${changeReason.trim()}` : null,
+        `ผู้ดำเนินการ: ${currentUser?.name || '-'}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      await sendLineNotify(alertText, null);
+
+      if (previousOfficerLineId) {
+        await sendLineNotify(alertText, previousOfficerLineId);
+      }
+
+      setEditingItem(null);
+    } catch (err: any) {
+      alert('เกิดข้อผิดพลาดในการบันทึก: ' + (err?.message || 'ไม่ทราบสาเหตุ'));
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleCancelCase() {
+    if (!editingItem) return;
+    if (!changeReason.trim()) {
+      alert('กรุณาระบุเหตุผลการยกเลิกเคส');
+      return;
+    }
+
+    setSavingEdit(true);
+    try {
+      const previousOfficer = editingItem.field_officer;
+      const previousOfficerLineId = getOfficerLineId(previousOfficer);
+
+      const { error } = await supabase
+        .from('appointments')
+        .update({
+          status: 'ยกเลิก',
+          assign_status: 'ยกเลิก',
+        })
+        .eq('id', editingItem.id);
+
+      if (error) throw error;
+
+      const linkedTask = queueTasks.find((t) => t.appointment_id === editingItem.id);
+      if (linkedTask) {
+        await supabase
+          .from('task_queue')
+          .update({ status: 'cancelled' })
+          .eq('id', linkedTask.id);
+
+        setQueueTasks((prev) =>
+          prev.map((t) => (t.id === linkedTask.id ? { ...t, status: 'cancelled' } : t))
+        );
+      }
+
+      setAppointments((prev) =>
+        prev.map((item) =>
+          item.id === editingItem.id
+            ? { ...item, status: 'ยกเลิก', assign_status: 'ยกเลิก' }
+            : item
+        )
+      );
+
+      const cancelText = [
+        '❌ BHub Connect: แจ้งยกเลิกคิวทำสัญญา',
+        `โครงการ: ${editingItem.project_name || '-'} ห้อง ${editingItem.room_no || '-'}`,
+        `วัน/เวลานัดเดิม: ${formatDisplayDate(editingItem.date)} (${
+          editingItem.time_slot || editingItem.time || '-'
+        })`,
+        previousOfficer ? `ผู้รับเคส: ${previousOfficer}` : null,
+        `เหตุผล: ${changeReason.trim()}`,
+        `ผู้ดำเนินการ: ${currentUser?.name || '-'}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      await sendLineNotify(cancelText, null);
+      if (previousOfficerLineId) {
+        await sendLineNotify(cancelText, previousOfficerLineId);
+      }
+
+      setEditingItem(null);
+    } catch (err: any) {
+      alert('ยกเลิกเคสไม่สำเร็จ: ' + (err?.message || 'ไม่ทราบสาเหตุ'));
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleLogout() {
+    await supabase.auth.signOut();
+    router.push('/login');
+  }
+
+  const stats = useMemo(() => {
+    const active = appointments.filter((a) => a.status !== 'ยกเลิก');
+    const unassigned = active.filter((a) => !a.field_officer);
+    const todayCases = todayStr
+      ? active.filter((a) => a.date === todayStr)
+      : [];
+
+    const activeAdminQueue = queueTasks.filter(
+      (t) => t.status === 'queued' || t.status === 'assigned' || t.status === 'in_progress'
+    );
+
+    return {
+      total: active.length,
+      today: todayCases.length,
+      unassigned: unassigned.length,
+      adminQueueCount: activeAdminQueue.length,
+    };
+  }, [appointments, queueTasks, todayStr]);
+
+  const filteredAppointments = useMemo(() => {
+    return appointments.filter((item) => {
+      if (statusFilter === 'ACTIVE' && item.status === 'ยกเลิก') return false;
+      if (statusFilter === 'UNASSIGNED' && (item.field_officer || item.status === 'ยกเลิก'))
+        return false;
+      if (statusFilter === 'ADMIN_UNASSIGNED') {
+        const assignedAdmin = getAssignedAdminName(item);
+        if (assignedAdmin || item.status === 'ยกเลิก') return false;
+      }
+      if (statusFilter === 'CANCELLED' && item.status !== 'ยกเลิก') return false;
+      if (dateFilter && item.date !== dateFilter) return false;
+
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const assignedAdmin = getAssignedAdminName(item);
+        const matchProject = (item.project_name || '').toLowerCase().includes(q);
+        const matchRoom = (item.room_no || '').toLowerCase().includes(q);
+        const matchOfficer = (item.field_officer || '').toLowerCase().includes(q);
+        const matchAdmin = assignedAdmin.toLowerCase().includes(q);
+        const matchAgent = (item.agent_name || '').toLowerCase().includes(q);
+        if (!matchProject && !matchRoom && !matchOfficer && !matchAdmin && !matchAgent)
+          return false;
+      }
+
+      return true;
+    });
+  }, [appointments, queueTasks, adminStaff, officers, statusFilter, dateFilter, searchQuery]);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F4F8FC] text-[#0B2545] text-sm font-semibold">
+        กำลังโหลดข้อมูลระบบ BHub Connect...
+      </div>
+    );
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+    <div className="min-h-screen bg-[#F4F8FC] text-slate-900 flex flex-col md:flex-row">
+      {/* Sidebar */}
+      <aside className="w-full md:w-72 shrink-0 bg-[#0B2545] text-white flex flex-col justify-between p-5 border-b-4 md:border-b-0 md:border-r-4 border-[#E89D25]">
+        <div>
+          <div className="flex items-center gap-3 pb-5 border-b border-white/15">
+            <img
+              src="/bhub-logo.jpeg"
+              alt="BHub Logo"
+              className="w-11 h-11 rounded-full object-cover border-2 border-[#E89D25] bg-white shrink-0"
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+            <div className="min-w-0">
+              <h1 className="font-extrabold text-base leading-tight tracking-tight truncate">
+                BHub <span className="text-[#2596BE]">Connect</span>
+              </h1>
+              <p className="text-xs font-semibold text-[#F5B041] truncate">
+                HiveBiz Property
+              </p>
+            </div>
+          </div>
+
+          <nav className="mt-5 space-y-4 text-xs sm:text-sm">
+            <div className="space-y-1">
+              <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-sky-300/75">
+                1. ภาพรวม &amp; ลงคิว
+              </div>
+              <Link
+                href="/"
+                className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#E89D25]/20 text-[#F5B041] border-l-4 border-[#E89D25] font-bold"
+              >
+                <span>📊</span>
+                <span>ภาพรวมคิวทำสัญญา</span>
+              </Link>
+              <Link
+                href="/booking"
+                className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-slate-200 hover:bg-white/10 transition"
+              >
+                <span>➕</span>
+                <span>ลงคิวทำสัญญาใหม่ (AG)</span>
+              </Link>
+              <Link
+                href="/my-work"
+                className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-slate-200 hover:bg-white/10 transition"
+              >
+                <span>📋</span>
+                <span>ติดตามคิวของฉัน (AG)</span>
+              </Link>
+            </div>
+
+            <div className="space-y-1 pt-2 border-t border-white/10">
+              <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-sky-300/75">
+                2. นัดหมาย &amp; เจ้าหน้าที่ BHub
+              </div>
+              <Link
+                href="/calendar"
+                className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-slate-200 hover:bg-white/10 transition"
+              >
+                <span>📅</span>
+                <span>ปฏิทินนัดหมาย</span>
+              </Link>
+              <Link
+                href="/availability"
+                className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-slate-200 hover:bg-white/10 transition"
+              >
+                <span>🕒</span>
+                <span>ตารางว่างเจ้าหน้าที่ BHub</span>
+              </Link>
+              <Link
+                href="/field"
+                className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-[#2596BE]/20 text-sky-100 hover:bg-[#2596BE]/35 font-semibold transition"
+              >
+                <span>🧑‍💼</span>
+                <span>กระดานเจ้าหน้าที่ BHub</span>
+              </Link>
+            </div>
+
+            <div className="space-y-1 pt-2 border-t border-white/10">
+              <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-sky-300/75">
+                3. ธุรการ &amp; ค่าตอบแทน
+              </div>
+              <Link
+                href="/queue"
+                className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#2596BE]/25 text-white hover:bg-[#2596BE]/40 font-bold transition"
+              >
+                <span className="flex items-center gap-2.5">
+                  <span>🗂️</span>
+                  <span>คิวงานธุรการ</span>
+                </span>
+                <span className="px-2 py-0.5 rounded-full text-xs font-extrabold bg-[#E89D25] text-[#0B2545]">
+                  {stats.adminQueueCount}
+                </span>
+              </Link>
+              <Link
+                href="/compensation"
+                className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-slate-200 hover:bg-white/10 transition"
+              >
+                <span>💰</span>
+                <span>สรุปค่าตอบแทนเจ้าหน้าที่ BHub</span>
+              </Link>
+            </div>
+
+            <div className="space-y-1 pt-2 border-t border-white/10">
+              <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-sky-300/75">
+                4. ตั้งค่าระบบ
+              </div>
+              <Link
+                href="/users"
+                className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-slate-200 hover:bg-white/10 transition"
+              >
+                <span>👥</span>
+                <span>จัดการผู้ใช้งาน</span>
+              </Link>
+              <Link
+                href="/roles"
+                className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-slate-200 hover:bg-white/10 transition"
+              >
+                <span>🔐</span>
+                <span>สิทธิ์การใช้งาน (Roles)</span>
+              </Link>
+            </div>
+          </nav>
+        </div>
+
+        <div className="pt-4 border-t border-white/15 mt-6">
+          <div className="text-xs text-sky-200/75 mb-0.5">ผู้ใช้งานปัจจุบัน</div>
+          <div className="text-sm font-bold text-white truncate">
+            {currentUser?.name || '-'}
+          </div>
+          <div className="text-xs font-semibold text-[#F5B041] mb-3">
+            {currentUser?.role}
+          </div>
+          <button
+            onClick={handleLogout}
+            className="w-full py-2 px-3 rounded-xl bg-white/10 hover:bg-rose-500/30 text-xs font-semibold text-slate-100 border border-white/15 transition cursor-pointer"
           >
-            Documentation
-          </a>
+            ออกจากระบบ
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="flex-1 p-5 sm:p-7 lg:p-8 min-w-0">
+        {/* Header Bar */}
+        <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 shadow-2xs mb-6 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+          <div>
+            <div className="text-xs font-bold text-[#2596BE] mb-1">
+              BHub Connect • ภาพรวมระบบงาน
+            </div>
+            <h2 className="text-xl sm:text-2xl font-extrabold text-[#0B2545]">
+              ภาพรวมคิวทำสัญญา &amp; สถานะการรับงาน
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <Link
+              href="/booking"
+              className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#0B2545] text-white border-b-2 border-[#E89D25] text-xs sm:text-sm font-bold hover:bg-[#143968] transition whitespace-nowrap"
+            >
+              + ลงคิวทำสัญญาใหม่
+            </Link>
+            <Link
+              href="/field"
+              className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#2596BE] text-white text-xs sm:text-sm font-bold hover:bg-[#1E7FA2] transition whitespace-nowrap"
+            >
+              🧑‍💼 กระดานภาคสนาม
+            </Link>
+            <Link
+              href="/queue"
+              className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#E89D25] text-[#0B2545] text-xs sm:text-sm font-extrabold hover:bg-[#d88e19] transition whitespace-nowrap"
+            >
+              🗂️ คิวงานธุรการ ({stats.adminQueueCount})
+            </Link>
+          </div>
+        </div>
+
+        {/* Summary Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-6">
+          <button
+            type="button"
+            onClick={() => setStatusFilter('ALL')}
+            className={`text-left bg-white p-4 rounded-2xl border shadow-2xs transition cursor-pointer ${
+              statusFilter === 'ALL'
+                ? 'border-[#0B2545] ring-2 ring-[#0B2545]/10'
+                : 'border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <div className="text-xs font-medium text-slate-600">เคสทั้งหมด</div>
+            <div className="text-2xl font-extrabold text-[#0B2545] mt-1">{stats.total}</div>
+          </button>
+
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+            <div className="text-xs font-medium text-slate-600">คิวทำสัญญาวันนี้</div>
+            <div className="text-2xl font-extrabold text-[#2596BE] mt-1">{stats.today}</div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('UNASSIGNED')}
+            className={`text-left bg-white p-4 rounded-2xl border shadow-2xs transition cursor-pointer ${
+              statusFilter === 'UNASSIGNED'
+                ? 'border-[#E89D25] ring-2 ring-[#E89D25]/20'
+                : 'border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <div className="text-xs font-medium text-slate-600">รอภาคสนามรับงาน</div>
+            <div className="text-2xl font-extrabold text-[#E89D25] mt-1">{stats.unassigned}</div>
+          </button>
+
+          <Link
+            href="/queue"
+            className="bg-[#0B2545] hover:bg-[#143968] text-white p-4 rounded-2xl border-b-4 border-[#E89D25] shadow-2xs transition flex flex-col justify-between"
+          >
+            <div className="text-xs font-bold text-[#F5B041]">คิวงานธุรการค้างทำ</div>
+            <div className="flex items-baseline justify-between mt-1">
+              <span className="text-2xl font-extrabold text-white">{stats.adminQueueCount}</span>
+              <span className="text-xs font-bold text-sky-200">ไปหน้าธุรการ →</span>
+            </div>
+          </Link>
+        </div>
+
+        {/* Filter Bar */}
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs mb-6 flex flex-col md:flex-row gap-3">
+          <input
+            type="text"
+            placeholder="ค้นหาโครงการ, เลขห้อง, ผู้รับเคส, ชื่อเซลล์..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+          />
+          <input
+            type="date"
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value)}
+            className="px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+          />
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm font-semibold text-[#0B2545] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+          >
+            <option value="ALL">ทุกสถานะ</option>
+            <option value="ACTIVE">เคสที่ดำเนินการอยู่</option>
+            <option value="ADMIN_UNASSIGNED">รอธุรการกดรับงาน</option>
+            <option value="UNASSIGNED">รอเจ้าหน้าที่ BHub กดรับงาน</option>
+            <option value="CANCELLED">เคสที่ยกเลิก</option>
+          </select>
+        </div>
+
+        {/* Appointments Table */}
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="bg-[#0B2545] text-white border-b-2 border-[#E89D25]">
+                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">วัน / เวลา</th>
+                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">โครงการ / ห้อง</th>
+                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">ประเภทเคส</th>
+                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">เซลล์ (AG)</th>
+                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">ธุรการ</th>
+                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">เจ้าหน้าที่ BHub</th>
+                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">สถานะเอกสาร</th>
+                  <th className="py-3.5 px-4 font-bold text-right whitespace-nowrap">จัดการ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {filteredAppointments.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-10 text-center text-sm text-slate-500">
+                      ไม่พบรายการนัดหมายตามเงื่อนไขที่เลือก
+                    </td>
+                  </tr>
+                ) : (
+                  filteredAppointments.map((item) => {
+                    const isCancelled = item.status === 'ยกเลิก';
+                    const isAccepted = Boolean(item.field_officer) && !isCancelled;
+                    const assignedAdmin = getAssignedAdminName(item);
+                    const isAdminAccepted = Boolean(assignedAdmin) && !isCancelled;
+
+                    return (
+                      <tr
+                        key={item.id}
+                        className={
+                          isCancelled
+                            ? 'bg-rose-50/50 text-slate-400'
+                            : 'hover:bg-sky-50/40 transition'
+                        }
+                      >
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <div className="font-bold text-[#0B2545]">
+                            {formatDisplayDate(item.date)}
+                          </div>
+                          <div className="text-xs text-slate-600">
+                            {item.time_slot || item.time || '-'}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-bold text-[#0B2545]">
+                            {item.project_name || '-'}
+                          </div>
+                          <div className="text-xs text-slate-600">
+                            ห้อง {item.room_no || '-'}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[#F4F8FC] text-[#0B2545] border border-slate-200">
+                            {item.case_type || '-'}
+                          </span>
+                          {isCancelled && (
+                            <span className="ml-1.5 px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-700">
+                              ยกเลิก
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap font-medium text-slate-800">
+                          {item.agent_name || '-'}
+                        </td>
+
+                        {/* ธุรการ (เฉพาะผู้ดำรงตำแหน่งธุรการ) */}
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <div className="flex flex-col gap-1.5">
+                            <select
+                              disabled={isCancelled}
+                              value={assignedAdmin}
+                              onChange={(e) => handleAssignAdmin(item.id, e.target.value)}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 bg-white disabled:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                            >
+                              <option value="">-- รอธุรการรับงาน --</option>
+                              {adminStaff.map((adm) => (
+                                <option key={adm.id} value={adm.name}>
+                                  {adm.name} {adm.line_user_id ? '🟢' : ''}
+                                </option>
+                              ))}
+                            </select>
+
+                            {!isCancelled && (
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`inline-flex items-center w-fit px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                    isAdminAccepted
+                                      ? 'bg-sky-50 text-[#0B2545] border border-[#2596BE]/40'
+                                      : 'bg-[#E89D25]/15 text-[#9A5B00] border border-[#E89D25]/40'
+                                  }`}
+                                >
+                                  {isAdminAccepted ? '✅ รับงานแล้ว' : '⏳ รอรับงาน'}
+                                </span>
+
+                                {!isAdminAccepted && canAcceptAdminTask && currentUser?.name && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleAssignAdmin(item.id, currentUser.name)
+                                    }
+                                    className="px-2 py-0.5 rounded-md bg-[#0B2545] hover:bg-[#143968] text-white text-[10px] font-bold transition cursor-pointer"
+                                  >
+                                    รับงาน
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* เจ้าหน้าที่ BHub ภาคสนาม */}
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <div className="flex flex-col gap-1.5">
+                            <select
+                              disabled={isCancelled}
+                              value={item.field_officer || ''}
+                              onChange={(e) => handleAssignOfficer(item.id, e.target.value)}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 bg-white disabled:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                            >
+                              <option value="">-- รอภาคสนามรับงาน --</option>
+                              {officers.map((off) => (
+                                <option key={off.id} value={off.name}>
+                                  {off.name} {off.line_user_id ? '🟢' : ''}
+                                </option>
+                              ))}
+                            </select>
+
+                            {!isCancelled && (
+                              <span
+                                className={`inline-flex items-center w-fit px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                  isAccepted
+                                    ? 'bg-sky-50 text-[#0B2545] border border-[#2596BE]/40'
+                                    : 'bg-[#E89D25]/15 text-[#9A5B00] border border-[#E89D25]/40'
+                                }`}
+                              >
+                                {isAccepted
+                                  ? `✅ ${item.assign_status || 'ยืนยันรับงานแล้ว'}`
+                                  : '⏳ รอรับงาน'}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <select
+                            disabled={isCancelled}
+                            value={item.doc_status || 'รอตรวจสอบเอกสาร'}
+                            onChange={(e) => handleUpdateDocStatus(item.id, e.target.value)}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 bg-white disabled:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                          >
+                            <option value="รอแอดมินยืนยันรับงาน">รอแอดมินยืนยันรับงาน</option>
+                            <option value="รับงานแล้ว / กำลังออกสัญญา">
+                              รับงานแล้ว / กำลังออกสัญญา
+                            </option>
+                            <option value="รอตรวจสอบเอกสาร">รอตรวจสอบเอกสาร</option>
+                            <option value="เอกสารครบพร้อมทำสัญญา">เอกสารครบพร้อมทำสัญญา</option>
+                            <option value="ทำสัญญาเรียบร้อย">ทำสัญญาเรียบร้อย</option>
+                            <option value="ต้องแก้ไขเอกสาร">ต้องแก้ไขเอกสาร</option>
+                          </select>
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap text-right">
+                          <button
+                            onClick={() => openEditModal(item)}
+                            className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-sky-50 text-xs font-bold text-[#0B2545] transition cursor-pointer"
+                          >
+                            แก้ไข / เลื่อนนัด
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </main>
+
+      {/* Edit / Reschedule / Cancel Modal */}
+      {editingItem && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200">
+            <h3 className="text-lg font-extrabold text-[#0B2545] mb-4">
+              แก้ไข / เลื่อนนัดทำสัญญา
+            </h3>
+            <form onSubmit={handleSaveEdit} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-slate-700 font-semibold mb-1">ชื่อโครงการ</label>
+                <input
+                  type="text"
+                  required
+                  value={editProjectName}
+                  onChange={(e) => setEditProjectName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-700 font-semibold mb-1">เลขห้อง</label>
+                <input
+                  type="text"
+                  required
+                  value={editRoomNo}
+                  onChange={(e) => setEditRoomNo(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">วันที่นัดหมาย</label>
+                  <input
+                    type="date"
+                    required
+                    value={editDate}
+                    onChange={(e) => setEditDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">ช่วงเวลา</label>
+                  <input
+                    type="text"
+                    required
+                    value={editTimeSlot}
+                    onChange={(e) => setEditTimeSlot(e.target.value)}
+                    placeholder="เช่น 11:00 - 12:30"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-slate-700 font-semibold mb-1">ประเภทเคส</label>
+                <input
+                  type="text"
+                  value={editCaseType}
+                  onChange={(e) => setEditCaseType(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-700 font-semibold mb-1">
+                  เหตุผลการเลื่อนนัด / แก้ไข / ยกเลิกเคส
+                </label>
+                <textarea
+                  rows={2}
+                  value={changeReason}
+                  onChange={(e) => setChangeReason(e.target.value)}
+                  placeholder="ระบุเหตุผลกรณีเลื่อนวัน/เวลา หรือยกเลิกเคส"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                />
+              </div>
+
+              <div className="flex items-center justify-between pt-4 border-t border-slate-200 gap-2">
+                <button
+                  type="button"
+                  disabled={savingEdit}
+                  onClick={handleCancelCase}
+                  className="px-3 py-2 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 font-semibold text-xs cursor-pointer"
+                >
+                  ยกเลิกเคสนี้
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingItem(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-medium cursor-pointer"
+                  >
+                    ปิด
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingEdit}
+                    className="px-4 py-2 rounded-xl bg-[#0B2545] text-white border-b-2 border-[#E89D25] font-bold hover:bg-[#143968] cursor-pointer"
+                  >
+                    {savingEdit ? 'กำลังบันทึก...' : 'บันทึกการเปลี่ยนแปลง'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
