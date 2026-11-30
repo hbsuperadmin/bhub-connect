@@ -871,7 +871,7 @@ export default function AgentDashboardPage() {
                   value={editNameInput}
                   onChange={(e) => setEditNameInput(e.target.value)}
                   placeholder="ระบุชื่อเล่นที่ใช้ในระบบ..."
-                  className="px-3 py-1 rounded-lg bg-slate-800 border border-slate-600 text-xs text-white focus:outline-none focus:border-amber-400"
+                  className="px-3 py-1 rounded-lg bg-slate-800 border border-slate-600 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-amber-400"
                 />
                 <button
                   type="submit"
@@ -944,7 +944,7 @@ export default function AgentDashboardPage() {
                 onChange={(e) =>
                   setSelectedMonth(e.target.value || buildYearMonthFromDate(new Date()))
                 }
-                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
               />
             </div>
           </div>
@@ -1050,7 +1050,7 @@ export default function AgentDashboardPage() {
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="ค้นหาชื่อโครงการ, เลขห้อง, ประเภทงาน, ผู้รับงานธุรการ, หรือผู้รับงานภาคสนาม..."
-            className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+            className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900"
           />
         </div>
 
@@ -1333,7 +1333,7 @@ export default function AgentDashboardPage() {
                 value={trackingCarrierInput}
                 onChange={(e) => setTrackingCarrierInput(e.target.value)}
                 placeholder="เช่น ไปรษณีย์ไทย (EMS), Flash, Kerry"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900"
               />
             </div>
 
@@ -1346,7 +1346,7 @@ export default function AgentDashboardPage() {
                 value={trackingNoInput}
                 onChange={(e) => setTrackingNoInput(e.target.value)}
                 placeholder="เช่น EF123456789TH"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900"
               />
             </div>
 
@@ -1359,7 +1359,7 @@ export default function AgentDashboardPage() {
                 value={coordinationNoteInput}
                 onChange={(e) => setCoordinationNoteInput(e.target.value)}
                 placeholder="เช่น ส่งสัญญาฉบับจริงให้เจ้าของทางไปรษณีย์แล้ว / แจ้งผลตรวจห้องให้ลูกค้าแล้ว"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900"
               />
             </div>
 
@@ -1425,7 +1425,7 @@ export default function AgentDashboardPage() {
                 required
                 value={newDate}
                 onChange={(e) => setNewDate(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
               />
             </div>
 
@@ -1489,7 +1489,7 @@ export default function AgentDashboardPage() {
                         key={item.id}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
                       >
-                        - {officer} ({slotText}) • โซน: {zoneText}
+                        • {officer} ({slotText}) • โซน: {zoneText}
                       </span>
                     );
                   })}
@@ -1506,7 +1506,7 @@ export default function AgentDashboardPage() {
                 value={rescheduleReason}
                 onChange={(e) => setRescheduleReason(e.target.value)}
                 placeholder="เช่น ลูกค้าขอเลื่อนเป็นช่วงบ่าย, รอเอกสารเจ้าของห้อง..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900"
               />
             </div>
 
@@ -1571,7 +1571,7 @@ export default function AgentDashboardPage() {
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
                 placeholder="เช่น ลูกค้ายกเลิกสัญญา, เจ้าของห้องปล่อยเช่าแล้ว..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-500"
               />
             </div>
 
