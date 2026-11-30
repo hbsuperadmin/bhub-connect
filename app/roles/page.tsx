@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/src/utils/supabase';
 
-type RoleKey = 'superadmin' | 'bhubadmin' | 'admin_staff' | 'bhubfo' | 'agent';
+type RoleKey = 'superadmin' | 'bhubadmin' | 'bhub_contract' | 'bhubfo' | 'agent';
 
 interface PermissionRow {
   area: string;
@@ -14,11 +14,11 @@ interface PermissionRow {
 }
 
 const ROLES: { key: RoleKey; label: string; sub: string }[] = [
-  { key: 'superadmin', label: 'Superadmin', sub: 'ผู้ดูแลสูงสุด' },
-  { key: 'bhubadmin', label: 'BHubadmin', sub: 'จัดการตาราง' },
-  { key: 'admin_staff', label: 'ธุรการ', sub: 'ออกสัญญา / คิว' },
-  { key: 'bhubfo', label: 'BHubFO', sub: 'ภาคสนาม' },
-  { key: 'agent', label: 'Agent', sub: 'ผู้ลงคิว (AG)' },
+  { key: 'superadmin', label: 'Superadmin', sub: 'เข้าทุกหน้า + จัดการทุกอย่าง' },
+  { key: 'bhubadmin', label: 'Bhubadmin', sub: 'ทำได้ทุกอย่าง ยกเว้นลบสมาชิก' },
+  { key: 'agent', label: 'AG', sub: 'ลงคิว, ดูสถานะงานตัวเอง, ประสานงาน' },
+  { key: 'bhub_contract', label: 'Bhub Contract', sub: 'รับงาน, ออกสัญญา, แจ้งสถานะ' },
+  { key: 'bhubfo', label: 'Bhub Field', sub: 'รับงานภาคสนาม, กำหนดตาราง, คืนงาน' },
 ];
 
 const PERMISSION_ROWS: PermissionRow[] = [
@@ -28,9 +28,9 @@ const PERMISSION_ROWS: PermissionRow[] = [
     values: {
       superadmin: 'เต็มสิทธิ์',
       bhubadmin: 'เต็มสิทธิ์',
-      admin_staff: 'ดู / รับงานธุรการ',
-      bhubfo: 'ดู / อัปเดต',
       agent: 'ดู / ติดตาม',
+      bhub_contract: 'ดู / รับงานธุรการ',
+      bhubfo: 'ดู / อัปเดต',
     },
   },
   {
@@ -39,9 +39,20 @@ const PERMISSION_ROWS: PermissionRow[] = [
     values: {
       superadmin: 'ลงเอง + ลงแทนได้',
       bhubadmin: 'ลงเอง + ลงแทนได้',
-      admin_staff: 'ลงคิวได้',
-      bhubfo: 'ลงตามบัญชีตัวเอง',
-      agent: 'ลงตามบัญชีตัวเอง',
+      agent: 'ลงคิวได้',
+      bhub_contract: 'ลงคิวได้',
+      bhubfo: 'ไม่ใช้งานหลัก',
+    },
+  },
+  {
+    area: 'คิวงานของฉัน & ประสานงาน',
+    path: '/my-work',
+    values: {
+      superadmin: 'ดูทั้งหมด',
+      bhubadmin: 'ดูทั้งหมด',
+      agent: 'ดูสถานะ / เลื่อน ≥24ชม. / ส่งพัสดุ',
+      bhub_contract: 'ติดตามงานที่เกี่ยวข้อง',
+      bhubfo: 'ติดตามงานภาคสนาม',
     },
   },
   {
@@ -50,9 +61,9 @@ const PERMISSION_ROWS: PermissionRow[] = [
     values: {
       superadmin: 'จัดการทั้งหมด',
       bhubadmin: 'จัดการทั้งหมด',
-      admin_staff: 'รับงาน / ดำเนินงาน',
-      bhubfo: 'ไม่ใช้งาน',
       agent: 'ไม่ใช้งาน',
+      bhub_contract: 'รับงาน / ออกสัญญา / แจ้งสถานะ',
+      bhubfo: 'ไม่ใช้งาน',
     },
   },
   {
@@ -61,9 +72,9 @@ const PERMISSION_ROWS: PermissionRow[] = [
     values: {
       superadmin: 'เข้าถึงได้',
       bhubadmin: 'เข้าถึงได้',
-      admin_staff: 'เข้าถึงได้',
-      bhubfo: 'เข้าถึงได้',
-      agent: 'เข้าถึงได้',
+      agent: 'ดูตาราง / วันว่าง',
+      bhub_contract: 'ดูตารางนัดหมาย',
+      bhubfo: 'กำหนดตารางวันว่างของตัวเอง',
     },
   },
   {
@@ -72,32 +83,60 @@ const PERMISSION_ROWS: PermissionRow[] = [
     values: {
       superadmin: 'เต็มสิทธิ์',
       bhubadmin: 'เต็มสิทธิ์',
-      admin_staff: 'ดูภาพรวม',
-      bhubfo: 'รับงานของตัวเอง',
       agent: 'ดูรายการของฉัน',
+      bhub_contract: 'ดูภาพรวม',
+      bhubfo: 'รับงานภาคสนาม / คืนงาน',
     },
   },
   {
     area: 'จัดการสมาชิก & สิทธิ์',
     path: '/users & /roles',
     values: {
-      superadmin: 'เข้าถึงได้',
-      bhubadmin: 'จำกัดสิทธิ์',
-      admin_staff: 'จำกัดสิทธิ์',
-      bhubfo: 'ดูสรุปสิทธิ์',
+      superadmin: 'เพิ่ม / แก้ไข / ลบสมาชิกได้',
+      bhubadmin: 'แก้ไขได้ (ห้ามลบสมาชิก)',
       agent: 'ดูสรุปสิทธิ์',
+      bhub_contract: 'ดูสรุปสิทธิ์',
+      bhubfo: 'ดูสรุปสิทธิ์',
     },
   },
 ];
 
+function normalizeRoleKey(rawRole?: string | null): RoleKey {
+  const r = String(rawRole || '').trim().toLowerCase();
+  if (r === 'superadmin') return 'superadmin';
+  if (r === 'bhubadmin' || r === 'admin' || r === 'bhub') return 'bhubadmin';
+  if (
+    r === 'bhub_contract' ||
+    r === 'contract_admin' ||
+    r === 'admin_staff' ||
+    r === 'staff'
+  ) {
+    return 'bhub_contract';
+  }
+  if (r === 'bhubfo' || r === 'bhub_field' || r === 'field') return 'bhubfo';
+  return 'agent';
+}
+
 function getBadgeStyle(text: string): string {
-  if (text.includes('เต็มสิทธิ์') || text.includes('จัดการทั้งหมด') || text.includes('ลงเอง +')) {
+  if (
+    text.includes('เต็มสิทธิ์') ||
+    text.includes('จัดการทั้งหมด') ||
+    text.includes('ลงเอง +') ||
+    text.includes('เพิ่ม / แก้ไข / ลบ')
+  ) {
     return 'bg-emerald-50 text-emerald-800 border-emerald-200';
   }
-  if (text.includes('รับงาน') || text.includes('เข้าถึงได้') || text.includes('ลงคิว') || text.includes('ลงตาม')) {
+  if (
+    text.includes('รับงาน') ||
+    text.includes('เข้าถึงได้') ||
+    text.includes('ลงคิว') ||
+    text.includes('ดูสถานะ') ||
+    text.includes('กำหนดตาราง') ||
+    text.includes('ดูตาราง')
+  ) {
     return 'bg-sky-50 text-[#0B2545] border-[#2596BE]/35';
   }
-  if (text.includes('จำกัด')) {
+  if (text.includes('ห้ามลบ') || text.includes('ดูสรุป')) {
     return 'bg-amber-50 text-amber-800 border-amber-200';
   }
   return 'bg-slate-100 text-slate-500 border-slate-200';
@@ -137,21 +176,8 @@ export default function RolesPage() {
         'ผู้ใช้งาน';
       setUserName(resolvedName);
 
-      const rawRole = String(profile?.role || user.user_metadata?.role || 'agent')
-        .trim()
-        .toLowerCase();
-
-      if (rawRole === 'superadmin' || rawRole === 'admin') {
-        setActiveRole('superadmin');
-      } else if (rawRole === 'bhubadmin' || rawRole === 'bhub') {
-        setActiveRole('bhubadmin');
-      } else if (rawRole === 'admin_staff' || rawRole === 'staff' || rawRole === 'contract_admin') {
-        setActiveRole('admin_staff');
-      } else if (rawRole === 'bhubfo') {
-        setActiveRole('bhubfo');
-      } else {
-        setActiveRole('agent');
-      }
+      const rawRole = profile?.role || user.user_metadata?.role || 'agent';
+      setActiveRole(normalizeRoleKey(rawRole));
     } catch {
       // ใช้ค่าเริ่มต้น
     }
@@ -159,7 +185,6 @@ export default function RolesPage() {
 
   return (
     <div className="min-h-screen bg-[#F4F8FC] text-slate-900">
-      {/* Top Bar เรียบง่าย */}
       <header className="bg-[#0B2545] text-white border-b-4 border-[#E89D25] px-4 sm:px-6 py-4">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -167,7 +192,7 @@ export default function RolesPage() {
               BHub Connect • สิทธิ์การใช้งาน
             </div>
             <h1 className="text-lg sm:text-xl font-extrabold">
-              สรุปสิทธิ์การเข้าถึงตาม Role
+              สรุปสิทธิ์การเข้าถึงตาม Role (5 ระดับสิทธิ์)
             </h1>
           </div>
 
@@ -189,7 +214,6 @@ export default function RolesPage() {
       </header>
 
       <main className="max-w-6xl mx-auto p-4 sm:p-6 space-y-4">
-        {/* แถบสรุป Role แบบกระชับ */}
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
           {ROLES.map((role) => {
             const isCurrent = activeRole === role.key;
@@ -218,7 +242,6 @@ export default function RolesPage() {
           })}
         </div>
 
-        {/* ตารางเปรียบเทียบสิทธิ์ */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs sm:text-sm">

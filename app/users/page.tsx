@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/src/utils/supabase';
 
-type UserRole = 'superadmin' | 'bhubadmin' | 'admin_staff' | 'bhubfo' | 'agent';
+type UserRole = 'superadmin' | 'bhubadmin' | 'agent' | 'bhub_contract' | 'bhubfo';
 
 interface UserProfile {
   id: string;
@@ -27,62 +27,63 @@ const ROLE_CONFIG: Record<
   }
 > = {
   superadmin: {
-    label: 'Superadmin (สิทธิ์สูงสุด)',
+    label: 'Superadmin (เข้าทุกหน้า + จัดการทุกอย่าง)',
     shortLabel: 'Superadmin',
-    desc: 'เพิ่ม / ลบ / แก้ไขสมาชิก และจัดการระบบได้ทั้งหมด',
+    desc: 'เข้าทุกหน้า + จัดการทุกอย่าง รวมถึงเพิ่ม/แก้ไข/ลบสมาชิก',
     badgeClass: 'bg-purple-100 text-purple-800 border-purple-200',
     cardActiveClass: 'bg-purple-50/50 border-purple-500 ring-2 ring-purple-500/10',
     textClass: 'text-purple-700',
   },
   bhubadmin: {
-    label: 'BHubadmin (หัวหน้างาน / จัดการตาราง)',
-    shortLabel: 'BHubadmin',
-    desc: 'จัดการคิวและตารางงานได้ แต่แก้ไขสมาชิกหรือสิทธิ์ไม่ได้',
+    label: 'Bhubadmin (ทำได้ทุกอย่าง ยกเว้นลบสมาชิก)',
+    shortLabel: 'Bhubadmin',
+    desc: 'ทำได้ทุกอย่าง ยกเว้นลบสมาชิก',
     badgeClass: 'bg-sky-100 text-sky-800 border-sky-200',
     cardActiveClass: 'bg-sky-50/50 border-sky-500 ring-2 ring-sky-500/10',
     textClass: 'text-sky-700',
   },
-  admin_staff: {
-    label: 'Admin Staff (ธุรการ / ฝ่ายออกสัญญา)',
-    shortLabel: 'ธุรการ',
-    desc: 'รับงานและดำเนินการคิวงานธุรการ / ตรวจสอบและจัดทำสัญญา',
+  agent: {
+    label: 'AG (ลงคิว, ดูสถานะงานตัวเอง, ประสานงาน)',
+    shortLabel: 'AG',
+    desc: 'ลงคิว, ดูสถานะงานตัวเอง, ประสานงาน',
+    badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    cardActiveClass: 'bg-emerald-50/50 border-emerald-500 ring-2 ring-emerald-500/10',
+    textClass: 'text-emerald-700',
+  },
+  bhub_contract: {
+    label: 'Bhub Contract (รับงาน, ออกสัญญา, แจ้งสถานะ)',
+    shortLabel: 'Bhub Contract',
+    desc: 'รับงาน, ออกสัญญา, แจ้งสถานะ',
     badgeClass: 'bg-indigo-100 text-indigo-800 border-indigo-200',
     cardActiveClass: 'bg-indigo-50/50 border-indigo-500 ring-2 ring-indigo-500/10',
     textClass: 'text-indigo-700',
   },
   bhubfo: {
-    label: 'BHubFO (เจ้าหน้าที่ภาคสนาม)',
-    shortLabel: 'BHubFO',
-    desc: 'จัดการเฉพาะส่วนของตัวเอง เช่น ลงปฏิทินวันว่าง กดรับงานภาคสนาม',
+    label: 'Bhub Field / BhubFo (รับงานภาคสนาม, กำหนดตาราง, คืนงาน)',
+    shortLabel: 'Bhub Field',
+    desc: 'รับงานภาคสนาม, กำหนดตาราง, คืนงาน',
     badgeClass: 'bg-amber-100 text-amber-800 border-amber-200',
     cardActiveClass: 'bg-amber-50/50 border-amber-500 ring-2 ring-amber-500/10',
     textClass: 'text-amber-700',
-  },
-  agent: {
-    label: 'Agent (ผู้ลงคิว / เอเจนต์)',
-    shortLabel: 'Agent',
-    desc: 'ลงคิวทำสัญญาและติดตามสถานะคิวของฝั่งตนเอง',
-    badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-    cardActiveClass: 'bg-emerald-50/50 border-emerald-500 ring-2 ring-emerald-500/10',
-    textClass: 'text-emerald-700',
   },
 };
 
 const ROLE_ORDER: UserRole[] = [
   'superadmin',
   'bhubadmin',
-  'admin_staff',
-  'bhubfo',
   'agent',
+  'bhub_contract',
+  'bhubfo',
 ];
 
 function normalizeRole(raw: string | undefined): UserRole {
-  if (raw === 'superadmin' || raw === 'admin') return 'superadmin';
-  if (raw === 'bhubadmin' || raw === 'bhub') return 'bhubadmin';
-  if (raw === 'admin_staff' || raw === 'staff' || raw === 'contract_admin') {
-    return 'admin_staff';
+  const r = String(raw || '').trim().toLowerCase();
+  if (r === 'superadmin') return 'superadmin';
+  if (r === 'bhubadmin' || r === 'admin' || r === 'bhub') return 'bhubadmin';
+  if (r === 'bhub_contract' || r === 'contract_admin' || r === 'admin_staff' || r === 'staff') {
+    return 'bhub_contract';
   }
-  if (raw === 'bhubfo') return 'bhubfo';
+  if (r === 'bhubfo' || r === 'field') return 'bhubfo';
   return 'agent';
 }
 
@@ -98,7 +99,9 @@ export default function UserManagementPage() {
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const isSuperadmin = currentUserRole === 'superadmin';
+  const canManageUsers =
+    currentUserRole === 'superadmin' || currentUserRole === 'bhubadmin';
+  const canDeleteUsers = currentUserRole === 'superadmin';
 
   useEffect(() => {
     fetchUsers();
@@ -132,8 +135,8 @@ export default function UserManagementPage() {
       const myRole = normalizeRole(myProfile?.role);
       setCurrentUserRole(myRole);
 
-      if (myRole !== 'superadmin') {
-        router.replace('/');
+      if (myRole !== 'superadmin' && myRole !== 'bhubadmin') {
+        router.replace(myRole === 'bhubfo' ? '/field' : '/my-work');
         return;
       }
 
@@ -157,8 +160,8 @@ export default function UserManagementPage() {
   }
 
   async function handleRoleChange(userId: string, newRole: UserRole) {
-    if (!isSuperadmin) {
-      showToast('error', 'เฉพาะ Superadmin เท่านั้นที่สามารถเปลี่ยนสิทธิ์ได้');
+    if (!canManageUsers) {
+      showToast('error', 'คุณไม่มีสิทธิ์เปลี่ยนสิทธิ์ผู้ใช้งาน');
       return;
     }
 
@@ -176,14 +179,14 @@ export default function UserManagementPage() {
       );
       showToast('success', `เปลี่ยนสิทธิ์เป็น ${ROLE_CONFIG[newRole].shortLabel} เรียบร้อยแล้ว`);
     } catch (err: any) {
-      showToast('error', err?.message || 'อัปเดตสิทธิ์ไม่สำเร็จ (ตรวจสอบสิทธิ์ Superadmin)');
+      showToast('error', err?.message || 'อัปเดตสิทธิ์ไม่สำเร็จ');
     } finally {
       setSavingId(null);
     }
   }
 
   async function handleNameUpdate(userId: string, newName: string) {
-    if (!isSuperadmin && userId !== currentUserId) return;
+    if (!canManageUsers && userId !== currentUserId) return;
 
     const trimmed = newName.trim();
     if (!trimmed) return;
@@ -208,7 +211,7 @@ export default function UserManagementPage() {
   }
 
   async function handleDeleteUser(user: UserProfile) {
-    if (!isSuperadmin) {
+    if (!canDeleteUsers) {
       showToast('error', 'เฉพาะ Superadmin เท่านั้นที่สามารถลบสมาชิกได้');
       return;
     }
@@ -242,7 +245,7 @@ export default function UserManagementPage() {
     return matchesSearch && matchesRole;
   });
 
-  if (loading || !isSuperadmin) {
+  if (loading || !canManageUsers) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-500">
         กำลังตรวจสอบสิทธิ์การเข้าถึง...
@@ -263,7 +266,7 @@ export default function UserManagementPage() {
             </a>
             <div className="h-5 w-[1px] bg-slate-200 hidden sm:block" />
             <h1 className="text-base sm:text-lg font-bold text-slate-900">
-              จัดการสิทธิ์ผู้ใช้งาน (5 ระดับสิทธิ์)
+              จัดการสิทธิ์ผู้ใช้งาน (5 Role)
             </h1>
           </div>
 
@@ -350,7 +353,9 @@ export default function UserManagementPage() {
             <div>
               <h2 className="text-base font-bold text-slate-900">รายชื่อสมาชิกในระบบ</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                สิทธิ์ Superadmin: แก้ไขชื่อเล่น เปลี่ยนสิทธิ์ 5 ระดับ และลบสมาชิกได้
+                {canDeleteUsers
+                  ? 'สิทธิ์ Superadmin: แก้ไขชื่อเล่น เปลี่ยนสิทธิ์ 5 ระดับ และลบสมาชิกได้'
+                  : 'สิทธิ์ Bhubadmin: แก้ไขชื่อเล่นและเปลี่ยนสิทธิ์ได้ (สงวนสิทธิ์ลบสมาชิกเฉพาะ Superadmin)'}
               </p>
             </div>
 
@@ -386,7 +391,9 @@ export default function UserManagementPage() {
                   <th className="py-3.5 px-5">อีเมล</th>
                   <th className="py-3.5 px-5">สิทธิ์ปัจจุบัน</th>
                   <th className="py-3.5 px-5">เปลี่ยนสิทธิ์</th>
-                  <th className="py-3.5 px-5 text-right">จัดการ</th>
+                  {canDeleteUsers && (
+                    <th className="py-3.5 px-5 text-right">ลบสมาชิก</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
@@ -400,7 +407,7 @@ export default function UserManagementPage() {
                         <div className="flex items-center gap-2">
                           <input
                             type="text"
-                            disabled={!isSuperadmin && !isSelf}
+                            disabled={!canManageUsers && !isSelf}
                             defaultValue={user.full_name || user.name || ''}
                             onBlur={(e) => {
                               const oldVal = user.full_name || user.name || '';
@@ -434,7 +441,7 @@ export default function UserManagementPage() {
                       <td className="py-3.5 px-5">
                         <select
                           value={user.role}
-                          disabled={!isSuperadmin || savingId === user.id || isSelf}
+                          disabled={!canManageUsers || savingId === user.id || isSelf}
                           onChange={(e) =>
                             handleRoleChange(user.id, e.target.value as UserRole)
                           }
@@ -448,16 +455,18 @@ export default function UserManagementPage() {
                         </select>
                       </td>
 
-                      <td className="py-3.5 px-5 text-right">
-                        <button
-                          type="button"
-                          disabled={!isSuperadmin || isSelf || deletingId === user.id}
-                          onClick={() => handleDeleteUser(user)}
-                          className="px-3 py-1.5 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-50 border border-red-200 transition-colors disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-                        >
-                          {deletingId === user.id ? 'กำลังลบ...' : 'ลบสมาชิก'}
-                        </button>
-                      </td>
+                      {canDeleteUsers && (
+                        <td className="py-3.5 px-5 text-right">
+                          <button
+                            type="button"
+                            disabled={isSelf || deletingId === user.id}
+                            onClick={() => handleDeleteUser(user)}
+                            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-50 border border-red-200 transition-colors disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+                          >
+                            {deletingId === user.id ? 'กำลังลบ...' : 'ลบสมาชิก'}
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

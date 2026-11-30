@@ -61,12 +61,23 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: 'ยกเลิก',
 };
 
+const DOC_HOLDER_OPTIONS = [
+  'อยู่กับธุรการ (กำลังจัดทำ)',
+  'ส่งให้ภาคสนามปริ้น/เซ็นหน้างาน',
+  'นำส่งให้ AG ประสานงานต่อ',
+  'ส่งไปรษณีย์ให้เจ้าของห้องแล้ว',
+  'ครบทุกฝ่าย (ปิดจ๊อบเอกสาร)',
+] as const;
+
 const FILTER_TABS = ['queued', 'assigned', 'in_progress', 'completed', 'cancelled'] as const;
 
 function getCurrentMonthIso(): string {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  return '';
+}
+
+function buildMonthIso(d: Date): string {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
   return `${yyyy}-${mm}`;
 }
 
@@ -105,36 +116,74 @@ function formatThaiMonthLabel(monthIso: string): string {
   return monthIso;
 }
 
-function parseTaskOwnerInfo(notes?: string | null): {
-  pc: string | null;
-  fo: string | null;
-  bookedBy: string | null;
-  cleanNotes: string;
-} {
+function extractFieldFromNotes(notes: string, label: string): string | null {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`${escaped}:\\s*([^|•\\]]+)`, 'i');
+  const match = notes.match(regex);
+  return match ? match[1].trim() : null;
+}
+
+function parseTaskOwnerInfo(notes?: string | null) {
   if (!notes) {
-    return { pc: null, fo: null, bookedBy: null, cleanNotes: '' };
+    return {
+      pc: null,
+      fo: null,
+      bookedBy: null,
+      tracking: null,
+      inspectionUrl: null,
+      contractKindLabel: 'ออกสัญญาเช่า',
+      docIssuer: null,
+      signingRule: null,
+      tm30Summary: null,
+      docHolder: null,
+      issueNote: null,
+      cleanNotes: '',
+    };
   }
 
-  const pcMatch = notes.match(/AG\(PC\):\s*([^|•\]]+)/i);
-  const foMatch = notes.match(/AG\(FO\):\s*([^|•\]]+)/i);
+  const rawPc = extractFieldFromNotes(notes, 'AG(PC)') || '';
+  const rawFo = extractFieldFromNotes(notes, 'AG(FO)') || '';
   const bookedMatch = notes.match(/AG:\s*([^|(•\]]+)/i);
-
-  const rawPc = pcMatch ? pcMatch[1].trim() : '';
-  const rawFo = foMatch ? foMatch[1].trim() : '';
   const rawBooked = bookedMatch ? bookedMatch[1].trim() : '';
 
   const pc = rawPc && rawPc !== 'ไม่มี' ? rawPc : null;
   const fo = rawFo && rawFo !== 'ไม่มี' ? rawFo : null;
   const bookedBy = rawBooked || null;
 
-  // ตัดส่วน AG: ... (PC: ... | FO: ...) ออกจากการแสดงซ้ำในบรรทัดรายละเอียด
+  const tracking = extractFieldFromNotes(notes, 'เลขพัสดุไปรษณีย์');
+  const inspectionUrl = extractFieldFromNotes(notes, 'ไฟล์ตรวจห้อง');
+  const docIssuer = extractFieldFromNotes(notes, 'เอกสารที่ออก');
+  const signingRule = extractFieldFromNotes(notes, 'การลงนาม/สั่งปริ้น');
+  const tm30Summary = extractFieldFromNotes(notes, 'TM30');
+  const docHolder = extractFieldFromNotes(notes, 'ตำแหน่งเอกสาร');
+  const issueNote = extractFieldFromNotes(notes, 'แจ้งปัญหา');
+
+  const isRenewal =
+    notes.includes('ต่อสัญญาเช่ารายปี') || notes.includes('ต่อสัญญาเช่า');
+  const contractKindLabel = isRenewal
+    ? 'ต่อสัญญาเช่ารายปี'
+    : 'ทำสัญญาเช่าใหม่';
+
   const cleanNotes = notes
     .replace(/\s*•?\s*AG:\s*[^•\[]+/gi, '')
     .replace(/\[AG\(PC\):[^\]]+\]\s*/gi, '')
     .replace(/^\s*•\s*/, '')
     .trim();
 
-  return { pc, fo, bookedBy, cleanNotes };
+  return {
+    pc,
+    fo,
+    bookedBy,
+    tracking,
+    inspectionUrl,
+    contractKindLabel,
+    docIssuer,
+    signingRule,
+    tm30Summary,
+    docHolder,
+    issueNote,
+    cleanNotes,
+  };
 }
 
 export default function QueuePage() {
@@ -142,26 +191,39 @@ export default function QueuePage() {
 
   const [allTasks, setAllTasks] = useState<Task[]>([]);
   const [filter, setFilter] = useState<string>('queued');
-  const [selectedMonth, setSelectedMonth] = useState<string>('');
+  const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentMonthIso());
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [userId, setUserId] = useState<string | null>(null);
+  const [userName, setUserName] = useState<string>('ธุรการ');
   const [canBackToMainDashboard, setCanBackToMainDashboard] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // ฟอร์มสร้างคิวงานธุรการใหม่
+  // ฟอร์มสร้างคิวงานออกสัญญาใหม่
   const [showCreateForm, setShowCreateForm] = useState<boolean>(false);
-  const [newTaskType, setNewTaskType] = useState<string>('contract_sign');
+  const [newContractMode, setNewContractMode] = useState<'new' | 'renewal'>('new');
   const [newPriority, setNewPriority] = useState<string>('normal');
   const [newDueDate, setNewDueDate] = useState<string>('');
   const [newNotes, setNewNotes] = useState<string>('');
   const [creatingTask, setCreatingTask] = useState<boolean>(false);
 
+  // โมดอลติดตามเอกสาร & เลขพัสดุไปรษณีย์
+  const [docModalTask, setDocModalTask] = useState<Task | null>(null);
+  const [docHolderInput, setDocHolderInput] = useState<string>(DOC_HOLDER_OPTIONS[0]);
+  const [trackingInput, setTrackingInput] = useState<string>('');
+  const [docNoteInput, setDocNoteInput] = useState<string>('');
+  const [savingDocUpdate, setSavingDocUpdate] = useState<boolean>(false);
+
+  // โมดอลแจ้งปัญหา (ติดอะไร) กลับไปหา AG
+  const [issueModalTask, setIssueModalTask] = useState<Task | null>(null);
+  const [issueReasonInput, setIssueReasonInput] = useState<string>('');
+  const [savingIssue, setSavingIssue] = useState<boolean>(false);
+
   const showToast = useCallback((type: 'success' | 'error', text: string) => {
     setToast({ type, text });
-    setTimeout(() => setToast(null), 3000);
+    setTimeout(() => setToast(null), 3500);
   }, []);
 
   const initUser = useCallback(async () => {
@@ -179,7 +241,7 @@ export default function QueuePage() {
 
       const { data: profile } = await supabase
         .from('users')
-        .select('role')
+        .select('name, full_name, role')
         .eq('id', user.id)
         .maybeSingle();
 
@@ -187,6 +249,12 @@ export default function QueuePage() {
         .trim()
         .toLowerCase();
       setCanBackToMainDashboard(ADMIN_DASHBOARD_ROLES.has(role));
+      setUserName(
+        profile?.full_name ||
+          profile?.name ||
+          user.email?.split('@')[0] ||
+          'ธุรการ'
+      );
 
       return user.id;
     } catch {
@@ -212,7 +280,7 @@ export default function QueuePage() {
   }, [showToast]);
 
   useEffect(() => {
-    setSelectedMonth(getCurrentMonthIso());
+    setSelectedMonth(buildMonthIso(new Date()));
     initUser();
     fetchAllTasks();
   }, [initUser, fetchAllTasks]);
@@ -231,24 +299,15 @@ export default function QueuePage() {
       cancelled: 0,
     };
 
-    let contractCompleted = 0;
-    let contractCancelled = 0;
-
     monthTasks.forEach((t) => {
       if (counts[t.status] !== undefined) {
         counts[t.status] += 1;
-      }
-      if (t.task_type === 'contract_sign') {
-        if (t.status === 'completed') contractCompleted += 1;
-        if (t.status === 'cancelled') contractCancelled += 1;
       }
     });
 
     return {
       counts,
       totalInMonth: monthTasks.length,
-      contractCompleted,
-      contractCancelled,
     };
   }, [monthTasks]);
 
@@ -274,13 +333,17 @@ export default function QueuePage() {
     e.preventDefault();
     setCreatingTask(true);
     try {
+      const modePrefix =
+        newContractMode === 'renewal' ? 'ต่อสัญญาเช่ารายปี' : 'ทำสัญญาเช่าใหม่';
+      const combinedNote = [modePrefix, newNotes.trim()].filter(Boolean).join(' • ');
+
       const { error } = await supabase.from('task_queue').insert([
         {
-          task_type: newTaskType,
+          task_type: 'contract_sign',
           priority: newPriority,
           status: 'queued',
           due_date: newDueDate || null,
-          notes: newNotes.trim() || null,
+          notes: combinedNote || null,
           assigned_to: null,
         },
       ]);
@@ -289,9 +352,10 @@ export default function QueuePage() {
 
       setNewNotes('');
       setNewDueDate('');
+      setNewContractMode('new');
       setShowCreateForm(false);
       setFilter('queued');
-      showToast('success', 'เพิ่มคิวงานธุรการใหม่เรียบร้อยแล้ว');
+      showToast('success', `เพิ่มคิว${modePrefix}เรียบร้อยแล้ว`);
       await fetchAllTasks();
     } catch (err: any) {
       showToast('error', err?.message || 'เพิ่มคิวงานไม่สำเร็จ');
@@ -319,7 +383,28 @@ export default function QueuePage() {
       if (error) throw error;
 
       if (task.appointment_id) {
-        if (nextStatus === 'completed') {
+        if (nextStatus === 'in_progress') {
+          const { data: appt } = await supabase
+            .from('appointments')
+            .select('notes')
+            .eq('id', task.appointment_id)
+            .maybeSingle();
+
+          const cleanedNotes = String(appt?.notes || '')
+            .replace(/\n?\[ธุรการรับงาน:\s*[^\]]+\]/g, '')
+            .trim();
+          const updatedApptNotes = [cleanedNotes, `[ธุรการรับงาน: ${userName}]`]
+            .filter(Boolean)
+            .join('\n');
+
+          await supabase
+            .from('appointments')
+            .update({
+              doc_status: 'รับงานแล้ว / กำลังออกสัญญา',
+              notes: updatedApptNotes,
+            })
+            .eq('id', task.appointment_id);
+        } else if (nextStatus === 'completed') {
           await supabase
             .from('appointments')
             .update({ doc_status: 'ทำสัญญาเรียบร้อย' })
@@ -340,6 +425,178 @@ export default function QueuePage() {
       setBusyId(null);
     }
   };
+
+  const handlePriorityChange = async (task: Task, nextPriority: string) => {
+    setBusyId(task.id);
+    try {
+      const { error } = await supabase
+        .from('task_queue')
+        .update({ priority: nextPriority })
+        .eq('id', task.id);
+      if (error) throw error;
+      showToast('success', `ปรับความเร่งด่วนเป็น "${PRIORITY_LABEL[nextPriority]}" แล้ว`);
+      await fetchAllTasks();
+    } catch (err: any) {
+      showToast('error', err?.message || 'เปลี่ยนลำดับความสำคัญไม่สำเร็จ');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  function openDocModal(task: Task) {
+    const info = parseTaskOwnerInfo(task.notes);
+    setDocModalTask(task);
+    setDocHolderInput(info.docHolder || DOC_HOLDER_OPTIONS[0]);
+    setTrackingInput(info.tracking || '');
+    setDocNoteInput('');
+  }
+
+  async function handleSaveDocTracking(e: React.FormEvent) {
+    e.preventDefault();
+    if (!docModalTask) return;
+
+    setSavingDocUpdate(true);
+    try {
+      const trimmedTracking = trackingInput.trim();
+      const trimmedNote = docNoteInput.trim();
+
+      const stampParts = [
+        `ตำแหน่งเอกสาร: ${docHolderInput}`,
+        trimmedTracking ? `เลขพัสดุไปรษณีย์: ${trimmedTracking}` : '',
+        trimmedNote ? `หมายเหตุนำส่ง: ${trimmedNote}` : '',
+      ].filter(Boolean);
+
+      const cleanedBase = String(docModalTask.notes || '')
+        .replace(/\[ตำแหน่งเอกสาร:[^\]]+\]/g, '')
+        .trim();
+      const updatedNotes = `${cleanedBase} [${stampParts.join(' | ')}]`.trim();
+
+      const { error } = await supabase
+        .from('task_queue')
+        .update({ notes: updatedNotes })
+        .eq('id', docModalTask.id);
+      if (error) throw error;
+
+      if (docModalTask.appointment_id) {
+        const { data: appt } = await supabase
+          .from('appointments')
+          .select('notes, doc_status')
+          .eq('id', docModalTask.appointment_id)
+          .maybeSingle();
+
+        const apptBase = String(appt?.notes || '')
+          .replace(/\[ตำแหน่งเอกสาร:[^\]]+\]/g, '')
+          .trim();
+        const updatedApptNotes = `${apptBase}\n[${stampParts.join(' | ')}]`.trim();
+
+        const apptPatch: Record<string, any> = {
+          notes: updatedApptNotes,
+        };
+        if (trimmedTracking) {
+          apptPatch.tracking_number = trimmedTracking;
+        }
+        if (docHolderInput === 'ครบทุกฝ่าย (ปิดจ๊อบเอกสาร)') {
+          apptPatch.doc_status = 'ทำสัญญาเรียบร้อย';
+        } else if (
+          docHolderInput === 'ส่งให้ภาคสนามปริ้น/เซ็นหน้างาน' ||
+          docHolderInput === 'นำส่งให้ AG ประสานงานต่อ'
+        ) {
+          apptPatch.doc_status = 'เอกสารครบพร้อมทำสัญญา';
+        }
+
+        await supabase
+          .from('appointments')
+          .update(apptPatch)
+          .eq('id', docModalTask.appointment_id);
+      }
+
+      showToast('success', 'บันทึกตำแหน่งเอกสารและเลขพัสดุเรียบร้อยแล้ว');
+      setDocModalTask(null);
+      await fetchAllTasks();
+    } catch (err: any) {
+      showToast('error', err?.message || 'บันทึกสถานะเอกสารไม่สำเร็จ');
+    } finally {
+      setSavingDocUpdate(false);
+    }
+  }
+
+  function openIssueModal(task: Task) {
+    const info = parseTaskOwnerInfo(task.notes);
+    setIssueModalTask(task);
+    setIssueReasonInput(info.issueNote || '');
+  }
+
+  async function handleReportIssueToAg(e: React.FormEvent) {
+    e.preventDefault();
+    if (!issueModalTask || !issueReasonInput.trim()) {
+      showToast('error', 'กรุณาระบุปัญหาที่ติดเพื่อแจ้งกลับไปยัง AG');
+      return;
+    }
+
+    setSavingIssue(true);
+    try {
+      const issueText = issueReasonInput.trim();
+      const cleanedBase = String(issueModalTask.notes || '')
+        .replace(/\[แจ้งปัญหา:[^\]]+\]/g, '')
+        .trim();
+      const updatedNotes = `${cleanedBase} [แจ้งปัญหา: ${issueText} (โดย ${userName})]`.trim();
+
+      const { error } = await supabase
+        .from('task_queue')
+        .update({
+          notes: updatedNotes,
+          priority: 'urgent',
+        })
+        .eq('id', issueModalTask.id);
+      if (error) throw error;
+
+      if (issueModalTask.appointment_id) {
+        const { data: appt } = await supabase
+          .from('appointments')
+          .select('notes, project_name, room_no, agent_name')
+          .eq('id', issueModalTask.appointment_id)
+          .maybeSingle();
+
+        const apptBase = String(appt?.notes || '')
+          .replace(/\[แจ้งปัญหา:[^\]]+\]/g, '')
+          .trim();
+        const updatedApptNotes = `${apptBase}\n[แจ้งปัญหา: ${issueText} (โดย ${userName})]`.trim();
+
+        await supabase
+          .from('appointments')
+          .update({
+            doc_status: 'ต้องแก้ไขเอกสาร',
+            notes: updatedApptNotes,
+          })
+          .eq('id', issueModalTask.appointment_id);
+
+        try {
+          await fetch('/api/line-notify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              type: 'ADMIN_REPORT_ISSUE_TO_AG',
+              project_name: appt?.project_name || '-',
+              room_no: appt?.room_no || '-',
+              agent_name: appt?.agent_name || '-',
+              issue: issueText,
+              reported_by: userName,
+            }),
+          });
+        } catch {
+          // ข้ามหากยังไม่เปิด LINE API
+        }
+      }
+
+      showToast('success', 'ส่งแจ้งปัญหาไปยังหน้างานของ AG เรียบร้อยแล้ว');
+      setIssueModalTask(null);
+      await fetchAllTasks();
+    } catch (err: any) {
+      showToast('error', err?.message || 'ส่งแจ้งปัญหาไม่สำเร็จ');
+    } finally {
+      setSavingIssue(false);
+    }
+  }
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -372,10 +629,10 @@ export default function QueuePage() {
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-[11px] font-bold text-[#F5B041]">
-              BHub Connect • ระบบจัดการคิวงานหลังบ้าน
+              BHub Connect • Bhub Contract (รับงาน • ออกสัญญา • แจ้งปัญหา AG • ติดตามเอกสาร)
             </div>
             <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">
-              คิวงานธุรการ
+              คิวงานธุรการ &amp; ฝ่ายออกสัญญา
             </h1>
           </div>
 
@@ -385,7 +642,7 @@ export default function QueuePage() {
               onClick={() => setShowCreateForm((prev) => !prev)}
               className="px-3.5 py-2 rounded-xl bg-[#2596BE] hover:bg-[#1E7FA2] text-white text-xs font-bold transition cursor-pointer"
             >
-              {showCreateForm ? 'ปิดฟอร์มเพิ่มคิว' : '+ เพิ่มคิวงานธุรการ'}
+              {showCreateForm ? 'ปิดฟอร์มเพิ่มคิว' : '+ เพิ่มคิวออกสัญญา'}
             </button>
             {canBackToMainDashboard && (
               <button
@@ -442,7 +699,7 @@ export default function QueuePage() {
             ) : (
               <button
                 type="button"
-                onClick={() => setSelectedMonth(getCurrentMonthIso())}
+                onClick={() => setSelectedMonth(buildMonthIso(new Date()))}
                 className="px-3 py-2 rounded-xl border border-[#2596BE]/40 bg-sky-50 hover:bg-sky-100 text-xs font-bold text-[#0B2545] transition cursor-pointer"
               >
                 กลับมาเดือนปัจจุบัน
@@ -464,103 +721,7 @@ export default function QueuePage() {
           </div>
         </div>
 
-        {/* การ์ดสรุปตัวเลขประจำเดือน */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          <button
-            type="button"
-            onClick={() => setFilter('completed')}
-            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
-              filter === 'completed'
-                ? 'bg-emerald-50/70 border-emerald-600 ring-2 ring-emerald-500/20 shadow-xs'
-                : 'bg-white border-slate-200 hover:border-emerald-300'
-            }`}
-          >
-            <div className="text-xs font-bold text-emerald-800">
-              ✅ ออกสัญญาเสร็จแล้ว
-            </div>
-            <div className="text-2xl font-extrabold text-emerald-700 mt-1">
-              {monthlyStats.counts.completed}{' '}
-              <span className="text-xs font-semibold text-slate-600">ฉบับ</span>
-            </div>
-            <div className="text-[11px] text-slate-500 mt-0.5">
-              เฉพาะออกสัญญาเช่า: {monthlyStats.contractCompleted} ฉบับ
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setFilter('cancelled')}
-            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
-              filter === 'cancelled'
-                ? 'bg-rose-50/70 border-rose-600 ring-2 ring-rose-500/20 shadow-xs'
-                : 'bg-white border-slate-200 hover:border-rose-300'
-            }`}
-          >
-            <div className="text-xs font-bold text-rose-800">❌ ยกเลิก</div>
-            <div className="text-2xl font-extrabold text-rose-700 mt-1">
-              {monthlyStats.counts.cancelled}{' '}
-              <span className="text-xs font-semibold text-slate-600">ฉบับ</span>
-            </div>
-            <div className="text-[11px] text-slate-500 mt-0.5">
-              เฉพาะออกสัญญาเช่า: {monthlyStats.contractCancelled} ฉบับ
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setFilter('in_progress')}
-            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
-              filter === 'in_progress'
-                ? 'bg-amber-50/70 border-[#E89D25] ring-2 ring-[#E89D25]/25 shadow-xs'
-                : 'bg-white border-slate-200 hover:border-[#E89D25]/60'
-            }`}
-          >
-            <div className="text-xs font-bold text-[#9A5B00]">⏳ กำลังทำ</div>
-            <div className="text-2xl font-extrabold text-[#9A5B00] mt-1">
-              {monthlyStats.counts.in_progress}{' '}
-              <span className="text-xs font-semibold text-slate-600">เคส</span>
-            </div>
-            <div className="text-[11px] text-slate-500 mt-0.5">อยู่ระหว่างดำเนินการ</div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setFilter('queued')}
-            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
-              filter === 'queued'
-                ? 'bg-sky-50/70 border-[#2596BE] ring-2 ring-[#2596BE]/25 shadow-xs'
-                : 'bg-white border-slate-200 hover:border-[#2596BE]/60'
-            }`}
-          >
-            <div className="text-xs font-bold text-[#0B2545]">📥 รอรับงาน</div>
-            <div className="text-2xl font-extrabold text-[#2596BE] mt-1">
-              {monthlyStats.counts.queued}{' '}
-              <span className="text-xs font-semibold text-slate-600">เคส</span>
-            </div>
-            <div className="text-[11px] text-slate-500 mt-0.5">รอธุรการกดรับ</div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setFilter('assigned')}
-            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
-              filter === 'assigned'
-                ? 'bg-indigo-50/70 border-indigo-600 ring-2 ring-indigo-500/20 shadow-xs'
-                : 'bg-white border-slate-200 hover:border-indigo-300'
-            }`}
-          >
-            <div className="text-xs font-bold text-indigo-900">📌 มอบหมายแล้ว</div>
-            <div className="text-2xl font-extrabold text-indigo-700 mt-1">
-              {monthlyStats.counts.assigned}{' '}
-              <span className="text-xs font-semibold text-slate-600">เคส</span>
-            </div>
-            <div className="text-[11px] text-slate-500 mt-0.5">
-              รวมทั้งหมดในเดือน: {monthlyStats.totalInMonth} เคส
-            </div>
-          </button>
-        </div>
-
-        {/* ฟอร์มสร้างคิวงานธุรการใหม่ */}
+        {/* ฟอร์มสร้างคิวงานออกสัญญาใหม่ */}
         {showCreateForm && (
           <form
             onSubmit={handleCreateTask}
@@ -568,7 +729,7 @@ export default function QueuePage() {
           >
             <div className="flex items-center justify-between">
               <h2 className="text-sm sm:text-base font-extrabold text-[#0B2545]">
-                สร้างคิวงานธุรการใหม่
+                สร้างคิวงานออกสัญญาใหม่ (ธุรการ)
               </h2>
               <button
                 type="button"
@@ -582,18 +743,17 @@ export default function QueuePage() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-bold text-[#0B2545] mb-1">
-                  ประเภทงาน
+                  ประเภทงานสัญญา
                 </label>
                 <select
-                  value={newTaskType}
-                  onChange={(e) => setNewTaskType(e.target.value)}
+                  value={newContractMode}
+                  onChange={(e) =>
+                    setNewContractMode(e.target.value as 'new' | 'renewal')
+                  }
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-950 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
                 >
-                  {Object.entries(TASK_LABEL).map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
-                    </option>
-                  ))}
+                  <option value="new">1. ทำสัญญาเช่าใหม่</option>
+                  <option value="renewal">2. ต่อสัญญาเช่ารายปี</option>
                 </select>
               </div>
 
@@ -709,25 +869,44 @@ export default function QueuePage() {
               return (
                 <div
                   key={task.id}
-                  className={`bg-white rounded-2xl border border-slate-200 hover:border-[#2596BE]/50 shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 transition ${
-                    ownerInfo.pc ? 'border-l-4 border-l-[#E89D25]' : ''
+                  className={`bg-white rounded-2xl border border-slate-200 hover:border-[#2596BE]/50 shadow-2xs p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 transition ${
+                    ownerInfo.issueNote
+                      ? 'border-l-4 border-l-rose-500'
+                      : ownerInfo.pc
+                      ? 'border-l-4 border-l-[#E89D25]'
+                      : ''
                   }`}
                 >
-                  <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-                    <span
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold shrink-0 whitespace-nowrap ${
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    {/* ตัวเลือกจัดลำดับ Priority */}
+                    <select
+                      value={task.priority}
+                      disabled={isBusy}
+                      onChange={(e) => handlePriorityChange(task, e.target.value)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold shrink-0 cursor-pointer ${
                         PRIORITY_BADGE[task.priority] || PRIORITY_BADGE.normal
                       }`}
                     >
-                      {PRIORITY_LABEL[task.priority] || task.priority.toUpperCase()}
-                    </span>
+                      {Object.entries(PRIORITY_LABEL).map(([k, lbl]) => (
+                        <option key={k} value={k}>
+                          {lbl}
+                        </option>
+                      ))}
+                    </select>
 
                     <div className="space-y-1.5 min-w-0">
-                      {/* แถวหัวข้อ + ป้าย AG (PC) เด่นชัด */}
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="font-bold text-[#0B2545] text-sm sm:text-base">
-                          {TASK_LABEL[task.task_type] || task.task_type}
+                          {task.task_type === 'contract_sign'
+                            ? ownerInfo.contractKindLabel
+                            : TASK_LABEL[task.task_type] || task.task_type}
                         </p>
+
+                        {ownerInfo.docIssuer && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-[#0B2545] border border-slate-200">
+                            📄 {ownerInfo.docIssuer}
+                          </span>
+                        )}
 
                         {ownerInfo.pc ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-[#E89D25] text-[#0B2545] border border-[#C88212] shadow-2xs">
@@ -746,30 +925,87 @@ export default function QueuePage() {
                           </span>
                         )}
 
-                        {ownerInfo.bookedBy && (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700">
-                            ผู้ลงคิว: {ownerInfo.bookedBy}
+                        {ownerInfo.tracking && (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            📮 พัสดุ: {ownerInfo.tracking}
                           </span>
                         )}
                       </div>
+
+                      {/* แถบแสดงตำแหน่งเอกสารปัจจุบัน */}
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-900 border border-indigo-200 font-semibold">
+                          📦 สถานะเอกสาร: {ownerInfo.docHolder || 'อยู่กับธุรการ (รอจัดทำ)'}
+                        </span>
+                      </div>
+
+                      {/* กล่องแสดงปัญหาที่แจ้งไปหา AG (ถ้ามี) */}
+                      {ownerInfo.issueNote && (
+                        <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 font-semibold">
+                          ⚠️ แจ้งปัญหาไปที่ AG: {ownerInfo.issueNote}
+                        </div>
+                      )}
 
                       <p className="text-xs text-slate-700 break-words">
                         📅 กำหนด:{' '}
                         <span className="font-semibold text-slate-900">
                           {formatDisplayDate(task.due_date)}
                         </span>
-                        {ownerInfo.cleanNotes ? ` • 📝 ${ownerInfo.cleanNotes}` : ''}
+                        {ownerInfo.signingRule ? ` • ✍️ ${ownerInfo.signingRule}` : ''}
+                        {ownerInfo.tm30Summary ? ` • 🌏 ${ownerInfo.tm30Summary}` : ''}
                       </p>
+
+                      {ownerInfo.cleanNotes && (
+                        <p className="text-xs text-slate-600 break-words">
+                          📝 {ownerInfo.cleanNotes}
+                        </p>
+                      )}
+
+                      {ownerInfo.inspectionUrl && (
+                        <div className="text-xs">
+                          <span className="font-semibold text-slate-700">📄 ไฟล์ตรวจห้อง: </span>
+                          {ownerInfo.inspectionUrl.startsWith('http') ? (
+                            <a
+                              href={ownerInfo.inspectionUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[#2596BE] hover:underline font-semibold break-all"
+                            >
+                              เปิดดูใบตรวจห้อง ↗
+                            </a>
+                          ) : (
+                            <span className="text-slate-600">{ownerInfo.inspectionUrl}</span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 whitespace-nowrap">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => openIssueModal(task)}
+                      className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                    >
+                      ⚠️ แจ้งปัญหา AG
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => openDocModal(task)}
+                      className="px-3 py-2 bg-white hover:bg-sky-50 text-[#0B2545] border border-[#2596BE]/40 rounded-xl text-xs font-bold transition cursor-pointer"
+                    >
+                      📦 นำส่งเอกสาร / พัสดุ
+                    </button>
+
                     {(task.status === 'queued' || task.status === 'assigned') && (
                       <button
                         type="button"
                         disabled={isBusy}
                         onClick={() => handleUpdateStatus(task, 'in_progress')}
-                        className="px-3.5 py-2 bg-[#2596BE] hover:bg-[#1E7FA2] text-white rounded-xl text-xs font-bold transition disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                        className="px-3.5 py-2 bg-[#2596BE] hover:bg-[#1E7FA2] text-white rounded-xl text-xs font-bold transition disabled:opacity-50 cursor-pointer"
                       >
                         {isBusy ? 'กำลังบันทึก...' : 'รับงาน'}
                       </button>
@@ -781,7 +1017,7 @@ export default function QueuePage() {
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleUpdateStatus(task, 'completed')}
-                          className="px-3.5 py-2 bg-[#0B2545] hover:bg-[#143968] text-white border-b-2 border-[#E89D25] rounded-xl text-xs font-bold transition disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                          className="px-3.5 py-2 bg-[#0B2545] hover:bg-[#143968] text-white border-b-2 border-[#E89D25] rounded-xl text-xs font-bold transition disabled:opacity-50 cursor-pointer"
                         >
                           {isBusy ? 'กำลังบันทึก...' : 'เสร็จสิ้น'}
                         </button>
@@ -789,26 +1025,12 @@ export default function QueuePage() {
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleUpdateStatus(task, 'cancelled')}
-                          className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                          className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition disabled:opacity-50 cursor-pointer"
                         >
                           ยกเลิก
                         </button>
                       </>
                     )}
-
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap ${
-                        task.status === 'completed'
-                          ? 'bg-emerald-100 text-emerald-900'
-                          : task.status === 'cancelled'
-                          ? 'bg-rose-100 text-rose-800'
-                          : task.status === 'in_progress'
-                          ? 'bg-[#E89D25]/20 text-[#9A5B00]'
-                          : 'bg-[#F4F8FC] text-[#0B2545]'
-                      }`}
-                    >
-                      {STATUS_LABEL[task.status] || task.status}
-                    </span>
                   </div>
                 </div>
               );
@@ -816,6 +1038,153 @@ export default function QueuePage() {
           )}
         </div>
       </div>
+
+      {/* โมดอลแจ้งปัญหา (ติดอะไร) กลับไปหา AG */}
+      {issueModalTask && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleReportIssueToAg}
+            className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-rose-700">
+                  ⚠️ แจ้งปัญหา (ติดอะไร) กลับไปยัง AG
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  ระบบจะเปลี่ยนสถานะเอกสารเป็น &quot;ต้องแก้ไขเอกสาร&quot; และแจ้งเตือนไปที่หน้างานของ AG ทันที
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIssueModalTask(null)}
+                className="text-slate-400 hover:text-slate-700 text-sm font-bold px-2 py-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                รายละเอียดปัญหา / เอกสารที่ขาด <span className="text-rose-500">*</span>
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={issueReasonInput}
+                onChange={(e) => setIssueReasonInput(e.target.value)}
+                placeholder="เช่น ขาดสำเนาบัตรประชาชนเจ้าของห้อง / เลขที่บัญชีรับค่าเช่าไม่ตรงชื่อเจ้าของ / รอหน้าพาสปอร์ตผู้เช่า..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+              />
+            </div>
+
+            <div className="pt-2 flex flex-col sm:flex-row gap-2">
+              <button
+                type="submit"
+                disabled={savingIssue}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold transition disabled:opacity-50 cursor-pointer"
+              >
+                {savingIssue ? 'กำลังส่งแจ้งเตือน...' : '⚠️ ส่งแจ้งปัญหาให้ AG'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIssueModalTask(null)}
+                className="py-2.5 px-4 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold transition cursor-pointer"
+              >
+                ปิดหน้าต่าง
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* โมดอลติดตามตำแหน่งเอกสาร 3 ฝ่าย & บันทึกเลขพัสดุไปรษณีย์ */}
+      {docModalTask && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveDocTracking}
+            className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-[#0B2545]">
+                  📦 ติดตามสถานะเอกสาร &amp; นำส่งไปรษณีย์
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  อัปเดตว่าตอนนี้เอกสารอยู่ที่ฝ่ายใด หรือกรอกเลข Tracking Number ส่งให้เจ้าของ
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDocModalTask(null)}
+                className="text-slate-400 hover:text-slate-700 text-sm font-bold px-2 py-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                ตอนนี้อยู่ที่ฝ่ายใด / สถานะการนำส่ง
+              </label>
+              <select
+                value={docHolderInput}
+                onChange={(e) => setDocHolderInput(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-[#0B2545] focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+              >
+                {DOC_HOLDER_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                เลขพัสดุไปรษณีย์ (Tracking Number — กรณีส่งไปรษณีย์ให้เจ้าของ)
+              </label>
+              <input
+                type="text"
+                value={trackingInput}
+                onChange={(e) => setTrackingInput(e.target.value)}
+                placeholder="เช่น EMS EF123456789TH"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                หมายเหตุเพิ่มเติมถึง AG / ภาคสนาม (ถ้ามี)
+              </label>
+              <input
+                type="text"
+                value={docNoteInput}
+                onChange={(e) => setDocNoteInput(e.target.value)}
+                placeholder="เช่น ปริ้นวางไว้ที่สาขารัชวิภาแล้ว / ส่ง EMS ให้เจ้าของเรียบร้อย"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+              />
+            </div>
+
+            <div className="pt-2 flex flex-col sm:flex-row gap-2">
+              <button
+                type="submit"
+                disabled={savingDocUpdate}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white text-xs sm:text-sm font-bold transition disabled:opacity-50 cursor-pointer"
+              >
+                {savingDocUpdate ? 'กำลังบันทึก...' : '✓ บันทึกสถานะเอกสาร'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDocModalTask(null)}
+                className="py-2.5 px-4 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold transition cursor-pointer"
+              >
+                ปิดหน้าต่าง
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

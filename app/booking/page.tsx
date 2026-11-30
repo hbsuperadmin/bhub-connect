@@ -13,13 +13,12 @@ const TIME_SLOTS = [
 ];
 
 const CASE_TYPES = [
-  'เข้าอยู่ใหม่ (เซ็นสัญญา + ตรวจห้อง)',
-  'เซ็นสัญญาอย่างเดียว',
-  'ตรวจรับห้องอย่างเดียว',
-  'ต่อสัญญาเช่า',
-  'ย้ายออก / คืนห้อง',
-  'งานดูแลหลังการเช่า (BHub Service)',
-];
+  'ทำสัญญาเช่าใหม่ (ออกสัญญา + นัดหน้างาน)',
+  'ต่อสัญญาเช่ารายปี (ออกสัญญาต่ออายุ)',
+  'ตรวจรับห้อง (เข้าอยู่ / ก่อนส่งมอบ)',
+  'ย้ายออก / ตรวจรับคืนห้อง',
+  'งานดูแลหลังการเช่า / นัดหน้างานอื่นๆ (BHub Service)',
+] as const;
 
 const CONTRACT_TYPES = [
   'สัญญาเช่าใหม่ (1 ปี)',
@@ -143,6 +142,14 @@ const INPUT_CLASS =
 
 const SELECT_CLASS =
   'w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-950 font-medium text-sm focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25 transition';
+
+function isContractCaseType(caseTypeLabel: string): boolean {
+  const clean = String(caseTypeLabel || '').trim();
+  return (
+    clean === 'ทำสัญญาเช่าใหม่ (ออกสัญญา + นัดหน้างาน)' ||
+    clean === 'ต่อสัญญาเช่ารายปี (ออกสัญญาต่ออายุ)'
+  );
+}
 
 function getTodayIsoDate(): string {
   const today = new Date();
@@ -288,6 +295,7 @@ export default function BookingPage() {
   const [agentName, setAgentName] = useState<string>('');
   const [agentOptions, setAgentOptions] = useState<AgentOption[]>([]);
 
+  // 1. ข้อมูลห้อง & ประเภทเคส
   const [projectOptions, setProjectOptions] = useState<ProjectOption[]>([]);
   const [selectedProject, setSelectedProject] = useState<ProjectOption | null>(null);
   const [projectQuery, setProjectQuery] = useState<string>('');
@@ -295,21 +303,24 @@ export default function BookingPage() {
 
   const [roomNo, setRoomNo] = useState<string>('');
   const [caseType, setCaseType] = useState<string>(CASE_TYPES[0]);
+  const [renewalNeedsField, setRenewalNeedsField] = useState<boolean>(false);
   const [terminationReason, setTerminationReason] = useState<string>(
     TERMINATION_REASONS[0]
   );
 
+  // 2. AG (PC = หา Lead / เจ้าของห้อง) & AG (FO = ผู้พาเยี่ยมชม / ผู้เช่า)
   const [agPcMode, setAgPcMode] = useState<CoAgentMode>('none');
   const [agPcCustom, setAgPcCustom] = useState<string>('');
 
   const [agFoMode, setAgFoMode] = useState<CoAgentMode>('none');
   const [agFoCustom, setAgFoCustom] = useState<string>('');
 
+  // วันนัดหมาย & รอบเวลา
   const [date, setDate] = useState<string>('');
   const [selectedSlot, setSelectedSlot] = useState<string>('09:00 - 10:30');
   const [notes, setNotes] = useState<string>('');
 
-  // วันที่นัดทำสัญญา (สำหรับแอดมินนำไปจัดลำดับงาน)
+  // ข้อมูลสัญญา & เอกสาร
   const [contractSigningAppointmentDate, setContractSigningAppointmentDate] =
     useState<string>('');
   const [hasCustomSigningDate, setHasCustomSigningDate] = useState<boolean>(false);
@@ -318,6 +329,11 @@ export default function BookingPage() {
   const [documentIssuer, setDocumentIssuer] = useState<DocumentIssuer>('B-Tenancy');
   const [contractStartDate, setContractStartDate] = useState<string>('');
   const [contractEndDate, setContractEndDate] = useState<string>('');
+
+  // การส่งไปรษณีย์ (Tracking Number) & ไฟล์ตรวจห้อง
+  const [trackingCarrier, setTrackingCarrier] = useState<string>('ไปรษณีย์ไทย (EMS)');
+  const [trackingNumber, setTrackingNumber] = useState<string>('');
+  const [inspectionFileUrl, setInspectionFileUrl] = useState<string>('');
 
   // อัตราค่าเช่า & เงื่อนไขการชำระเงิน
   const [rentPricePerMonth, setRentPricePerMonth] = useState<string>('');
@@ -329,6 +345,7 @@ export default function BookingPage() {
   const [isCustomContractPayment, setIsCustomContractPayment] = useState<boolean>(false);
   const [rentPaymentNote, setRentPaymentNote] = useState<string>('');
 
+  // ข้อมูลเจ้าของห้อง & ผู้เช่า
   const [landlordName, setLandlordName] = useState<string>('');
   const [landlordPhone, setLandlordPhone] = useState<string>('');
   const [landlordLineId, setLandlordLineId] = useState<string>('');
@@ -419,7 +436,17 @@ export default function BookingPage() {
     [resolvedProjectNameEn, roomNo]
   );
 
-  const isMoveOutCase = caseType === 'ย้ายออก / คืนห้อง';
+  // เคสที่ต้องเข้าฝ่ายออกสัญญา (มีแค่ 2 ประเภท: ทำสัญญาเช่าใหม่ และ ต่อสัญญาเช่ารายปี)
+  const hasContractAdminStep = useMemo(() => isContractCaseType(caseType), [caseType]);
+  const isRenewalCase = caseType === 'ต่อสัญญาเช่ารายปี (ออกสัญญาต่ออายุ)';
+  const isMoveOutCase = caseType === 'ย้ายออก / ตรวจรับคืนห้อง';
+
+  // เคสนี้ต้องลงคิวภาคสนามด้วยหรือไม่
+  const needsFieldOfficer = useMemo(() => {
+    if (!hasContractAdminStep) return true; // ตรวจห้อง / คืนห้อง / BHub Service -> ภาคสนามล้วน
+    if (isRenewalCase) return renewalNeedsField; // ต่อสัญญา -> เลือกได้ว่าจะลงภาคสนามร่วมหรือไม่
+    return true; // ทำสัญญาเช่าใหม่ -> ลงทั้งธุรการและภาคสนาม
+  }, [hasContractAdminStep, isRenewalCase, renewalNeedsField]);
 
   const durationInfo = useMemo(
     () => calculateContractDuration(contractStartDate, contractEndDate),
@@ -605,6 +632,16 @@ export default function BookingPage() {
     setSelectedProject(exactMatch || null);
   }
 
+  function handleCaseTypeChange(nextCaseType: string) {
+    setCaseType(nextCaseType);
+    if (nextCaseType === 'ต่อสัญญาเช่ารายปี (ออกสัญญาต่ออายุ)') {
+      setContractType('ต่อสัญญาเช่า');
+      setRenewalNeedsField(false);
+    } else if (nextCaseType === 'ทำสัญญาเช่าใหม่ (ออกสัญญา + นัดหน้างาน)') {
+      setContractType('สัญญาเช่าใหม่ (1 ปี)');
+    }
+  }
+
   const matchingAvailabilities = useMemo(() => {
     return availabilities.filter((item) => {
       const slot = (item.time_slot || 'ทั้งวัน').trim();
@@ -703,16 +740,40 @@ export default function BookingPage() {
     return base;
   }, [selectedSigningMeta, signingPrintDetail]);
 
+  const formattedTrackingSummary = useMemo(() => {
+    if (!trackingNumber.trim()) return '';
+    const carrier = trackingCarrier.trim() ? `${trackingCarrier.trim()}: ` : '';
+    return `${carrier}${trackingNumber.trim()}`;
+  }, [trackingCarrier, trackingNumber]);
+
   function buildContractSummaryBlock(): string {
     const lines: string[] = [];
+
+    if (!hasContractAdminStep) {
+      lines.push(`ประเภทงานภาคสนาม: ${caseType}`);
+      if (isMoveOutCase && terminationReason) {
+        lines.push(`เหตุผลย้ายออก/ไม่ต่อสัญญา: ${terminationReason}`);
+      }
+      if (formattedTrackingSummary) {
+        lines.push(`เลขพัสดุไปรษณีย์: ${formattedTrackingSummary}`);
+      }
+      if (inspectionFileUrl.trim()) {
+        lines.push(`ไฟล์ตรวจห้อง: ${inspectionFileUrl.trim()}`);
+      }
+      if (lines.length === 0) return '';
+      return `[ข้อมูลภาคสนามจาก AG: ${lines.join(' | ')}]`;
+    }
+
     if (contractSigningAppointmentDate) {
       lines.push(
         `วันที่นัดทำสัญญา: ${formatThaiDateFromIso(contractSigningAppointmentDate)}`
       );
     }
     if (contractType.trim()) lines.push(`ประเภทสัญญา: ${contractType.trim()}`);
-    if (isMoveOutCase && terminationReason) {
-      lines.push(`เหตุผลย้ายออก/ไม่ต่อสัญญา: ${terminationReason}`);
+    if (isRenewalCase) {
+      lines.push(
+        `ภาคสนามหน้างาน: ${needsFieldOfficer ? 'นัดภาคสนามร่วมด้วย' : 'ไม่ลงภาคสนาม (ธุรการอย่างเดียว)'}`
+      );
     }
     lines.push(`เอกสารที่ออก: ${documentIssuer}`);
     if (formattedContractTerm) lines.push(`ระยะเวลาสัญญา: ${formattedContractTerm}`);
@@ -744,6 +805,12 @@ export default function BookingPage() {
     }
     lines.push(`การลงนาม/สั่งปริ้น: ${combinedSigningText}`);
     if (occupantsCount.trim()) lines.push(`ผู้พักอาศัย: ${occupantsCount.trim()}`);
+    if (formattedTrackingSummary) {
+      lines.push(`เลขพัสดุไปรษณีย์: ${formattedTrackingSummary}`);
+    }
+    if (inspectionFileUrl.trim()) {
+      lines.push(`ไฟล์ตรวจห้อง: ${inspectionFileUrl.trim()}`);
+    }
     if (adminNotes.trim()) lines.push(`หมายเหตุถึงแอดมิน: ${adminNotes.trim()}`);
 
     if (lines.length === 0) return '';
@@ -756,6 +823,7 @@ export default function BookingPage() {
     setProjectQuery('');
     setRoomNo('');
     setCaseType(CASE_TYPES[0]);
+    setRenewalNeedsField(false);
     setContractType(CONTRACT_TYPES[0]);
     setTerminationReason(TERMINATION_REASONS[0]);
     setAgPcMode('none');
@@ -770,6 +838,9 @@ export default function BookingPage() {
     setDocumentIssuer('B-Tenancy');
     setContractStartDate('');
     setContractEndDate('');
+    setTrackingCarrier('ไปรษณีย์ไทย (EMS)');
+    setTrackingNumber('');
+    setInspectionFileUrl('');
     setRentPricePerMonth('');
     setCommonFeeMode('included');
     setParkingFeeMode('included');
@@ -809,26 +880,38 @@ export default function BookingPage() {
     e.preventDefault();
     setErrorMsg('');
 
-    if (!resolvedProjectNameEn || !roomNo.trim() || !date || !selectedSlot) {
-      setErrorMsg('กรุณาระบุชื่อโครงการ เลขห้อง วันที่ และรอบเวลาให้ครบถ้วน');
+    if (!resolvedProjectNameEn || !roomNo.trim() || !date) {
+      setErrorMsg('กรุณาระบุชื่อโครงการ เลขห้อง และวันที่ให้ครบถ้วน');
+      return;
+    }
+
+    if (needsFieldOfficer && !selectedSlot) {
+      setErrorMsg('กรุณาเลือกรอบเวลาภาคสนาม');
       return;
     }
 
     if (agPcMode === 'other' && !agPcCustom.trim()) {
-      setErrorMsg('กรุณาระบุชื่อ AG (PC) หรือกดเลือก "ไม่มี"');
+      setErrorMsg('กรุณาระบุชื่อ AG (PC — ผู้หา Lead) หรือกดเลือก "ไม่มี"');
       return;
     }
 
     if (agFoMode === 'other' && !agFoCustom.trim()) {
-      setErrorMsg('กรุณาระบุชื่อ AG (FO) หรือกดเลือก "ไม่มี"');
+      setErrorMsg('กรุณาระบุชื่อ AG (FO — ผู้พาเยี่ยมชม) หรือกดเลือก "ไม่มี"');
       return;
     }
 
     setSubmitting(true);
     try {
-      const tagText = `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญา & เจ้าหน้าที่ BHub | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`;
-      const contractSummary = buildContractSummaryBlock();
-      const combinedNotes = [tagText, contractSummary, notes.trim()]
+      const resolvedSlotText = needsFieldOfficer ? selectedSlot : 'ไม่ลงคิวภาคสนาม';
+
+      const tagText = !hasContractAdminStep
+        ? `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | เฉพาะภาคสนาม (ไม่มีงานธุรการ) | ส่งงาน: เจ้าหน้าที่ BHub ภาคสนาม]`
+        : needsFieldOfficer
+        ? `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญา & เจ้าหน้าที่ BHub | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`
+        : `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญาอย่างเดียว (ไม่ลงภาคสนาม) | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`;
+
+      const summaryBlock = buildContractSummaryBlock();
+      const combinedNotes = [tagText, summaryBlock, notes.trim()]
         .filter(Boolean)
         .join('\n');
 
@@ -838,22 +921,25 @@ export default function BookingPage() {
         room_no: roomNo.trim(),
         unit_key: generatedUnitKey || null,
         case_type: caseType,
-        contract_type: contractType.trim() || null,
-        contract_start_date: contractStartDate || null,
-        contract_end_date: contractEndDate || null,
-        rent_amount: numericRentPrice,
+        contract_type: hasContractAdminStep ? contractType.trim() || null : null,
+        contract_start_date: hasContractAdminStep ? contractStartDate || null : null,
+        contract_end_date: hasContractAdminStep ? contractEndDate || null : null,
+        rent_amount: hasContractAdminStep ? numericRentPrice : null,
         tenant_nationality: isForeignTenant ? 'ชาวต่างชาติ' : 'คนไทย',
-        requires_tm30: isForeignTenant,
+        requires_tm30: hasContractAdminStep ? isForeignTenant : false,
         termination_reason: isMoveOutCase ? terminationReason : null,
         date,
-        time: selectedSlot,
-        time_slot: selectedSlot,
+        time: resolvedSlotText,
+        time_slot: resolvedSlotText,
         agent_name: agentName.trim() || 'Agent',
         ag_pc: resolvedAgPc,
         ag_fo: resolvedAgFo,
+        field_officer: needsFieldOfficer ? null : 'ไม่ลงภาคสนาม',
         notes: combinedNotes,
-        doc_status: 'รอแอดมินยืนยันรับงาน',
-        assign_status: 'รอรับงาน',
+        doc_status: hasContractAdminStep
+          ? 'รอแอดมินยืนยันรับงาน'
+          : 'งานภาคสนาม (ไม่ผ่านฝ่ายออกสัญญา)',
+        assign_status: needsFieldOfficer ? 'รอรับงาน' : 'ไม่ลงภาคสนาม',
         status: 'รอดำเนินการ',
       };
 
@@ -864,108 +950,54 @@ export default function BookingPage() {
         .single();
       if (error) throw error;
 
-      // เชื่อมงานเข้าคิวธุรการ (task_queue) อัตโนมัติ
-      const mappedTaskType =
-        caseType === 'ย้ายออก / คืนห้อง'
-          ? 'check_out'
-          : caseType === 'ตรวจรับห้องอย่างเดียว'
-          ? 'field_visit'
-          : 'contract_sign';
+      // สร้างคิวงานธุรการ (task_queue) เฉพาะ 2 ประเภท: ทำสัญญาเช่าใหม่ และ ต่อสัญญาเช่ารายปี
+      if (hasContractAdminStep) {
+        const queueNotes = [
+          `${resolvedProjectNameEn} ห้อง ${roomNo.trim()}`,
+          isRenewalCase ? 'ต่อสัญญาเช่ารายปี' : 'ทำสัญญาเช่าใหม่',
+          needsFieldOfficer ? `รอบ ${selectedSlot}` : 'ไม่ลงภาคสนาม',
+          `AG: ${agentName.trim() || 'Agent'} (PC: ${resolvedAgPc} | FO: ${resolvedAgFo})`,
+          summaryBlock,
+        ]
+          .filter(Boolean)
+          .join(' • ');
 
-      const queueNotes = [
-        `${resolvedProjectNameEn} ห้อง ${roomNo.trim()}`,
-        `รอบ ${selectedSlot}`,
-        `AG: ${agentName.trim() || 'Agent'} (PC: ${resolvedAgPc} | FO: ${resolvedAgFo})`,
-        contractSummary,
-      ]
-        .filter(Boolean)
-        .join(' • ');
+        const { error: queueError } = await supabase.from('task_queue').insert([
+          {
+            appointment_id: createdAppt?.id || null,
+            assigned_to: null,
+            task_type: 'contract_sign',
+            priority: 'normal',
+            status: 'queued',
+            due_date: contractSigningAppointmentDate || date || null,
+            notes: queueNotes,
+          },
+        ]);
 
-      const { error: queueError } = await supabase.from('task_queue').insert([
-        {
-          appointment_id: createdAppt?.id || null,
-          assigned_to: null,
-          task_type: mappedTaskType,
-          priority: 'normal',
-          status: 'queued',
-          due_date: contractSigningAppointmentDate || date || null,
-          notes: queueNotes,
-        },
-      ]);
-
-      if (queueError) {
-        console.error('Error creating admin task_queue item:', queueError);
+        if (queueError) {
+          console.error('Error creating admin task_queue item:', queueError);
+        }
       }
 
       try {
+        const targets = [
+          ...(hasContractAdminStep ? ['CONTRACT_ADMIN'] : []),
+          ...(needsFieldOfficer ? ['BHUB_FIELD'] : []),
+        ];
+
         await fetch('/api/line-notify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            type: 'NEW_BOOKING_DISPATCH',
-            targets: ['CONTRACT_ADMIN', 'BHUB_FIELD'],
-            contract_admin_status: 'รอแอดมินยืนยันรับงาน',
-            bhub_field_status: 'รอรับงาน',
-            contract_signing_appointment_date:
-              contractSigningAppointmentDate || date,
-            contract_details: {
-              contract_signing_appointment_date:
-                contractSigningAppointmentDate || date,
-              project_name_en: resolvedProjectNameEn,
-              project_name_th: selectedProject?.project_name_th || '',
-              unit_key: generatedUnitKey,
-              contract_type: contractType.trim(),
-              termination_reason: isMoveOutCase ? terminationReason : '',
-              document_issuer: documentIssuer,
-              contract_start_date: contractStartDate,
-              contract_end_date: contractEndDate,
-              contract_duration_days: durationInfo.days,
-              contract_duration_years: durationInfo.years,
-              contract_duration_months: durationInfo.months,
-              contract_duration_rem_days: durationInfo.remDays,
-              contract_duration_summary: durationInfo.summary,
-              rent_amount: numericRentPrice,
-              rent_summary: formattedRentSummary,
-              common_fee_included: commonFeeMode === 'included',
-              common_fee_label: commonFeeLabel,
-              parking_fee_included: parkingFeeMode === 'included',
-              parking_fee_label: parkingFeeLabel,
-              booking_payment_date: bookingPaymentDate || null,
-              booking_deposit_amount: numericDepositAmount,
-              contract_payment_remaining: resolvedContractRemainingAmount,
-              rent_payment_note: rentPaymentNote.trim(),
-              landlord_name: landlordName.trim(),
-              landlord_phone: landlordPhone.trim(),
-              landlord_line_id: landlordLineId.trim(),
-              landlord: formattedLandlord,
-              tenant_count: hasTwoTenants ? 2 : 1,
-              tenant_name: tenant1Name.trim(),
-              tenant_phone: tenant1Phone.trim(),
-              tenant_line_id: tenant1LineId.trim(),
-              tenant: formattedTenant1,
-              second_tenant_name: hasTwoTenants ? tenant2Name.trim() : '',
-              second_tenant_phone: hasTwoTenants ? tenant2Phone.trim() : '',
-              second_tenant_line_id: hasTwoTenants ? tenant2LineId.trim() : '',
-              second_tenant: formattedTenant2,
-              tenant_nationality: isForeignTenant ? 'ชาวต่างชาติ' : 'คนไทย',
-              requires_tm30: isForeignTenant,
-              tm30_handler: isForeignTenant ? tm30Handler : null,
-              tm30_handler_note: isForeignTenant ? tm30HandlerNote.trim() : '',
-              tm30_docs_required: isForeignTenant ? tm30DocsRequired.trim() : '',
-              reference_name: referenceName.trim(),
-              reference_status: referenceStatus.trim(),
-              reference_phone: referencePhone.trim(),
-              reference: formattedReferenceSummary,
-              bank_name: bankName.trim(),
-              bank_account_number: bankAccountNumber.trim(),
-              bank_account_holder: bankAccountHolder.trim(),
-              payment_account: formattedBankAccountSummary,
-              signing_mode: selectedSigningMeta.label,
-              signing_print_rule: selectedSigningMeta.printNote,
-              signing_print_detail: signingPrintDetail.trim(),
-              occupants_count: occupantsCount.trim(),
-              admin_notes: adminNotes.trim(),
-            },
+            type: !hasContractAdminStep ? 'NEW_FIELD_ONLY_BOOKING' : 'NEW_BOOKING_DISPATCH',
+            targets,
+            contract_admin_status: hasContractAdminStep ? 'รอแอดมินยืนยันรับงาน' : null,
+            bhub_field_status: needsFieldOfficer ? 'รอรับงาน' : 'ไม่ลงภาคสนาม',
+            contract_signing_appointment_date: hasContractAdminStep
+              ? contractSigningAppointmentDate || date
+              : null,
+            tracking_summary: formattedTrackingSummary || null,
+            inspection_file_url: inspectionFileUrl.trim() || null,
             ...payload,
           }),
         });
@@ -1005,7 +1037,7 @@ export default function BookingPage() {
                 BHub Connect • AG
               </div>
               <h1 className="text-sm sm:text-base font-extrabold tracking-tight truncate">
-                ลงคิวทำสัญญาใหม่
+                ลงคิวงาน &amp; ทำสัญญาใหม่
               </h1>
             </div>
           </div>
@@ -1048,6 +1080,7 @@ export default function BookingPage() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-6">
+            {/* หมวด 1: ข้อมูลห้อง & ประเภทเคส */}
             <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h2 className="text-base font-bold text-[#0B2545]">
@@ -1146,7 +1179,7 @@ export default function BookingPage() {
                 </label>
                 <select
                   value={caseType}
-                  onChange={(e) => setCaseType(e.target.value)}
+                  onChange={(e) => handleCaseTypeChange(e.target.value)}
                   className={SELECT_CLASS}
                 >
                   {CASE_TYPES.map((type) => (
@@ -1156,6 +1189,47 @@ export default function BookingPage() {
                   ))}
                 </select>
               </div>
+
+              {/* แถบสรุปเส้นทางการส่งงานอัตโนมัติตามประเภทเคส */}
+              {!hasContractAdminStep ? (
+                <div className="p-3.5 rounded-xl bg-sky-50 border border-[#2596BE]/40 text-xs text-[#0B2545] font-semibold">
+                  🛠️ <strong>งานภาคสนามโดยตรง:</strong> ระบบตัดส่วนงานและคิวของฝ่ายออกสัญญา (ธุรการ) ออกเรียบร้อยแล้ว เพื่อส่งตรงเข้ากระดานภาคสนามค่ะ
+                </div>
+              ) : isRenewalCase ? (
+                <div className="p-4 rounded-xl bg-amber-50/70 border border-[#E89D25] space-y-2.5">
+                  <div className="text-xs font-bold text-[#0B2545]">
+                    🔄 เคสต่อสัญญาเช่ารายปี — เลือกรูปแบบการนัดภาคสนาม:
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setRenewalNeedsField(false)}
+                      className={`p-2.5 rounded-xl border text-left text-xs font-bold transition cursor-pointer ${
+                        !renewalNeedsField
+                          ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                          : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                      }`}
+                    >
+                      📄 ฝ่ายออกสัญญาอย่างเดียว (ไม่ลงภาคสนาม)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRenewalNeedsField(true)}
+                      className={`p-2.5 rounded-xl border text-left text-xs font-bold transition cursor-pointer ${
+                        renewalNeedsField
+                          ? 'bg-[#2596BE] text-white border-[#2596BE]'
+                          : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                      }`}
+                    >
+                      🤝 ฝ่ายออกสัญญา + นัดภาคสนามร่วมด้วย
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-300 text-xs text-emerald-950 font-semibold">
+                  📋 <strong>ทำสัญญาเช่าใหม่:</strong> ระบบส่งงานให้ทั้ง <strong>ฝ่ายออกสัญญา (ธุรการ)</strong> และ <strong>เจ้าหน้าที่ BHub ภาคสนาม</strong> พร้อมกันค่ะ
+                </div>
+              )}
 
               {isMoveOutCase && (
                 <div className="p-4 rounded-xl bg-amber-50/70 border border-[#E89D25] space-y-2">
@@ -1181,15 +1255,17 @@ export default function BookingPage() {
                 </div>
               )}
 
+              {/* แยกบทบาท AG (PC = ผู้หา Lead) และ AG (FO = ผู้พาเยี่ยมชม) ให้ชัดเจน */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                <div className="p-3.5 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-[#0B2545]">
-                      AG (PC) • ฝั่งเจ้าของห้อง
-                    </label>
-                    <span className="text-[11px] font-semibold text-slate-600">
-                      ค่าที่บันทึก:{' '}
-                      <span className="text-[#0B2545] font-bold">{resolvedAgPc}</span>
+                <div className="p-3.5 rounded-xl bg-amber-50/40 border border-[#E89D25] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <label className="text-xs font-extrabold text-[#0B2545] block">
+                        👑 AG (PC) • ผู้หา Lead / เจ้าของห้อง
+                      </label>
+                    </div>
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#E89D25] text-[#0B2545]">
+                      {resolvedAgPc}
                     </span>
                   </div>
 
@@ -1239,7 +1315,7 @@ export default function BookingPage() {
                         list="agent-list-pc"
                         value={agPcCustom}
                         onChange={(e) => setAgPcCustom(e.target.value)}
-                        placeholder="เลือกหรือพิมพ์ชื่อ AG (PC)..."
+                        placeholder="เลือกหรือพิมพ์ชื่อ AG (PC) ผู้หา Lead..."
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-950 font-medium text-xs placeholder:text-slate-400 focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25"
                       />
                       <datalist id="agent-list-pc">
@@ -1251,14 +1327,15 @@ export default function BookingPage() {
                   )}
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-[#0B2545]">
-                      AG (FO) • ฝั่งผู้เช่า/ลูกค้า
-                    </label>
-                    <span className="text-[11px] font-semibold text-slate-600">
-                      ค่าที่บันทึก:{' '}
-                      <span className="text-[#0B2545] font-bold">{resolvedAgFo}</span>
+                <div className="p-3.5 rounded-xl bg-[#F8FAFD] border border-[#2596BE]/40 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <label className="text-xs font-extrabold text-[#0B2545] block">
+                        🚶 AG (FO) • ผู้พาเยี่ยมชม / ผู้เช่า
+                      </label>
+                    </div>
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-[#0B2545]">
+                      {resolvedAgFo}
                     </span>
                   </div>
 
@@ -1308,7 +1385,7 @@ export default function BookingPage() {
                         list="agent-list-fo"
                         value={agFoCustom}
                         onChange={(e) => setAgFoCustom(e.target.value)}
-                        placeholder="เลือกหรือพิมพ์ชื่อ AG (FO)..."
+                        placeholder="เลือกหรือพิมพ์ชื่อ AG (FO) ผู้พาเยี่ยมชม..."
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-950 font-medium text-xs placeholder:text-slate-400 focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25"
                       />
                       <datalist id="agent-list-fo">
@@ -1322,835 +1399,911 @@ export default function BookingPage() {
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
-                <div>
-                  <h2 className="text-base font-bold text-[#0B2545]">
-                    2. ข้อมูลสำหรับ Admin ฝ่ายออกสัญญา (ขอเพิ่มจาก AG)
-                  </h2>
-                  <p className="text-xs text-slate-600 mt-0.5">
-                    ระบุวันที่นัดทำสัญญาและรายละเอียดสัญญา เพื่อให้แอดมินนำไปจัดลำดับคิวงานและเตรียมเอกสารได้ตรงรอบค่ะ
-                  </p>
-                </div>
-                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/40 w-fit">
-                  ฝ่ายออกสัญญา • AG
-                </span>
-              </div>
-
-              <div className="p-4 rounded-xl bg-amber-50/60 border border-[#E89D25] space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-bold text-[#0B2545]">
-                    🗓️ วันที่นัดทำสัญญา (สำหรับแอดมินจัดลำดับงาน)
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white text-[#0B2545] border border-[#E89D25]">
-                      {contractSigningAppointmentDate
-                        ? `นัดทำสัญญา: ${formatThaiDateFromIso(contractSigningAppointmentDate)}`
-                        : 'ยังไม่ได้ระบุวัน'}
-                    </span>
-                    {hasCustomSigningDate && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHasCustomSigningDate(false);
-                          setContractSigningAppointmentDate(date);
-                        }}
-                        className="text-[10px] font-bold text-[#2596BE] hover:underline cursor-pointer"
-                      >
-                        ซิงก์ตามวันนัดคิว
-                      </button>
-                    )}
+            {/* หมวด 2: แสดงเฉพาะ 2 ประเภทเคสที่มีฝ่ายออกสัญญา (ทำสัญญาเช่าใหม่ & ต่อสัญญาเช่ารายปี) */}
+            {hasContractAdminStep && (
+              <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div>
+                    <h2 className="text-base font-bold text-[#0B2545]">
+                      2. ข้อมูลสำหรับ Admin ฝ่ายออกสัญญา &amp; การส่งเอกสาร
+                    </h2>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      ระบุรายละเอียดสัญญา เลขพัสดุไปรษณีย์ (ถ้ามี) และลิงก์ไฟล์ตรวจรับห้องเพื่อใช้ร่วมกันทั้งทีม
+                    </p>
                   </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-                  <input
-                    type="date"
-                    value={contractSigningAppointmentDate}
-                    onChange={(e) => {
-                      setHasCustomSigningDate(true);
-                      setContractSigningAppointmentDate(e.target.value);
-                    }}
-                    className={INPUT_CLASS}
-                  />
-                  <p className="text-[11px] text-slate-600">
-                    ระบบจะดึงวันเดียวกับคิวนัดหมายให้อัตโนมัติ หรือเลือกปรับวันแยกได้หากแอดมินต้องจัดลำดับเตรียมเอกสารล่วงหน้า
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                    📋 ประเภทสัญญา
-                  </label>
-                  <select
-                    value={contractType}
-                    onChange={(e) => setContractType(e.target.value)}
-                    className={SELECT_CLASS}
-                  >
-                    {CONTRACT_TYPES.map((ct) => (
-                      <option key={ct} value={ct} className="text-slate-950 bg-white">
-                        {ct}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                    👥 ผู้พักอาศัย
-                  </label>
-                  <input
-                    type="text"
-                    value={occupantsCount}
-                    onChange={(e) => setOccupantsCount(e.target.value)}
-                    placeholder="เช่น 2 คน"
-                    className={INPUT_CLASS}
-                  />
-                </div>
-              </div>
-
-              <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-[#0B2545]">
-                    📄 เอกสารที่ออก (เลือกออกเอกสารโดย)
-                  </label>
-                  <span className="text-[11px] font-semibold text-slate-600">
-                    เลือกแล้ว: <strong className="text-[#0B2545]">{documentIssuer}</strong>
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/40 w-fit">
+                    ฝ่ายออกสัญญา • AG
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {DOCUMENT_ISSUERS.map((issuer) => {
-                    const active = documentIssuer === issuer;
-                    return (
-                      <button
-                        key={issuer}
-                        type="button"
-                        onClick={() => setDocumentIssuer(issuer)}
-                        className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                          active
-                            ? 'bg-[#0B2545] text-white border-[#0B2545] shadow-xs'
-                            : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
-                        }`}
-                      >
-                        {issuer}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
-                  <label className="text-xs font-bold text-[#0B2545]">
-                    📅 ระยะเวลาสัญญา (วันเริ่มต้น – วันสิ้นสุด)
-                  </label>
-                  {durationInfo.summary && (
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-xs font-bold w-fit ${
-                        durationInfo.days && durationInfo.days > 0
-                          ? 'bg-sky-100 text-[#0B2545] border border-[#2596BE]/50'
-                          : 'bg-rose-100 text-rose-800 border border-rose-300'
-                      }`}
-                    >
-                      ระยะเวลา: {durationInfo.summary}
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      วันเริ่มสัญญา
+                <div className="p-4 rounded-xl bg-amber-50/60 border border-[#E89D25] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-[#0B2545]">
+                      🗓️ วันที่นัดทำสัญญา (สำหรับแอดมินจัดลำดับงาน)
                     </label>
-                    <input
-                      type="date"
-                      value={contractStartDate}
-                      onChange={(e) => setContractStartDate(e.target.value)}
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      วันสิ้นสุดสัญญา
-                    </label>
-                    <input
-                      type="date"
-                      value={contractEndDate}
-                      onChange={(e) => setContractEndDate(e.target.value)}
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-bold text-[#0B2545]">
-                    💰 อัตราค่าเช่า &amp; เงื่อนไขการชำระเงิน
-                  </label>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white text-[#0B2545] border border-slate-300">
-                      {commonFeeLabel}
-                    </span>
-                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white text-[#0B2545] border border-slate-300">
-                      {parkingFeeLabel}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      อัตราค่าเช่า (บาท)/เดือน
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={rentPricePerMonth}
-                      onChange={(e) => setRentPricePerMonth(e.target.value)}
-                      placeholder="เช่น 10000"
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      ค่าเช่า (รวม / ไม่รวมค่าส่วนกลาง)
-                    </label>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setCommonFeeMode('included')}
-                        className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                          commonFeeMode === 'included'
-                            ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                            : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
-                        }`}
-                      >
-                        รวมส่วนกลาง
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCommonFeeMode('excluded')}
-                        className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                          commonFeeMode === 'excluded'
-                            ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
-                            : 'bg-white text-slate-800 border-slate-300 hover:bg-amber-50'
-                        }`}
-                      >
-                        ไม่รวมส่วนกลาง
-                      </button>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white text-[#0B2545] border border-[#E89D25]">
+                        {contractSigningAppointmentDate
+                          ? `นัดทำสัญญา: ${formatThaiDateFromIso(contractSigningAppointmentDate)}`
+                          : 'ยังไม่ได้ระบุวัน'}
+                      </span>
+                      {hasCustomSigningDate && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHasCustomSigningDate(false);
+                            setContractSigningAppointmentDate(date);
+                          }}
+                          className="text-[10px] font-bold text-[#2596BE] hover:underline cursor-pointer"
+                        >
+                          ซิงก์ตามวันนัดคิว
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      ค่าเช่า (รวม / ไม่รวมค่าที่จอดรถ)
-                    </label>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setParkingFeeMode('included')}
-                        className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                          parkingFeeMode === 'included'
-                            ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                            : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
-                        }`}
-                      >
-                        รวมที่จอดรถ
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setParkingFeeMode('excluded')}
-                        className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                          parkingFeeMode === 'excluded'
-                            ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
-                            : 'bg-white text-slate-800 border-slate-300 hover:bg-amber-50'
-                        }`}
-                      >
-                        ไม่รวมที่จอดรถ
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-200/80">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      วันที่ชำระเงินจอง
-                    </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                     <input
                       type="date"
-                      value={bookingPaymentDate}
-                      onChange={(e) => setBookingPaymentDate(e.target.value)}
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      จำนวนเงินจอง (บาท)
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={bookingDepositAmount}
-                      onChange={(e) => setBookingDepositAmount(e.target.value)}
-                      placeholder="เช่น 5000"
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-[11px] font-bold text-slate-700">
-                        ชำระเงิน ณ วันทำสัญญาคงเหลือ (บาท)
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsCustomContractPayment((prev) => !prev);
-                          if (!isCustomContractPayment && autoContractRemainingAmount !== null) {
-                            setContractPaymentCustom(String(autoContractRemainingAmount));
-                          }
-                        }}
-                        className="text-[10px] font-bold text-[#2596BE] hover:underline cursor-pointer"
-                      >
-                        {isCustomContractPayment ? 'ใช้สูตรคำนวณ' : 'แก้ไขเอง'}
-                      </button>
-                    </div>
-
-                    {isCustomContractPayment ? (
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={contractPaymentCustom}
-                        onChange={(e) => setContractPaymentCustom(e.target.value)}
-                        placeholder="ระบุยอดชำระวันทำสัญญา"
-                        className={INPUT_CLASS}
-                      />
-                    ) : (
-                      <div className="w-full px-3.5 py-2.5 rounded-xl border border-[#2596BE]/50 bg-sky-50/80 text-[#0B2545] font-extrabold text-sm flex items-center justify-between">
-                        <span>
-                          {autoContractRemainingAmount !== null
-                            ? `${autoContractRemainingAmount.toLocaleString('en-US')} บาท`
-                            : 'รอระบุค่าเช่า'}
-                        </span>
-                        {numericRentPrice !== null && (
-                          <span className="text-[10px] font-semibold text-slate-500">
-                            ({numericRentPrice.toLocaleString('en-US')}×3 −{' '}
-                            {(numericDepositAmount ?? 0).toLocaleString('en-US')})
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    หมายเหตุการชำระเงิน (เช่น กรณีชำระเงินเป็นรายวัน หรือเงื่อนไขพิเศษ)
-                  </label>
-                  <input
-                    type="text"
-                    value={rentPaymentNote}
-                    onChange={(e) => setRentPaymentNote(e.target.value)}
-                    placeholder="เช่น คิดค่าเช่ารายวัน 5 วัน หรือเงื่อนไขการชำระเงินเพิ่มเติม..."
-                    className={INPUT_CLASS}
-                  />
-                </div>
-              </div>
-
-              <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-[#0B2545]">
-                    👤 ข้อมูลเจ้าของห้อง
-                  </label>
-                  <span className="text-[11px] font-semibold text-slate-500">
-                    แยกช่องชื่อ เบอร์โทร และ LINE ID
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      ชื่อ-นามสกุล / ชื่อเล่นเจ้าของ
-                    </label>
-                    <input
-                      type="text"
-                      value={landlordName}
-                      onChange={(e) => setLandlordName(e.target.value)}
-                      placeholder="เช่น นางทิพาภรณ์ (คุณทิพย์)"
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      เบอร์โทรเจ้าของ
-                    </label>
-                    <input
-                      type="tel"
-                      value={landlordPhone}
-                      onChange={(e) => setLandlordPhone(e.target.value)}
-                      placeholder="เช่น 081-300-9566"
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      LINE ID เจ้าของ
-                    </label>
-                    <input
-                      type="text"
-                      value={landlordLineId}
-                      onChange={(e) => setLandlordLineId(e.target.value)}
-                      placeholder="เช่น @thip_owner หรือเบอร์โทร"
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                  <label className="text-xs font-bold text-[#0B2545]">
-                    👤 ผู้เช่าทำสัญญา (แจ้งแอดมินตั้งแต่แรกหากมี 2 คน)
-                  </label>
-                  <div className="inline-flex rounded-xl bg-white p-1 border border-slate-300 w-fit">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTenantCountMode('1');
-                        setTenant2Name('');
-                        setTenant2Phone('');
-                        setTenant2LineId('');
+                      value={contractSigningAppointmentDate}
+                      onChange={(e) => {
+                        setHasCustomSigningDate(true);
+                        setContractSigningAppointmentDate(e.target.value);
                       }}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                        !hasTwoTenants
-                          ? 'bg-[#0B2545] text-white'
-                          : 'text-slate-700 hover:bg-sky-50'
-                      }`}
-                    >
-                      ผู้เช่า 1 คน
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTenantCountMode('2')}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                        hasTwoTenants
-                          ? 'bg-[#E89D25] text-slate-950'
-                          : 'text-slate-700 hover:bg-amber-50'
-                      }`}
-                    >
-                      ผู้เช่า 2 คน
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-2.5">
-                  {hasTwoTenants && (
-                    <div className="text-xs font-bold text-[#0B2545]">
-                      ผู้เช่าคนที่ 1
-                    </div>
-                  )}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        {hasTwoTenants ? 'ชื่อผู้เช่าคนที่ 1' : 'ชื่อ-นามสกุลผู้เช่า'}
-                      </label>
-                      <input
-                        type="text"
-                        value={tenant1Name}
-                        onChange={(e) => setTenant1Name(e.target.value)}
-                        placeholder="เช่น Yu Zunzhi (คุณหยู)"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        เบอร์โทรผู้เช่า{hasTwoTenants ? ' (คนที่ 1)' : ''}
-                      </label>
-                      <input
-                        type="tel"
-                        value={tenant1Phone}
-                        onChange={(e) => setTenant1Phone(e.target.value)}
-                        placeholder="เช่น 080-957-5750"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        LINE ID ผู้เช่า{hasTwoTenants ? ' (คนที่ 1)' : ''}
-                      </label>
-                      <input
-                        type="text"
-                        value={tenant1LineId}
-                        onChange={(e) => setTenant1LineId(e.target.value)}
-                        placeholder="เช่น yuzunzhi_th"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {hasTwoTenants && (
-                  <div className="pt-3 border-t border-amber-300/70 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-[#0B2545]">
-                        ผู้เช่าคนที่ 2 (ร่วมทำสัญญา)
-                      </span>
-                      <span className="text-[11px] font-bold text-amber-800">
-                        แจ้งแอดมินว่าเคสนี้มีผู้เช่า 2 คน
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-800 mb-1">
-                          ชื่อผู้เช่าคนที่ 2
-                        </label>
-                        <input
-                          type="text"
-                          value={tenant2Name}
-                          onChange={(e) => setTenant2Name(e.target.value)}
-                          placeholder="ชื่อ-นามสกุลผู้เช่าคนที่ 2"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E89D25] bg-white text-slate-950 font-medium text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E89D25]/30"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-800 mb-1">
-                          เบอร์โทรผู้เช่า (คนที่ 2)
-                        </label>
-                        <input
-                          type="tel"
-                          value={tenant2Phone}
-                          onChange={(e) => setTenant2Phone(e.target.value)}
-                          placeholder="เช่น 089-xxx-xxxx"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E89D25] bg-white text-slate-950 font-medium text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E89D25]/30"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-800 mb-1">
-                          LINE ID ผู้เช่า (คนที่ 2)
-                        </label>
-                        <input
-                          type="text"
-                          value={tenant2LineId}
-                          onChange={(e) => setTenant2LineId(e.target.value)}
-                          placeholder="เช่น tenant2_line"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E89D25] bg-white text-slate-950 font-medium text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E89D25]/30"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                  <label className="text-xs font-bold text-[#0B2545]">
-                    🌏 ผู้เช่าเป็นคนไทย หรือ ต่างชาติ
-                  </label>
-                  <span className="text-[11px] font-semibold text-slate-600">
-                    {isForeignTenant ? 'ต้องแจ้งทำ TM30' : 'ไม่ต้องทำ TM30'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTenantNationality('thai');
-                      setTm30HandlerNote('');
-                      setTm30DocsRequired('');
-                    }}
-                    className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                      !isForeignTenant
-                        ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                        : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
-                    }`}
-                  >
-                    คนไทย
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setTenantNationality('foreigner')}
-                    className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                      isForeignTenant
-                        ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
-                        : 'bg-white text-slate-800 border-slate-300 hover:bg-amber-50'
-                    }`}
-                  >
-                    ชาวต่างชาติ (ต้องทำ TM30)
-                  </button>
-                </div>
-
-                {isForeignTenant && (
-                  <div className="pt-2 space-y-3 border-t border-amber-300/80">
-                    <div className="p-3 rounded-xl bg-amber-50 border border-[#E89D25] text-xs text-slate-900 font-semibold">
-                      ⚠️ ผู้เช่าเป็นชาวต่างชาติ — เคสนี้ต้องทำ <strong>TM30</strong> กรุณาแจ้งแอดมินว่าใครเป็นผู้ทำ TM30
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                        ผู้ทำ TM30 <span className="text-rose-600">*</span>
-                      </label>
-                      <div className="grid grid-cols-3 gap-2">
-                        {TM30_HANDLERS.map((handler) => {
-                          const active = tm30Handler === handler;
-                          return (
-                            <button
-                              key={handler}
-                              type="button"
-                              onClick={() => setTm30Handler(handler)}
-                              className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                                active
-                                  ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                                  : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
-                              }`}
-                            >
-                              {handler}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-800 mb-1">
-                        รายละเอียดเพิ่มเติมผู้ทำ TM30 (ถ้ามี)
-                      </label>
-                      <input
-                        type="text"
-                        value={tm30HandlerNote}
-                        onChange={(e) => setTm30HandlerNote(e.target.value)}
-                        placeholder="เช่น ชื่อ Co-Agent หรือรายละเอียดการประสานงาน..."
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-800 mb-1">
-                        เอกสารเพิ่มเติมสำหรับ TM30 (ถ้ามี)
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={tm30DocsRequired}
-                        onChange={(e) => setTm30DocsRequired(e.target.value)}
-                        placeholder="เช่น สำเนาพาสปอร์ต/วีซ่าผู้เช่า, เอกสารสิทธิ์ห้อง, หนังสือมอบอำนาจ..."
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-[#0B2545]">
-                    📞 บุคคลอ้างอิง
-                  </label>
-                  <span className="text-[11px] font-semibold text-slate-500">
-                    แยกช่องชื่อ สถานะ และเบอร์โทร
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      ชื่อบุคคลอ้างอิง
-                    </label>
-                    <input
-                      type="text"
-                      value={referenceName}
-                      onChange={(e) => setReferenceName(e.target.value)}
-                      placeholder="เช่น นายสมชาย ใจดี"
                       className={INPUT_CLASS}
                     />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      สถานะ / ความสัมพันธ์
-                    </label>
-                    <input
-                      type="text"
-                      value={referenceStatus}
-                      onChange={(e) => setReferenceStatus(e.target.value)}
-                      placeholder="เช่น บิดา, คู่สมรส, เพื่อน, หัวหน้างาน"
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      เบอร์โทรบุคคลอ้างอิง
-                    </label>
-                    <input
-                      type="tel"
-                      value={referencePhone}
-                      onChange={(e) => setReferencePhone(e.target.value)}
-                      placeholder="เช่น 081-234-5678"
-                      className={INPUT_CLASS}
-                    />
+                    <p className="text-[11px] text-slate-600">
+                      ระบบจะดึงวันเดียวกับคิวนัดหมายให้อัตโนมัติ หรือเลือกปรับวันแยกได้หากแอดมินต้องจัดลำดับเตรียมเอกสารล่วงหน้า
+                    </p>
                   </div>
                 </div>
-              </div>
 
-              <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-[#0B2545]">
-                    🏦 บัญชีรับค่าเช่า
-                  </label>
-                  <span className="text-[11px] font-semibold text-slate-500">
-                    เลือกธนาคารและระบุเลขที่บัญชี
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      ชื่อธนาคาร
+                    <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                      📋 ประเภทสัญญา
                     </label>
                     <select
-                      value={bankName}
-                      onChange={(e) => setBankName(e.target.value)}
+                      value={contractType}
+                      onChange={(e) => setContractType(e.target.value)}
                       className={SELECT_CLASS}
                     >
-                      <option value="">-- เลือกธนาคาร --</option>
-                      {THAI_BANKS.map((bank) => (
-                        <option key={bank} value={bank} className="text-slate-950 bg-white">
-                          {bank}
+                      {CONTRACT_TYPES.map((ct) => (
+                        <option key={ct} value={ct} className="text-slate-950 bg-white">
+                          {ct}
                         </option>
                       ))}
                     </select>
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      เลขที่บัญชีธนาคาร
+                    <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                      👥 ผู้พักอาศัย
                     </label>
                     <input
                       type="text"
-                      value={bankAccountNumber}
-                      onChange={(e) => setBankAccountNumber(e.target.value)}
-                      placeholder="เช่น 123-4-56789-0"
+                      value={occupantsCount}
+                      onChange={(e) => setOccupantsCount(e.target.value)}
+                      placeholder="เช่น 2 คน"
                       className={INPUT_CLASS}
                     />
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-[#0B2545]">
+                      📄 เอกสารที่ออก (เลือกออกเอกสารโดย)
+                    </label>
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      เลือกแล้ว: <strong className="text-[#0B2545]">{documentIssuer}</strong>
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {DOCUMENT_ISSUERS.map((issuer) => {
+                      const active = documentIssuer === issuer;
+                      return (
+                        <button
+                          key={issuer}
+                          type="button"
+                          onClick={() => setDocumentIssuer(issuer)}
+                          className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                            active
+                              ? 'bg-[#0B2545] text-white border-[#0B2545] shadow-xs'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                          }`}
+                        >
+                          {issuer}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* ช่อง Tracking Number ไปรษณีย์ และ ไฟล์ตรวจห้อง */}
+                <div className="p-4 rounded-xl bg-sky-50/50 border border-[#2596BE]/40 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-[#0B2545]">
+                      📮 การส่งไปรษณีย์ (Tracking Number) &amp; ไฟล์ตรวจรับห้อง
+                    </label>
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      ใช้ร่วมกันระหว่าง ธุรการ • ภาคสนาม • AG
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        ขนส่ง / ประเภทการส่ง
+                      </label>
+                      <input
+                        type="text"
+                        list="postal-carriers"
+                        value={trackingCarrier}
+                        onChange={(e) => setTrackingCarrier(e.target.value)}
+                        placeholder="เช่น ไปรษณีย์ไทย (EMS), Flash, Kerry"
+                        className={INPUT_CLASS}
+                      />
+                      <datalist id="postal-carriers">
+                        <option value="ไปรษณีย์ไทย (EMS)" />
+                        <option value="ไปรษณีย์ไทย (ลงทะเบียน)" />
+                        <option value="Flash Express" />
+                        <option value="Kerry Express" />
+                        <option value="J&T Express" />
+                      </datalist>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        เลข Tracking Number (กรณีส่งไปรษณีย์)
+                      </label>
+                      <input
+                        type="text"
+                        value={trackingNumber}
+                        onChange={(e) => setTrackingNumber(e.target.value)}
+                        placeholder="เช่น EF123456789TH (กรอกทีหลังได้)"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
                   </div>
 
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      ชื่อบัญชี
+                      ลิงก์ / ที่อยู่ไฟล์ตรวจรับห้อง (Google Drive / รูปตรวจห้อง)
                     </label>
                     <input
                       type="text"
-                      value={bankAccountHolder}
-                      onChange={(e) => setBankAccountHolder(e.target.value)}
-                      placeholder="เช่น นางทิพาภรณ์ ..."
+                      value={inspectionFileUrl}
+                      onChange={(e) => setInspectionFileUrl(e.target.value)}
+                      placeholder="เช่น https://drive.google.com/... หรือหมายเหตุตำแหน่งไฟล์ตรวจห้อง"
                       className={INPUT_CLASS}
                     />
                   </div>
                 </div>
-              </div>
 
-              <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
-                  <label className="text-xs font-bold text-[#0B2545]">
-                    ✍️ การลงนาม (มีผลต่อการสั่งปริ้น)
-                  </label>
-                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-slate-900 border border-[#E89D25] w-fit">
-                    การปริ้น: {selectedSigningMeta.printNote}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {SIGNING_MODES.map((mode) => {
-                    const active = signingMode === mode.value;
-                    return (
-                      <button
-                        key={mode.value}
-                        type="button"
-                        onClick={() => setSigningMode(mode.value)}
-                        className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                          active
-                            ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                            : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
+                    <label className="text-xs font-bold text-[#0B2545]">
+                      📅 ระยะเวลาสัญญา (วันเริ่มต้น – วันสิ้นสุด)
+                    </label>
+                    {durationInfo.summary && (
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-xs font-bold w-fit ${
+                          durationInfo.days && durationInfo.days > 0
+                            ? 'bg-sky-100 text-[#0B2545] border border-[#2596BE]/50'
+                            : 'bg-rose-100 text-rose-800 border border-rose-300'
                         }`}
                       >
-                        <div className="text-xs font-bold">{mode.label}</div>
-                        <div
-                          className={`text-[11px] mt-0.5 ${
-                            active ? 'text-sky-200' : 'text-slate-600'
+                        ระยะเวลา: {durationInfo.summary}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        วันเริ่มสัญญา
+                      </label>
+                      <input
+                        type="date"
+                        value={contractStartDate}
+                        onChange={(e) => setContractStartDate(e.target.value)}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        วันสิ้นสุดสัญญา
+                      </label>
+                      <input
+                        type="date"
+                        value={contractEndDate}
+                        onChange={(e) => setContractEndDate(e.target.value)}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-[#0B2545]">
+                      💰 อัตราค่าเช่า &amp; เงื่อนไขการชำระเงิน
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white text-[#0B2545] border border-slate-300">
+                        {commonFeeLabel}
+                      </span>
+                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white text-[#0B2545] border border-slate-300">
+                        {parkingFeeLabel}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        อัตราค่าเช่า (บาท)/เดือน
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={rentPricePerMonth}
+                        onChange={(e) => setRentPricePerMonth(e.target.value)}
+                        placeholder="เช่น 10000"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        ค่าเช่า (รวม / ไม่รวมค่าส่วนกลาง)
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setCommonFeeMode('included')}
+                          className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                            commonFeeMode === 'included'
+                              ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
                           }`}
                         >
-                          {mode.printNote}
+                          รวมส่วนกลาง
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCommonFeeMode('excluded')}
+                          className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                            commonFeeMode === 'excluded'
+                              ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-amber-50'
+                          }`}
+                        >
+                          ไม่รวมส่วนกลาง
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        ค่าเช่า (รวม / ไม่รวมค่าที่จอดรถ)
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setParkingFeeMode('included')}
+                          className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                            parkingFeeMode === 'included'
+                              ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                          }`}
+                        >
+                          รวมที่จอดรถ
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setParkingFeeMode('excluded')}
+                          className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                            parkingFeeMode === 'excluded'
+                              ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-amber-50'
+                          }`}
+                        >
+                          ไม่รวมที่จอดรถ
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-200/80">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        วันที่ชำระเงินจอง
+                      </label>
+                      <input
+                        type="date"
+                        value={bookingPaymentDate}
+                        onChange={(e) => setBookingPaymentDate(e.target.value)}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        จำนวนเงินจอง (บาท)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={bookingDepositAmount}
+                        onChange={(e) => setBookingDepositAmount(e.target.value)}
+                        placeholder="เช่น 5000"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-[11px] font-bold text-slate-700">
+                          ชำระเงิน ณ วันทำสัญญาคงเหลือ (บาท)
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsCustomContractPayment((prev) => !prev);
+                            if (!isCustomContractPayment && autoContractRemainingAmount !== null) {
+                              setContractPaymentCustom(String(autoContractRemainingAmount));
+                            }
+                          }}
+                          className="text-[10px] font-bold text-[#2596BE] hover:underline cursor-pointer"
+                        >
+                          {isCustomContractPayment ? 'ใช้สูตรคำนวณ' : 'แก้ไขเอง'}
+                        </button>
+                      </div>
+
+                      {isCustomContractPayment ? (
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={contractPaymentCustom}
+                          onChange={(e) => setContractPaymentCustom(e.target.value)}
+                          placeholder="ระบุยอดชำระวันทำสัญญา"
+                          className={INPUT_CLASS}
+                        />
+                      ) : (
+                        <div className="w-full px-3.5 py-2.5 rounded-xl border border-[#2596BE]/50 bg-sky-50/80 text-[#0B2545] font-extrabold text-sm flex items-center justify-between">
+                          <span>
+                            {autoContractRemainingAmount !== null
+                              ? `${autoContractRemainingAmount.toLocaleString('en-US')} บาท`
+                              : 'รอระบุค่าเช่า'}
+                          </span>
+                          {numericRentPrice !== null && (
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              ({numericRentPrice.toLocaleString('en-US')}×3 −{' '}
+                              {(numericDepositAmount ?? 0).toLocaleString('en-US')})
+                            </span>
+                          )}
                         </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      หมายเหตุการชำระเงิน (เช่น กรณีชำระเงินเป็นรายวัน หรือเงื่อนไขพิเศษ)
+                    </label>
+                    <input
+                      type="text"
+                      value={rentPaymentNote}
+                      onChange={(e) => setRentPaymentNote(e.target.value)}
+                      placeholder="เช่น คิดค่าเช่ารายวัน 5 วัน หรือเงื่อนไขการชำระเงินเพิ่มเติม..."
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-[#0B2545]">
+                      👤 ข้อมูลเจ้าของห้อง
+                    </label>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      แยกช่องชื่อ เบอร์โทร และ LINE ID
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        ชื่อ-นามสกุล / ชื่อเล่นเจ้าของ
+                      </label>
+                      <input
+                        type="text"
+                        value={landlordName}
+                        onChange={(e) => setLandlordName(e.target.value)}
+                        placeholder="เช่น นางทิพาภรณ์ (คุณทิพย์)"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        เบอร์โทรเจ้าของ
+                      </label>
+                      <input
+                        type="tel"
+                        value={landlordPhone}
+                        onChange={(e) => setLandlordPhone(e.target.value)}
+                        placeholder="เช่น 081-300-9566"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        LINE ID เจ้าของ
+                      </label>
+                      <input
+                        type="text"
+                        value={landlordLineId}
+                        onChange={(e) => setLandlordLineId(e.target.value)}
+                        placeholder="เช่น @thip_owner หรือเบอร์โทร"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <label className="text-xs font-bold text-[#0B2545]">
+                      👤 ผู้เช่าทำสัญญา (แจ้งแอดมินตั้งแต่แรกหากมี 2 คน)
+                    </label>
+                    <div className="inline-flex rounded-xl bg-white p-1 border border-slate-300 w-fit">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTenantCountMode('1');
+                          setTenant2Name('');
+                          setTenant2Phone('');
+                          setTenant2LineId('');
+                        }}
+                        className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                          !hasTwoTenants
+                            ? 'bg-[#0B2545] text-white'
+                            : 'text-slate-700 hover:bg-sky-50'
+                        }`}
+                      >
+                        ผู้เช่า 1 คน
                       </button>
-                    );
-                  })}
+                      <button
+                        type="button"
+                        onClick={() => setTenantCountMode('2')}
+                        className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                          hasTwoTenants
+                            ? 'bg-[#E89D25] text-slate-950'
+                            : 'text-slate-700 hover:bg-amber-50'
+                        }`}
+                      >
+                        ผู้เช่า 2 คน
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {hasTwoTenants && (
+                      <div className="text-xs font-bold text-[#0B2545]">
+                        ผู้เช่าคนที่ 1
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          {hasTwoTenants ? 'ชื่อผู้เช่าคนที่ 1' : 'ชื่อ-นามสกุลผู้เช่า'}
+                        </label>
+                        <input
+                          type="text"
+                          value={tenant1Name}
+                          onChange={(e) => setTenant1Name(e.target.value)}
+                          placeholder="เช่น Yu Zunzhi (คุณหยู)"
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          เบอร์โทรผู้เช่า{hasTwoTenants ? ' (คนที่ 1)' : ''}
+                        </label>
+                        <input
+                          type="tel"
+                          value={tenant1Phone}
+                          onChange={(e) => setTenant1Phone(e.target.value)}
+                          placeholder="เช่น 080-957-5750"
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          LINE ID ผู้เช่า{hasTwoTenants ? ' (คนที่ 1)' : ''}
+                        </label>
+                        <input
+                          type="text"
+                          value={tenant1LineId}
+                          onChange={(e) => setTenant1LineId(e.target.value)}
+                          placeholder="เช่น yuzunzhi_th"
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {hasTwoTenants && (
+                    <div className="pt-3 border-t border-amber-300/70 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[#0B2545]">
+                          ผู้เช่าคนที่ 2 (ร่วมทำสัญญา)
+                        </span>
+                        <span className="text-[11px] font-bold text-amber-800">
+                          แจ้งแอดมินว่าเคสนี้มีผู้เช่า 2 คน
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-800 mb-1">
+                            ชื่อผู้เช่าคนที่ 2
+                          </label>
+                          <input
+                            type="text"
+                            value={tenant2Name}
+                            onChange={(e) => setTenant2Name(e.target.value)}
+                            placeholder="ชื่อ-นามสกุลผู้เช่าคนที่ 2"
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#E89D25] bg-white text-slate-950 font-medium text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E89D25]/30"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-800 mb-1">
+                            เบอร์โทรผู้เช่า (คนที่ 2)
+                          </label>
+                          <input
+                            type="tel"
+                            value={tenant2Phone}
+                            onChange={(e) => setTenant2Phone(e.target.value)}
+                            placeholder="เช่น 089-xxx-xxxx"
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#E89D25] bg-white text-slate-950 font-medium text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E89D25]/30"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-800 mb-1">
+                            LINE ID ผู้เช่า (คนที่ 2)
+                          </label>
+                          <input
+                            type="text"
+                            value={tenant2LineId}
+                            onChange={(e) => setTenant2LineId(e.target.value)}
+                            placeholder="เช่น tenant2_line"
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#E89D25] bg-white text-slate-950 font-medium text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E89D25]/30"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <label className="text-xs font-bold text-[#0B2545]">
+                      🌏 ผู้เช่าเป็นคนไทย หรือ ต่างชาติ
+                    </label>
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      {isForeignTenant ? 'ต้องแจ้งทำ TM30' : 'ไม่ต้องทำ TM30'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTenantNationality('thai');
+                        setTm30HandlerNote('');
+                        setTm30DocsRequired('');
+                      }}
+                      className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                        !isForeignTenant
+                          ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                          : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                      }`}
+                    >
+                      คนไทย
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setTenantNationality('foreigner')}
+                      className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                        isForeignTenant
+                          ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
+                          : 'bg-white text-slate-800 border-slate-300 hover:bg-amber-50'
+                      }`}
+                    >
+                      ชาวต่างชาติ (ต้องทำ TM30)
+                    </button>
+                  </div>
+
+                  {isForeignTenant && (
+                    <div className="pt-2 space-y-3 border-t border-amber-300/80">
+                      <div className="p-3 rounded-xl bg-amber-50 border border-[#E89D25] text-xs text-slate-900 font-semibold">
+                        ⚠️ ผู้เช่าเป็นชาวต่างชาติ — เคสนี้ต้องทำ <strong>TM30</strong> กรุณาแจ้งแอดมินว่าใครเป็นผู้ทำ TM30
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                          ผู้ทำ TM30 <span className="text-rose-600">*</span>
+                        </label>
+                        <div className="grid grid-cols-3 gap-2">
+                          {TM30_HANDLERS.map((handler) => {
+                            const active = tm30Handler === handler;
+                            return (
+                              <button
+                                key={handler}
+                                type="button"
+                                onClick={() => setTm30Handler(handler)}
+                                className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                  active
+                                    ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                                    : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                                }`}
+                              >
+                                {handler}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-800 mb-1">
+                          รายละเอียดเพิ่มเติมผู้ทำ TM30 (ถ้ามี)
+                        </label>
+                        <input
+                          type="text"
+                          value={tm30HandlerNote}
+                          onChange={(e) => setTm30HandlerNote(e.target.value)}
+                          placeholder="เช่น ชื่อ Co-Agent หรือรายละเอียดการประสานงาน..."
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-800 mb-1">
+                          เอกสารเพิ่มเติมสำหรับ TM30 (ถ้ามี)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={tm30DocsRequired}
+                          onChange={(e) => setTm30DocsRequired(e.target.value)}
+                          placeholder="เช่น สำเนาพาสปอร์ต/วีซ่าผู้เช่า, เอกสารสิทธิ์ห้อง, หนังสือมอบอำนาจ..."
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-[#0B2545]">
+                      📞 บุคคลอ้างอิง
+                    </label>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      แยกช่องชื่อ สถานะ และเบอร์โทร
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        ชื่อบุคคลอ้างอิง
+                      </label>
+                      <input
+                        type="text"
+                        value={referenceName}
+                        onChange={(e) => setReferenceName(e.target.value)}
+                        placeholder="เช่น นายสมชาย ใจดี"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        สถานะ / ความสัมพันธ์
+                      </label>
+                      <input
+                        type="text"
+                        value={referenceStatus}
+                        onChange={(e) => setReferenceStatus(e.target.value)}
+                        placeholder="เช่น บิดา, คู่สมรส, เพื่อน, หัวหน้างาน"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        เบอร์โทรบุคคลอ้างอิง
+                      </label>
+                      <input
+                        type="tel"
+                        value={referencePhone}
+                        onChange={(e) => setReferencePhone(e.target.value)}
+                        placeholder="เช่น 081-234-5678"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-[#0B2545]">
+                      🏦 บัญชีรับค่าเช่า
+                    </label>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      เลือกธนาคารและระบุเลขที่บัญชี
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        ชื่อธนาคาร
+                      </label>
+                      <select
+                        value={bankName}
+                        onChange={(e) => setBankName(e.target.value)}
+                        className={SELECT_CLASS}
+                      >
+                        <option value="">-- เลือกธนาคาร --</option>
+                        {THAI_BANKS.map((bank) => (
+                          <option key={bank} value={bank} className="text-slate-950 bg-white">
+                            {bank}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        เลขที่บัญชีธนาคาร
+                      </label>
+                      <input
+                        type="text"
+                        value={bankAccountNumber}
+                        onChange={(e) => setBankAccountNumber(e.target.value)}
+                        placeholder="เช่น 123-4-56789-0"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        ชื่อบัญชี
+                      </label>
+                      <input
+                        type="text"
+                        value={bankAccountHolder}
+                        onChange={(e) => setBankAccountHolder(e.target.value)}
+                        placeholder="เช่น นางทิพาภรณ์ ..."
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
+                    <label className="text-xs font-bold text-[#0B2545]">
+                      ✍️ การลงนาม (มีผลต่อการสั่งปริ้น)
+                    </label>
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-slate-900 border border-[#E89D25] w-fit">
+                      การปริ้น: {selectedSigningMeta.printNote}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {SIGNING_MODES.map((mode) => {
+                      const active = signingMode === mode.value;
+                      return (
+                        <button
+                          key={mode.value}
+                          type="button"
+                          onClick={() => setSigningMode(mode.value)}
+                          className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                            active
+                              ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                          }`}
+                        >
+                          <div className="text-xs font-bold">{mode.label}</div>
+                          <div
+                            className={`text-[11px] mt-0.5 ${
+                              active ? 'text-sky-200' : 'text-slate-600'
+                            }`}
+                          >
+                            {mode.printNote}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      รายละเอียดการเซ็น / การสั่งปริ้นเพิ่มเติม (ถ้ามี)
+                    </label>
+                    <input
+                      type="text"
+                      value={signingPrintDetail}
+                      onChange={(e) => setSigningPrintDetail(e.target.value)}
+                      placeholder="เช่น ผู้เช่าคนที่ 1 เซ็นสด ปริ้น 2 ชุด / ผู้เช่าคนที่ 2 เซ็นออนไลน์ ไม่ต้องปริ้นเพิ่ม..."
+                      className={INPUT_CLASS}
+                    />
+                  </div>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    รายละเอียดการเซ็น / การสั่งปริ้นเพิ่มเติม (ถ้ามี)
+                  <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                    หมายเหตุถึงแอดมินฝ่ายออกสัญญา (เผื่อมีรายละเอียดเพิ่มเติมอยากแจ้ง)
                   </label>
-                  <input
-                    type="text"
-                    value={signingPrintDetail}
-                    onChange={(e) => setSigningPrintDetail(e.target.value)}
-                    placeholder="เช่น ผู้เช่าคนที่ 1 เซ็นสด ปริ้น 2 ชุด / ผู้เช่าคนที่ 2 เซ็นออนไลน์ ไม่ต้องปริ้นเพิ่ม..."
+                  <textarea
+                    rows={2}
+                    value={adminNotes}
+                    onChange={(e) => setAdminNotes(e.target.value)}
+                    placeholder="เช่น ฝากแอดมินเช็กเงื่อนไขพิเศษในสัญญา หรือแจ้งเตือนจุดสำคัญ..."
                     className={INPUT_CLASS}
                   />
                 </div>
               </div>
+            )}
 
-              <div>
-                <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                  หมายเหตุถึงแอดมินฝ่ายออกสัญญา (เผื่อมีรายละเอียดเพิ่มเติมอยากแจ้ง)
-                </label>
-                <textarea
-                  rows={2}
-                  value={adminNotes}
-                  onChange={(e) => setAdminNotes(e.target.value)}
-                  placeholder="เช่น ฝากแอดมินเช็กเงื่อนไขพิเศษในสัญญา หรือแจ้งเตือนจุดสำคัญ..."
-                  className={INPUT_CLASS}
-                />
-              </div>
-            </div>
-
+            {/* หมวด 3: นัดวันและลงคิวเวลา (B-HUB Slot) */}
             <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
                 <div>
                   <h2 className="text-base font-bold text-[#0B2545]">
-                    3. นัดวันทำสัญญาและลงคิวเวลา (B-HUB Slot)
+                    {!hasContractAdminStep
+                      ? '2. นัดวันและลงคิวเวลาภาคสนาม (B-HUB Slot)'
+                      : needsFieldOfficer
+                      ? '3. นัดวันทำสัญญาและลงคิวเวลา (B-HUB Slot)'
+                      : '3. วันที่ส่งเรื่องต่อสัญญา & ยืนยันลงคิว'}
                   </h2>
                   <p className="text-xs text-slate-600 mt-0.5">
-                    ส่งงานให้แอดมิน (ฝ่ายออกสัญญา) ยืนยันรับงานก่อน และส่งเข้ากระดานให้เจ้าหน้าที่ BHub กดยืนยันรับงาน
+                    {!hasContractAdminStep
+                      ? 'ส่งคิวเข้ากระดานให้เจ้าหน้าที่ BHub ภาคสนามกดรับงานโดยตรง (ไม่ผ่านฝ่ายออกสัญญา)'
+                      : needsFieldOfficer
+                      ? 'ส่งงานให้แอดมิน (ฝ่ายออกสัญญา) ยืนยันรับงาน และส่งเข้ากระดานให้เจ้าหน้าที่ BHub กดยืนยันรับงาน'
+                      : 'ส่งงานให้แอดมิน (ฝ่ายออกสัญญา) ออกสัญญาต่ออายุโดยตรง (ไม่ลงคิวภาคสนาม)'}
                   </p>
                 </div>
 
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/50 w-fit">
-                  <span className="w-2 h-2 rounded-full bg-[#2596BE]" />
-                  เจ้าหน้าที่ BHub ว่างรอบนี้ {matchingAvailabilities.length} คน
-                </span>
+                {needsFieldOfficer && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/50 w-fit">
+                    <span className="w-2 h-2 rounded-full bg-[#2596BE]" />
+                    เจ้าหน้าที่ BHub ว่างรอบนี้ {matchingAvailabilities.length} คน
+                  </span>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                    วันที่นัดทำสัญญา <span className="text-rose-600">*</span>
+                    {needsFieldOfficer ? 'วันที่นัดหมาย' : 'วันที่กำหนดออกสัญญา'}{' '}
+                    <span className="text-rose-600">*</span>
                   </label>
                   <input
                     type="date"
@@ -2175,72 +2328,76 @@ export default function BookingPage() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-800 mb-2">
-                  เลือกรอบเวลาทำสัญญา (B-HUB Slot) <span className="text-rose-600">*</span>
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                  {TIME_SLOTS.map((slot) => {
-                    const isSelected = selectedSlot === slot.time;
-                    return (
-                      <button
-                        key={slot.id}
-                        type="button"
-                        onClick={() => setSelectedSlot(slot.time)}
-                        className={`p-3 rounded-xl border text-left transition cursor-pointer ${
-                          isSelected
-                            ? 'bg-[#0B2545] border-[#0B2545] text-white shadow-sm'
-                            : 'bg-white border-slate-300 text-slate-800 hover:border-[#2596BE] hover:bg-sky-50/50'
-                        }`}
-                      >
-                        <div
-                          className={`text-[11px] font-semibold ${
-                            isSelected ? 'text-[#F5B041]' : 'text-slate-500'
-                          }`}
-                        >
-                          {slot.label}
-                        </div>
-                        <div className="text-xs sm:text-sm font-bold mt-0.5">
-                          {slot.time}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2">
-                <div className="text-xs font-bold text-[#0B2545]">
-                  รายชื่อเจ้าหน้าที่ BHub ที่ว่าง ({formattedThaiDate || '-'} • รอบ {selectedSlot}):
-                </div>
-
-                {matchingAvailabilities.length === 0 ? (
-                  <div className="text-xs text-slate-600">
-                    ยังไม่มีเจ้าหน้าที่ BHub ลงวันว่างตรงกับวันที่และรอบเวลานี้ (สามารถลงคิวไว้ก่อนได้ค่ะ)
+              {needsFieldOfficer && (
+                <>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-800 mb-2">
+                      เลือกรอบเวลาภาคสนาม (B-HUB Slot) <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                      {TIME_SLOTS.map((slot) => {
+                        const isSelected = selectedSlot === slot.time;
+                        return (
+                          <button
+                            key={slot.id}
+                            type="button"
+                            onClick={() => setSelectedSlot(slot.time)}
+                            className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#0B2545] border-[#0B2545] text-white shadow-sm'
+                                : 'bg-white border-slate-300 text-slate-800 hover:border-[#2596BE] hover:bg-sky-50/50'
+                            }`}
+                          >
+                            <div
+                              className={`text-[11px] font-semibold ${
+                                isSelected ? 'text-[#F5B041]' : 'text-slate-500'
+                              }`}
+                            >
+                              {slot.label}
+                            </div>
+                            <div className="text-xs sm:text-sm font-bold mt-0.5">
+                              {slot.time}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {matchingAvailabilities.map((item) => {
-                      const officer =
-                        item.officer_name || item.user_name || item.name || 'เจ้าหน้าที่ BHub';
-                      const zoneText = item.zone || item.zones || 'ทุกโซน';
-                      const slotText = item.time_slot || 'ทั้งวัน';
-                      return (
-                        <span
-                          key={item.id}
-                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/50"
-                        >
-                          - {officer} ({slotText}) • โซน: {zoneText}
-                        </span>
-                      );
-                    })}
+
+                  <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2">
+                    <div className="text-xs font-bold text-[#0B2545]">
+                      รายชื่อเจ้าหน้าที่ BHub ที่ว่าง ({formattedThaiDate || '-'} • รอบ {selectedSlot}):
+                    </div>
+
+                    {matchingAvailabilities.length === 0 ? (
+                      <div className="text-xs text-slate-600">
+                        ยังไม่มีเจ้าหน้าที่ BHub ลงวันว่างตรงกับวันที่และรอบเวลานี้ (สามารถลงคิวไว้ก่อนได้ค่ะ)
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {matchingAvailabilities.map((item) => {
+                          const officer =
+                            item.officer_name || item.user_name || item.name || 'เจ้าหน้าที่ BHub';
+                          const zoneText = item.zone || item.zones || 'ทุกโซน';
+                          const slotText = item.time_slot || 'ทั้งวัน';
+                          return (
+                            <span
+                              key={item.id}
+                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/50"
+                            >
+                              - {officer} ({slotText}) • โซน: {zoneText}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                </>
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                  หมายเหตุเพิ่มเติมสำหรับทีมหน้างาน (ถ้ามี)
+                  หมายเหตุเพิ่มเติม (ถ้ามี)
                 </label>
                 <textarea
                   rows={3}
@@ -2257,8 +2414,12 @@ export default function BookingPage() {
                 className="w-full py-3.5 rounded-xl bg-[#0B2545] hover:bg-[#133866] text-white border-b-2 border-[#E89D25] text-sm font-bold tracking-wide shadow-sm transition disabled:opacity-50 cursor-pointer"
               >
                 {submitting
-                  ? 'กำลังบันทึกและส่งงานให้แอดมินฝ่ายออกสัญญา & เจ้าหน้าที่ BHub...'
-                  : 'ยืนยันลงคิวทำสัญญา (ส่งงานให้แอดมินฝ่ายออกสัญญา & เจ้าหน้าที่ BHub)'}
+                  ? 'กำลังบันทึกและส่งคิวงาน...'
+                  : !hasContractAdminStep
+                  ? 'ยืนยันลงคิวภาคสนาม (ส่งงานให้เจ้าหน้าที่ BHub โดยตรง)'
+                  : needsFieldOfficer
+                  ? 'ยืนยันลงคิว (ส่งงานให้ฝ่ายออกสัญญา & เจ้าหน้าที่ BHub)'
+                  : 'ยืนยันลงคิวต่อสัญญา (ส่งงานให้ฝ่ายออกสัญญาอย่างเดียว)'}
               </button>
             </div>
           </form>
@@ -2272,16 +2433,29 @@ export default function BookingPage() {
               ✓
             </div>
             <h3 className="text-lg font-bold text-[#0B2545]">
-              ลงคิวทำสัญญาและส่งงานเรียบร้อยแล้ว!
+              ลงคิวและส่งงานเรียบร้อยแล้ว!
             </h3>
             <p className="text-xs text-slate-700 leading-relaxed">
               โครงการ <span className="font-bold text-[#0B2545]">{resolvedProjectNameEn}</span> ห้อง{' '}
               <span className="font-bold text-[#0B2545]">{roomNo}</span>
               <br />
-              วันที่ {formattedThaiDate} เวลา {selectedSlot}
+              วันที่ {formattedThaiDate}
+              {needsFieldOfficer ? ` เวลา ${selectedSlot}` : ''}
               <br />
-              ส่งงานให้ <strong className="text-[#0B2545]">แอดมิน (ฝ่ายออกสัญญา)</strong> ยืนยันรับงาน และ{' '}
-              <strong className="text-[#2596BE]">เจ้าหน้าที่ BHub</strong> แล้วค่ะ
+              {!hasContractAdminStep ? (
+                <>
+                  ส่งคิวให้ <strong className="text-[#2596BE]">เจ้าหน้าที่ BHub ภาคสนาม</strong> โดยตรงแล้วค่ะ (ไม่ผ่านฝ่ายออกสัญญา)
+                </>
+              ) : needsFieldOfficer ? (
+                <>
+                  ส่งงานให้ <strong className="text-[#0B2545]">แอดมิน (ฝ่ายออกสัญญา)</strong> ยืนยันรับงาน และ{' '}
+                  <strong className="text-[#2596BE]">เจ้าหน้าที่ BHub</strong> แล้วค่ะ
+                </>
+              ) : (
+                <>
+                  ส่งงานให้ <strong className="text-[#0B2545]">แอดมิน (ฝ่ายออกสัญญา)</strong> ออกสัญญาต่ออายุเรียบร้อยแล้วค่ะ
+                </>
+              )}
             </p>
             <div className="pt-2 flex flex-col sm:flex-row gap-2">
               <button

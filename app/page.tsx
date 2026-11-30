@@ -14,11 +14,15 @@ interface Appointment {
   time?: string;
   case_type: string;
   agent_name?: string;
+  ag_pc?: string | null;
+  ag_fo?: string | null;
   field_officer?: string | null;
   assign_status?: string | null;
   doc_status?: string;
   status?: string;
   notes?: string;
+  tracking_number?: string | null;
+  inspection_file_url?: string | null;
   created_at?: string;
 }
 
@@ -42,18 +46,63 @@ interface UserProfile {
   line_user_id?: string | null;
 }
 
-const CONTRACT_ADMIN_ROLES = new Set([
-  'admin_staff',
+type NormalizedRole =
+  | 'superadmin'
+  | 'bhubadmin'
+  | 'agent'
+  | 'bhub_contract'
+  | 'bhubfo';
+
+const DASHBOARD_ALLOWED_ROLES = new Set<NormalizedRole>([
+  'superadmin',
   'bhubadmin',
-  'contract_admin',
-  'staff',
+  'bhub_contract',
 ]);
 
-const FIELD_OFFICER_ROLES = new Set(['bhubfo']);
+const EXEC_REPORT_ROLES = new Set<NormalizedRole>([
+  'superadmin',
+  'bhubadmin',
+]);
+
+const CONTRACT_ADMIN_ROLES = new Set<NormalizedRole>([
+  'superadmin',
+  'bhubadmin',
+  'bhub_contract',
+]);
+
+const FIELD_OFFICER_ROLES = new Set<NormalizedRole>(['bhubfo']);
+
+function normalizeSystemRole(rawRole?: string | null): NormalizedRole {
+  const r = String(rawRole || '').trim().toLowerCase();
+  if (r === 'superadmin') return 'superadmin';
+  if (r === 'bhubadmin' || r === 'admin' || r === 'bhub') return 'bhubadmin';
+  if (
+    r === 'bhub_contract' ||
+    r === 'contract_admin' ||
+    r === 'admin_staff' ||
+    r === 'staff'
+  ) {
+    return 'bhub_contract';
+  }
+  if (r === 'bhubfo' || r === 'bhub_field' || r === 'field') return 'bhubfo';
+  return 'agent';
+}
 
 function extractAdminAssigneeFromNotes(notes?: string | null): string {
   if (!notes) return '';
   const match = notes.match(/\[ธุรการรับงาน:\s*([^\]]+)\]/);
+  return match ? match[1].trim() : '';
+}
+
+function extractTrackingFromNotes(notes?: string | null): string {
+  if (!notes) return '';
+  const match = notes.match(/เลขพัสดุไปรษณีย์:\s*([^|•\]]+)/i);
+  return match ? match[1].trim() : '';
+}
+
+function extractInspectionFromNotes(notes?: string | null): string {
+  if (!notes) return '';
+  const match = notes.match(/ไฟล์ตรวจห้อง:\s*([^|•\]]+)/i);
   return match ? match[1].trim() : '';
 }
 
@@ -163,19 +212,24 @@ export default function DashboardPage() {
         role: 'agent',
       };
 
-      const roleLower = String(resolvedProfile.role || '').trim().toLowerCase();
+      const normalizedRole = normalizeSystemRole(resolvedProfile.role);
 
-      if (roleLower === 'bhubfo') {
+      if (normalizedRole === 'bhubfo') {
         router.replace('/field');
         return;
       }
 
-      if (roleLower === 'agent' || roleLower === 'ag') {
+      if (normalizedRole === 'agent') {
         router.replace('/my-work');
         return;
       }
 
-      setCurrentUser(resolvedProfile);
+      if (!DASHBOARD_ALLOWED_ROLES.has(normalizedRole)) {
+        router.replace('/my-work');
+        return;
+      }
+
+      setCurrentUser({ ...resolvedProfile, role: normalizedRole });
 
       const [{ data: apptData, error: apptError }, { data: taskData }] = await Promise.all([
         supabase.from('appointments').select('*').order('date', { ascending: true }),
@@ -206,13 +260,13 @@ export default function DashboardPage() {
         userData.forEach((u: any) => {
           if (!u.name) return;
           const cleanName = u.name.trim();
-          const r = String(u.role || '').trim().toLowerCase();
+          const r = normalizeSystemRole(u.role);
 
           const userObj: UserProfile = {
             id: u.id,
             name: cleanName,
             email: u.email,
-            role: u.role || '',
+            role: r,
             line_user_id: u.line_user_id || null,
           };
 
@@ -235,7 +289,7 @@ export default function DashboardPage() {
             fieldMap.set(cleanName, {
               id: a.officer_id || a.user_id || `avail-${idx}-${cleanName}`,
               name: cleanName,
-              role: 'BHubFO',
+              role: 'bhubfo',
               line_user_id: null,
             });
           }
@@ -252,8 +306,13 @@ export default function DashboardPage() {
   }
 
   const canAcceptAdminTask = useMemo(() => {
-    const r = String(currentUser?.role || '').trim().toLowerCase();
+    const r = normalizeSystemRole(currentUser?.role);
     return CONTRACT_ADMIN_ROLES.has(r);
+  }, [currentUser]);
+
+  const canViewExecReports = useMemo(() => {
+    const r = normalizeSystemRole(currentUser?.role);
+    return EXEC_REPORT_ROLES.has(r);
   }, [currentUser]);
 
   function getAssignedAdminName(item: Appointment): string {
@@ -328,20 +387,13 @@ export default function DashboardPage() {
         );
       }
     } else {
-      const mappedTaskType =
-        targetAppt.case_type === 'ย้ายออก / คืนห้อง'
-          ? 'check_out'
-          : targetAppt.case_type === 'ตรวจรับห้องอย่างเดียว'
-          ? 'field_visit'
-          : 'contract_sign';
-
       const { data: insertedTask } = await supabase
         .from('task_queue')
         .insert([
           {
             appointment_id: appointmentId,
             assigned_to: matchedAdmin?.id || null,
-            task_type: mappedTaskType,
+            task_type: 'contract_sign',
             priority: 'normal',
             status: nextQueueStatus,
             due_date: targetAppt.date || null,
@@ -471,7 +523,7 @@ export default function DashboardPage() {
     setEditRoomNo(item.room_no || '');
     setEditDate(item.date || '');
     setEditTimeSlot(item.time_slot || item.time || '');
-    setEditCaseType(item.case_type || 'ทำสัญญาเช่า');
+    setEditCaseType(item.case_type || 'ทำสัญญาเช่าใหม่ (ออกสัญญา + นัดหน้างาน)');
     setChangeReason('');
   }
 
@@ -654,13 +706,27 @@ export default function DashboardPage() {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const assignedAdmin = getAssignedAdminName(item);
+        const trackingVal = item.tracking_number || extractTrackingFromNotes(item.notes);
         const matchProject = (item.project_name || '').toLowerCase().includes(q);
         const matchRoom = (item.room_no || '').toLowerCase().includes(q);
         const matchOfficer = (item.field_officer || '').toLowerCase().includes(q);
         const matchAdmin = assignedAdmin.toLowerCase().includes(q);
         const matchAgent = (item.agent_name || '').toLowerCase().includes(q);
-        if (!matchProject && !matchRoom && !matchOfficer && !matchAdmin && !matchAgent)
+        const matchPc = (item.ag_pc || '').toLowerCase().includes(q);
+        const matchFo = (item.ag_fo || '').toLowerCase().includes(q);
+        const matchTracking = trackingVal.toLowerCase().includes(q);
+        if (
+          !matchProject &&
+          !matchRoom &&
+          !matchOfficer &&
+          !matchAdmin &&
+          !matchAgent &&
+          !matchPc &&
+          !matchFo &&
+          !matchTracking
+        ) {
           return false;
+        }
       }
 
       return true;
@@ -753,7 +819,7 @@ export default function DashboardPage() {
 
             <div className="space-y-1 pt-2 border-t border-white/10">
               <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-sky-300/75">
-                3. ธุรการ &amp; ค่าตอบแทน
+                3. ธุรการ &amp; รายงานฝ่ายบริหาร
               </div>
               <Link
                 href="/queue"
@@ -767,6 +833,15 @@ export default function DashboardPage() {
                   {stats.adminQueueCount}
                 </span>
               </Link>
+              {canViewExecReports && (
+                <Link
+                  href="/reports"
+                  className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30 font-bold transition"
+                >
+                  <span>📈</span>
+                  <span>รายงานฝ่ายบริหาร</span>
+                </Link>
+              )}
               <Link
                 href="/compensation"
                 className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-slate-200 hover:bg-white/10 transition"
@@ -847,6 +922,14 @@ export default function DashboardPage() {
             >
               🗂️ คิวงานธุรการ ({stats.adminQueueCount})
             </Link>
+            {canViewExecReports && (
+              <Link
+                href="/reports"
+                className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs sm:text-sm font-bold hover:bg-emerald-700 transition whitespace-nowrap"
+              >
+                📈 รายงานฝ่ายบริหาร
+              </Link>
+            )}
           </div>
         </div>
 
@@ -899,7 +982,7 @@ export default function DashboardPage() {
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs mb-6 flex flex-col md:flex-row gap-3">
           <input
             type="text"
-            placeholder="ค้นหาโครงการ, เลขห้อง, ผู้รับเคส, ชื่อเซลล์..."
+            placeholder="ค้นหาโครงการ, เลขห้อง, AG(PC/FO), เลขพัสดุ, ผู้รับเคส..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
@@ -932,7 +1015,7 @@ export default function DashboardPage() {
                   <th className="py-3.5 px-4 font-bold whitespace-nowrap">วัน / เวลา</th>
                   <th className="py-3.5 px-4 font-bold whitespace-nowrap">โครงการ / ห้อง</th>
                   <th className="py-3.5 px-4 font-bold whitespace-nowrap">ประเภทเคส</th>
-                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">เซลล์ (AG)</th>
+                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">เซลล์ (PC / FO)</th>
                   <th className="py-3.5 px-4 font-bold whitespace-nowrap">ธุรการ</th>
                   <th className="py-3.5 px-4 font-bold whitespace-nowrap">เจ้าหน้าที่ BHub</th>
                   <th className="py-3.5 px-4 font-bold whitespace-nowrap">สถานะเอกสาร</th>
@@ -952,6 +1035,10 @@ export default function DashboardPage() {
                     const isAccepted = Boolean(item.field_officer) && !isCancelled;
                     const assignedAdmin = getAssignedAdminName(item);
                     const isAdminAccepted = Boolean(assignedAdmin) && !isCancelled;
+                    const trackingVal =
+                      item.tracking_number || extractTrackingFromNotes(item.notes);
+                    const inspectionVal =
+                      item.inspection_file_url || extractInspectionFromNotes(item.notes);
 
                     return (
                       <tr
@@ -977,6 +1064,27 @@ export default function DashboardPage() {
                           <div className="text-xs text-slate-600">
                             ห้อง {item.room_no || '-'}
                           </div>
+                          {trackingVal && (
+                            <div className="text-[11px] font-bold text-emerald-700 mt-0.5">
+                              📮 {trackingVal}
+                            </div>
+                          )}
+                          {inspectionVal && (
+                            <div className="text-[11px] mt-0.5">
+                              {inspectionVal.startsWith('http') ? (
+                                <a
+                                  href={inspectionVal}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[#2596BE] hover:underline font-semibold"
+                                >
+                                  📄 ใบตรวจห้อง ↗
+                                </a>
+                              ) : (
+                                <span className="text-slate-500">📄 {inspectionVal}</span>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[#F4F8FC] text-[#0B2545] border border-slate-200">
@@ -988,11 +1096,19 @@ export default function DashboardPage() {
                             </span>
                           )}
                         </td>
-                        <td className="py-3.5 px-4 whitespace-nowrap font-medium text-slate-800">
-                          {item.agent_name || '-'}
+                        <td className="py-3.5 px-4 whitespace-nowrap text-xs text-slate-800">
+                          <div className="font-bold text-[#0B2545]">
+                            {item.agent_name || '-'}
+                          </div>
+                          {(item.ag_pc || item.ag_fo) && (
+                            <div className="text-[11px] text-slate-600 mt-0.5">
+                              PC: <strong>{item.ag_pc || '-'}</strong> • FO:{' '}
+                              <strong>{item.ag_fo || '-'}</strong>
+                            </div>
+                          )}
                         </td>
 
-                        {/* ธุรการ (เฉพาะผู้ดำรงตำแหน่งธุรการ) */}
+                        {/* ธุรการ */}
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           <div className="flex flex-col gap-1.5">
                             <select

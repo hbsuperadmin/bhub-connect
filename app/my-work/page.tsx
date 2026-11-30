@@ -31,6 +31,9 @@ interface Appointment {
   doc_status?: string;
   status?: string;
   notes?: string;
+  tracking_carrier?: string | null;
+  tracking_number?: string | null;
+  inspection_file_url?: string | null;
 }
 
 interface FieldAvailability {
@@ -55,9 +58,54 @@ interface UserProfile {
   role: string;
 }
 
+function getCurrentYearMonth(): string {
+  return '';
+}
+
+function buildYearMonthFromDate(d: Date): string {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  return `${yyyy}-${mm}`;
+}
+
+function parseAppointmentDateTime(dateStr?: string, slotStr?: string): Date | null {
+  if (!dateStr) return null;
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+  const [year, month, day] = parts;
+
+  let hour = 9;
+  let minute = 0;
+  const startMatch = String(slotStr || '').match(/(\d{1,2}):(\d{2})/);
+  if (startMatch) {
+    hour = Number(startMatch[1]);
+    minute = Number(startMatch[2]);
+  }
+
+  return new Date(year, month - 1, day, hour, minute, 0, 0);
+}
+
+function getHoursUntilAppointment(dateStr?: string, slotStr?: string): number | null {
+  const apptDate = parseAppointmentDateTime(dateStr, slotStr);
+  if (!apptDate || Number.isNaN(apptDate.getTime())) return null;
+  return (apptDate.getTime() - Date.now()) / (1000 * 60 * 60);
+}
+
 function extractAdminAssignee(rawNotes?: string | null): string {
   if (!rawNotes) return '';
   const match = rawNotes.match(/\[ธุรการรับงาน:\s*([^\]]+)\]/);
+  return match ? match[1].trim() : '';
+}
+
+function extractTrackingFromNotes(rawNotes?: string | null): string {
+  if (!rawNotes) return '';
+  const match = rawNotes.match(/เลขพัสดุไปรษณีย์:\s*([^\]|]+)/);
+  return match ? match[1].trim() : '';
+}
+
+function extractInspectionUrlFromNotes(rawNotes?: string | null): string {
+  if (!rawNotes) return '';
+  const match = rawNotes.match(/ไฟล์ตรวจห้อง:\s*([^\]|]+)/);
   return match ? match[1].trim() : '';
 }
 
@@ -92,6 +140,7 @@ export default function AgentDashboardPage() {
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'WAITING' | 'IN_PROGRESS' | 'DONE'>('ALL');
+  const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentYearMonth());
   const [searchTerm, setSearchTerm] = useState('');
 
   const [isEditingName, setIsEditingName] = useState(false);
@@ -110,9 +159,16 @@ export default function AgentDashboardPage() {
   const [cancelReason, setCancelReason] = useState<string>('');
   const [savingCancel, setSavingCancel] = useState<boolean>(false);
 
+  const [trackingTarget, setTrackingTarget] = useState<Appointment | null>(null);
+  const [trackingCarrierInput, setTrackingCarrierInput] = useState<string>('ไปรษณีย์ไทย (EMS)');
+  const [trackingNoInput, setTrackingNoInput] = useState<string>('');
+  const [coordinationNoteInput, setCoordinationNoteInput] = useState<string>('');
+  const [savingTracking, setSavingTracking] = useState<boolean>(false);
+
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
+    setSelectedMonth(buildYearMonthFromDate(new Date()));
     loadAgentDashboard();
   }, []);
 
@@ -243,6 +299,15 @@ export default function AgentDashboardPage() {
   }
 
   function openRescheduleModal(job: Appointment) {
+    const hoursLeft = getHoursUntilAppointment(job.date, job.time_slot || job.time);
+    if (hoursLeft !== null && hoursLeft < 24) {
+      showToast(
+        'error',
+        'เลยกำหนดเลื่อนนัดล่วงหน้า 24 ชม. แล้ว กรุณาติดต่อธุรการหรือแอดมินโดยตรงค่ะ'
+      );
+      return;
+    }
+
     setRescheduleTarget(job);
     setNewDate(job.date || '');
     setNewSlot(job.time_slot || job.time || '09:00 - 10:30');
@@ -252,6 +317,14 @@ export default function AgentDashboardPage() {
   function openCancelModal(job: Appointment) {
     setCancelTarget(job);
     setCancelReason('');
+  }
+
+  function openTrackingModal(job: Appointment) {
+    const existingTracking = job.tracking_number || extractTrackingFromNotes(job.notes);
+    setTrackingTarget(job);
+    setTrackingCarrierInput(job.tracking_carrier || 'ไปรษณีย์ไทย (EMS)');
+    setTrackingNoInput(existingTracking || '');
+    setCoordinationNoteInput('');
   }
 
   const matchingRescheduleAvail = useMemo(() => {
@@ -269,6 +342,19 @@ export default function AgentDashboardPage() {
   async function handleConfirmReschedule(e: React.FormEvent) {
     e.preventDefault();
     if (!rescheduleTarget || !newDate || !newSlot) return;
+
+    const hoursLeft = getHoursUntilAppointment(
+      rescheduleTarget.date,
+      rescheduleTarget.time_slot || rescheduleTarget.time
+    );
+    if (hoursLeft !== null && hoursLeft < 24) {
+      showToast(
+        'error',
+        'ไม่สามารถเลื่อนนัดได้ เนื่องจากเหลือน้อยกว่า 24 ชั่วโมงก่อนเวลานัดหมาย'
+      );
+      setRescheduleTarget(null);
+      return;
+    }
 
     setSavingReschedule(true);
     try {
@@ -339,6 +425,85 @@ export default function AgentDashboardPage() {
       showToast('error', err?.message || 'เลื่อนนัดไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
     } finally {
       setSavingReschedule(false);
+    }
+  }
+
+  async function handleSaveTrackingAndCoordination(e: React.FormEvent) {
+    e.preventDefault();
+    if (!trackingTarget) return;
+
+    const trimmedNo = trackingNoInput.trim();
+    if (!trimmedNo && !coordinationNoteInput.trim()) {
+      showToast('error', 'กรุณาระบุเลข Tracking Number หรือบันทึกการประสานงานต่อ');
+      return;
+    }
+
+    setSavingTracking(true);
+    try {
+      const actorName = currentUser?.full_name || currentUser?.name || 'AG';
+      const trackingLabel = trimmedNo
+        ? `${trackingCarrierInput.trim() ? `${trackingCarrierInput.trim()}: ` : ''}${trimmedNo}`
+        : '';
+
+      const logEntry = `[AG ประสานงานต่อโดย ${actorName}${
+        trackingLabel ? ` • เลขพัสดุ: ${trackingLabel}` : ''
+      }${
+        coordinationNoteInput.trim() ? ` • ${coordinationNoteInput.trim()}` : ''
+      }]`;
+
+      const existingAdmin = extractAdminAssignee(trackingTarget.notes);
+      const cleanedExistingNotes = cleanAgTagFromText(trackingTarget.notes);
+      const updatedNotes = [
+        cleanedExistingNotes,
+        existingAdmin ? `[ธุรการรับงาน: ${existingAdmin}]` : '',
+        logEntry,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const updatePayload: Record<string, any> = {
+        notes: updatedNotes,
+      };
+      if (trimmedNo) {
+        updatePayload.tracking_carrier = trackingCarrierInput.trim() || null;
+        updatePayload.tracking_number = trimmedNo;
+      }
+
+      const { error } = await supabase
+        .from('appointments')
+        .update(updatePayload)
+        .eq('id', trackingTarget.id);
+
+      if (error) {
+        const fallbackRes = await supabase
+          .from('appointments')
+          .update({ notes: updatedNotes })
+          .eq('id', trackingTarget.id);
+        if (fallbackRes.error) throw fallbackRes.error;
+      }
+
+      setAppointments((prev) =>
+        prev.map((a) =>
+          a.id === trackingTarget.id
+            ? {
+                ...a,
+                notes: updatedNotes,
+                tracking_carrier: trimmedNo ? trackingCarrierInput.trim() : a.tracking_carrier,
+                tracking_number: trimmedNo ? trimmedNo : a.tracking_number,
+              }
+            : a
+        )
+      );
+
+      showToast(
+        'success',
+        `บันทึกการประสานงานต่อ${trimmedNo ? `และเลขพัสดุ ${trimmedNo}` : ''}เรียบร้อยแล้ว`
+      );
+      setTrackingTarget(null);
+    } catch (err: any) {
+      showToast('error', err?.message || 'บันทึกเลขพัสดุไม่สำเร็จ');
+    } finally {
+      setSavingTracking(false);
     }
   }
 
@@ -576,6 +741,27 @@ export default function AgentDashboardPage() {
     });
   }, [appointments, myCandidateNames]);
 
+  const monthlySummary = useMemo(() => {
+    const monthItems = relatedBookings.filter(
+      (item) =>
+        item.status !== 'ยกเลิก' &&
+        (!selectedMonth || String(item.date || '').startsWith(selectedMonth))
+    );
+
+    const byCaseType = monthItems.reduce<Record<string, number>>((acc, item) => {
+      const key = item.case_type || 'ไม่ระบุประเภท';
+      acc[key] = (acc[key] || 0) + 1;
+      return acc;
+    }, {});
+
+    return {
+      totalCount: monthItems.length,
+      doneCount: monthItems.filter((i) => i.doc_status === 'ทำสัญญาเรียบร้อย').length,
+      activeCount: monthItems.filter((i) => i.doc_status !== 'ทำสัญญาเรียบร้อย').length,
+      byCaseTypeList: Object.entries(byCaseType).sort((a, b) => b[1] - a[1]),
+    };
+  }, [relatedBookings, selectedMonth]);
+
   const filteredList = useMemo(() => {
     return relatedBookings.filter((item) => {
       const isCancelled = item.status === 'ยกเลิก';
@@ -594,7 +780,8 @@ export default function AgentDashboardPage() {
         const matchRoom = (item.room_no || '').toLowerCase().includes(q);
         const matchFO = (item.field_officer || '').toLowerCase().includes(q);
         const matchAdmin = extractAdminAssignee(item.notes).toLowerCase().includes(q);
-        if (!matchProj && !matchRoom && !matchFO && !matchAdmin) return false;
+        const matchCase = (item.case_type || '').toLowerCase().includes(q);
+        if (!matchProj && !matchRoom && !matchFO && !matchAdmin && !matchCase) return false;
       }
 
       return true;
@@ -734,6 +921,77 @@ export default function AgentDashboardPage() {
           </div>
         </div>
 
+        {/* สรุปงานตัวเองประจำเดือน (จำนวน + ประเภท) */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                📊 สรุปงานของฉันประจำเดือน
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                ดูจำนวนเคสและสัดส่วนแยกตามประเภทงานในเดือนที่เลือก
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label htmlFor="month-picker" className="text-xs font-semibold text-slate-600">
+                เลือกเดือน:
+              </label>
+              <input
+                id="month-picker"
+                type="month"
+                value={selectedMonth}
+                onChange={(e) =>
+                  setSelectedMonth(e.target.value || buildYearMonthFromDate(new Date()))
+                }
+                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-xs text-slate-500">จำนวนเคสเดือนนี้</div>
+              <div className="text-2xl font-extrabold text-slate-900 mt-1">
+                {monthlySummary.totalCount} <span className="text-xs font-normal text-slate-500">เคส</span>
+              </div>
+            </div>
+            <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200">
+              <div className="text-xs text-blue-700 font-medium">กำลังดำเนินการ</div>
+              <div className="text-2xl font-extrabold text-blue-700 mt-1">
+                {monthlySummary.activeCount} <span className="text-xs font-normal">เคส</span>
+              </div>
+            </div>
+            <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+              <div className="text-xs text-emerald-700 font-medium">ทำสัญญาเรียบร้อย</div>
+              <div className="text-2xl font-extrabold text-emerald-700 mt-1">
+                {monthlySummary.doneCount} <span className="text-xs font-normal">เคส</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="text-xs font-bold text-slate-700">แยกตามประเภทงานในเดือนนี้:</div>
+            {monthlySummary.byCaseTypeList.length === 0 ? (
+              <div className="text-xs text-slate-400">ไม่มีรายการเคสในเดือนที่เลือก</div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {monthlySummary.byCaseTypeList.map(([caseLabel, count]) => (
+                  <span
+                    key={caseLabel}
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-800"
+                  >
+                    <span>{caseLabel}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[11px] font-bold">
+                      {count}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
         {/* Summary Cards */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <button
@@ -791,7 +1049,7 @@ export default function AgentDashboardPage() {
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="ค้นหาชื่อโครงการ, เลขห้อง, ผู้รับงานธุรการ, หรือผู้รับงานภาคสนาม..."
+            placeholder="ค้นหาชื่อโครงการ, เลขห้อง, ประเภทงาน, ผู้รับงานธุรการ, หรือผู้รับงานภาคสนาม..."
             className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
           />
         </div>
@@ -815,6 +1073,18 @@ export default function AgentDashboardPage() {
               const isDocIssue = item.doc_status === 'ต้องแก้ไขเอกสาร';
               const { baseNote, historyItems } = parseNotesAndHistory(item.notes);
 
+              const hoursUntilAppt = getHoursUntilAppointment(
+                item.date,
+                item.time_slot || item.time
+              );
+              const canRescheduleWithinRule =
+                hoursUntilAppt === null ? true : hoursUntilAppt >= 24;
+
+              const trackingDisplay =
+                item.tracking_number || extractTrackingFromNotes(item.notes);
+              const inspectionUrl =
+                item.inspection_file_url || extractInspectionUrlFromNotes(item.notes);
+
               return (
                 <div
                   key={item.id}
@@ -824,7 +1094,7 @@ export default function AgentDashboardPage() {
                 >
                   {/* Header Row */}
                   <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-base font-bold text-slate-900">
                           {item.project_name} (ห้อง {item.room_no})
@@ -832,16 +1102,58 @@ export default function AgentDashboardPage() {
                         <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
                           {item.case_type}
                         </span>
+                        {trackingDisplay && (
+                          <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-100 text-[#0B2545] border border-sky-200">
+                            📮 พัสดุ: {item.tracking_carrier ? `${item.tracking_carrier} ` : ''}
+                            {trackingDisplay}
+                          </span>
+                        )}
                       </div>
+
                       <div className="text-xs text-slate-600">
                         📅 วันที่นัด: <span className="font-semibold">{formatDisplayDate(item.date)}</span> • ⏰ เวลา:{' '}
                         <span className="font-semibold">{item.time_slot || item.time || '-'}</span> • ผู้ลงคิว:{' '}
                         <span>{item.agent_name || '-'}</span>
                       </div>
-                      {(item.ag_pc || item.ag_fo) && (
-                        <div className="text-xs text-slate-600">
-                          👤 AG(PC): <span className="font-semibold">{item.ag_pc || 'ไม่มี'}</span> • AG(FO):{' '}
-                          <span className="font-semibold">{item.ag_fo || 'ไม่มี'}</span>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700">
+                        <span>
+                          👑 AG (PC ผู้หา Lead):{' '}
+                          <strong className="text-slate-900">{item.ag_pc || 'ไม่มี'}</strong>
+                        </span>
+                        <span>
+                          🚶 AG (FO ผู้พาเยี่ยมชม):{' '}
+                          <strong className="text-slate-900">{item.ag_fo || 'ไม่มี'}</strong>
+                        </span>
+                        <span>
+                          📋 ธุรการ:{' '}
+                          <strong className="text-slate-900">
+                            {hasAdmin ? assignedAdmin : 'รอรับงาน'}
+                          </strong>
+                        </span>
+                        <span>
+                          🛠️ ภาคสนาม:{' '}
+                          <strong className="text-slate-900">
+                            {hasOfficer ? item.field_officer : 'รอรับงาน'}
+                          </strong>
+                        </span>
+                      </div>
+
+                      {inspectionUrl && (
+                        <div className="text-xs pt-0.5">
+                          <span className="font-semibold text-slate-700">📄 ไฟล์ตรวจห้อง: </span>
+                          {inspectionUrl.startsWith('http') ? (
+                            <a
+                              href={inspectionUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-blue-600 hover:underline font-semibold break-all"
+                            >
+                              เปิดดูไฟล์ตรวจรับห้อง ↗
+                            </a>
+                          ) : (
+                            <span className="text-slate-600">{inspectionUrl}</span>
+                          )}
                         </div>
                       )}
 
@@ -851,7 +1163,7 @@ export default function AgentDashboardPage() {
                           {historyItems.length > 0 && (
                             <div className="space-y-0.5 pl-4">
                               <div className="font-semibold text-slate-600">
-                                ประวัติการแก้ไข:
+                                ประวัติการดำเนินงาน / แก้ไข:
                               </div>
                               <ol className="list-decimal list-inside space-y-0.5 text-[11px] text-slate-500">
                                 {historyItems.map((entry, idx) => (
@@ -869,24 +1181,46 @@ export default function AgentDashboardPage() {
                         <span className="px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700 w-fit">
                           ❌ ยกเลิกเคสแล้ว
                         </span>
-                      ) : !isDone ? (
+                      ) : (
                         <>
                           <button
                             type="button"
-                            onClick={() => openRescheduleModal(item)}
-                            className="px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold transition cursor-pointer"
+                            onClick={() => openTrackingModal(item)}
+                            className="px-3.5 py-2 rounded-xl border border-sky-300 bg-sky-50 hover:bg-sky-100 text-[#0B2545] text-xs font-bold transition cursor-pointer"
                           >
-                            📅 เลื่อนนัด / แก้ไขเวลา
+                            📮 ประสานงาน / เลขพัสดุ
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => openCancelModal(item)}
-                            className="px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition cursor-pointer"
-                          >
-                            ❌ ยกเลิกเคส
-                          </button>
+
+                          {!isDone && (
+                            <>
+                              {canRescheduleWithinRule ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openRescheduleModal(item)}
+                                  className="px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold transition cursor-pointer"
+                                >
+                                  📅 เลื่อนนัด (≥24 ชม.)
+                                </button>
+                              ) : (
+                                <span
+                                  title="เหลือน้อยกว่า 24 ชั่วโมงก่อนนัด กรุณาติดต่อธุรการหรือแอดมิน"
+                                  className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 text-[11px] font-semibold cursor-not-allowed"
+                                >
+                                  🔒 เลื่อนนัด &lt;24 ชม. (ติดต่อแอดมิน)
+                                </span>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => openCancelModal(item)}
+                                className="px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition cursor-pointer"
+                              >
+                                ❌ ยกเลิกเคส
+                              </button>
+                            </>
+                          )}
                         </>
-                      ) : null}
+                      )}
                     </div>
                   </div>
 
@@ -949,10 +1283,10 @@ export default function AgentDashboardPage() {
                         }`}
                       >
                         <div className="font-bold">
-                          {isDone ? '🎉 4. ปิดงานสำเร็จ' : '4. ทำสัญญาหน้างาน'}
+                          {isDone ? '🎉 4. ปิดงานสำเร็จ' : '4. ทำสัญญา & ประสานต่อ'}
                         </div>
                         <div className="text-[11px] mt-0.5">
-                          {isDone ? 'ทำสัญญาเรียบร้อยแล้ว' : 'รอดำเนินการวันนัด'}
+                          {isDone ? 'ทำสัญญาเรียบร้อยแล้ว' : 'ติดตาม / ส่งเอกสารต่อ'}
                         </div>
                       </div>
                     </div>
@@ -964,6 +1298,91 @@ export default function AgentDashboardPage() {
         </div>
       </div>
 
+      {/* Modal ประสานงานต่อ / กรอกเลข Tracking Number */}
+      {trackingTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveTrackingAndCoordination}
+            className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-slate-900">
+                  📮 ประสานงานต่อ &amp; บันทึกเลขพัสดุ
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  โครงการ <span className="font-semibold text-slate-800">{trackingTarget.project_name}</span> ห้อง{' '}
+                  <span className="font-semibold text-slate-800">{trackingTarget.room_no}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTrackingTarget(null)}
+                className="text-slate-400 hover:text-slate-700 text-sm font-bold px-2 py-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                ขนส่ง / ประเภทการส่ง
+              </label>
+              <input
+                type="text"
+                value={trackingCarrierInput}
+                onChange={(e) => setTrackingCarrierInput(e.target.value)}
+                placeholder="เช่น ไปรษณีย์ไทย (EMS), Flash, Kerry"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                เลข Tracking Number (กรณีส่งไปรษณีย์ให้เจ้าของ/คู่สัญญา)
+              </label>
+              <input
+                type="text"
+                value={trackingNoInput}
+                onChange={(e) => setTrackingNoInput(e.target.value)}
+                placeholder="เช่น EF123456789TH"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                บันทึกการประสานงานต่อ
+              </label>
+              <input
+                type="text"
+                value={coordinationNoteInput}
+                onChange={(e) => setCoordinationNoteInput(e.target.value)}
+                placeholder="เช่น ส่งสัญญาฉบับจริงให้เจ้าของทางไปรษณีย์แล้ว / แจ้งผลตรวจห้องให้ลูกค้าแล้ว"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+
+            <div className="pt-2 flex flex-col sm:flex-row gap-2">
+              <button
+                type="submit"
+                disabled={savingTracking}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold transition disabled:opacity-50 cursor-pointer"
+              >
+                {savingTracking ? 'กำลังบันทึก...' : '✓ บันทึกข้อมูลประสานงาน'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTrackingTarget(null)}
+                className="py-2.5 px-4 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold transition cursor-pointer"
+              >
+                ปิดหน้าต่าง
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Modal เลื่อนนัดใหม่ + เช็กคนว่าง BHubFO รอบใหม่ */}
       {rescheduleTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
@@ -974,7 +1393,7 @@ export default function AgentDashboardPage() {
             <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base sm:text-lg font-bold text-slate-900">
-                  📅 เลื่อนนัดทำสัญญา / หาทีมภาคสนามใหม่
+                  📅 เลื่อนนัดทำสัญญา / หาทีมภาคสนามใหม่ (ล่วงหน้า ≥ 24 ชม.)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   โครงการ <span className="font-semibold text-slate-800">{rescheduleTarget.project_name}</span> ห้อง{' '}
