@@ -110,16 +110,19 @@ interface ProjectOption {
   project_name_th?: string | null;
 }
 
-interface FieldAvailability {
+interface OfficerAvailability {
   id: string;
-  date: string;
+  available_date?: string;
+  date?: string;
   officer_name?: string;
   user_name?: string;
   name?: string;
-  zone?: string;
-  zones?: string;
+  shift_period?: string;
   time_slot?: string;
   time_slots?: string[];
+  preferred_zone?: string;
+  zone?: string;
+  zones?: string;
   status?: string;
 }
 
@@ -164,7 +167,7 @@ function getHomeRouteByRole(role?: string | null): string {
   if (ADMIN_DASHBOARD_ROLES.has(r)) {
     return '/';
   }
-  if (r === 'bhubfo') return '/field';
+  if (r === 'bhubfo' || r === 'bhubfield') return '/field';
   if (r === 'agent' || r === 'ag') return '/my-work';
   return '/my-work';
 }
@@ -380,7 +383,7 @@ export default function BookingPage() {
   const [occupantsCount, setOccupantsCount] = useState<string>('2 คน');
   const [adminNotes, setAdminNotes] = useState<string>('');
 
-  const [availabilities, setAvailabilities] = useState<FieldAvailability[]>([]);
+  const [availabilities, setAvailabilities] = useState<OfficerAvailability[]>([]);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [successOpen, setSuccessOpen] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
@@ -556,7 +559,7 @@ export default function BookingPage() {
         .trim()
         .toLowerCase();
 
-      if (resolvedRole === 'bhubfo') {
+      if (resolvedRole === 'bhubfo' || resolvedRole === 'bhubfield') {
         router.replace('/field');
         return;
       }
@@ -586,7 +589,10 @@ export default function BookingPage() {
 
       if (usersData) {
         const options = usersData
-          .filter((u: any) => String(u.role || '').trim().toLowerCase() !== 'bhubfo')
+          .filter((u: any) => {
+            const r = String(u.role || '').trim().toLowerCase();
+            return r !== 'bhubfo' && r !== 'bhubfield';
+          })
           .map((u: any) => ({
             id: u.id,
             displayName: (u.full_name || u.name || '').trim(),
@@ -605,12 +611,22 @@ export default function BookingPage() {
 
   async function fetchFieldAvailability(targetDate: string) {
     try {
-      const { data } = await supabase
+      const { data, error } = await supabase
+        .from('officer_availability')
+        .select('*')
+        .eq('available_date', targetDate);
+
+      if (!error && data) {
+        setAvailabilities(data);
+        return;
+      }
+
+      const fallback = await supabase
         .from('field_availability')
         .select('*')
         .eq('date', targetDate);
 
-      setAvailabilities(data || []);
+      setAvailabilities(fallback.data || []);
     } catch {
       setAvailabilities([]);
     }
@@ -643,14 +659,23 @@ export default function BookingPage() {
   }
 
   const matchingAvailabilities = useMemo(() => {
-    return availabilities.filter((item) => {
-      const slot = (item.time_slot || 'ทั้งวัน').trim();
-      if (!slot || slot === 'ทั้งวัน') return true;
-      if (slot === selectedSlot) return true;
+    const matched = availabilities.filter((item) => {
+      const slot = (item.shift_period || item.time_slot || 'ทั้งวัน').trim();
+      if (!slot || slot.includes('ทั้งวัน')) return true;
+      if (slot === selectedSlot || slot.includes(selectedSlot)) return true;
       if (Array.isArray(item.time_slots) && item.time_slots.includes(selectedSlot)) {
         return true;
       }
       return false;
+    });
+
+    // กรองชื่อเจ้าหน้าที่ไม่ให้ซ้ำกันในวันและรอบเดียวกัน
+    const seen = new Set<string>();
+    return matched.filter((item) => {
+      const nameKey = (item.officer_name || item.user_name || item.name || item.id).trim();
+      if (seen.has(nameKey)) return false;
+      seen.add(nameKey);
+      return true;
     });
   }, [availabilities, selectedSlot]);
 
@@ -2378,14 +2403,16 @@ export default function BookingPage() {
                         {matchingAvailabilities.map((item) => {
                           const officer =
                             item.officer_name || item.user_name || item.name || 'เจ้าหน้าที่ BHub';
-                          const zoneText = item.zone || item.zones || 'ทุกโซน';
-                          const slotText = item.time_slot || 'ทั้งวัน';
+                          const zoneText =
+                            item.preferred_zone || item.zone || item.zones || 'ทุกโซน';
+                          const slotText =
+                            item.shift_period || item.time_slot || 'ทั้งวัน';
                           return (
                             <span
                               key={item.id}
                               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/50"
                             >
-                              - {officer} ({slotText}) • โซน: {zoneText}
+                              • {officer} ({slotText}) • โซน: {zoneText}
                             </span>
                           );
                         })}
