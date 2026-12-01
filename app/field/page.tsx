@@ -21,16 +21,22 @@ interface Appointment {
   status?: string;
   notes?: string;
   inspection_file_url?: string | null;
+  contract_location?: string | null;
+  need_postal_delivery?: boolean | null;
+  postal_recipient_note?: string | null;
 }
 
-interface FieldAvailability {
+interface OfficerAvailability {
   id: string;
-  date: string;
+  available_date?: string;
+  date?: string;
   officer_name?: string;
   user_name?: string;
   name?: string;
-  zone?: string;
+  shift_period?: string;
   time_slot?: string;
+  preferred_zone?: string;
+  zone?: string;
   status?: string;
 }
 
@@ -48,6 +54,13 @@ const ADMIN_DASHBOARD_ROLES = new Set([
   'bhub',
 ]);
 
+const CONTRACT_LOCATION_OPTIONS = [
+  'อยู่ที่เจ้าของ',
+  'อยู่ที่ผู้เช่า',
+  'นำส่งกลับบริษัท',
+  'รอเซ็นครบทุกฝ่าย',
+] as const;
+
 const PRINT_BRANCH_OPTIONS = [
   'สาขาริชพาร์ค @ บางซ่อน',
   'สาขายู ดีไลท์ รัชวิภา',
@@ -56,18 +69,16 @@ const PRINT_BRANCH_OPTIONS = [
   'เซ็นออนไลน์ทั้งหมด (ไม่ต้องปริ้น)',
 ] as const;
 
-const DOC_DROP_LOCATIONS = [
-  'เก็บไว้ที่ Center / ธุรการสาขา',
-  'ส่งมอบให้ AG (PC/FO) แล้ว',
-  'ส่งให้ผู้เช่าและเจ้าของครบแล้ว',
-  'รอส่งไปรษณีย์ให้เจ้าของห้อง',
-] as const;
-
-const DOC_STATUS_OPTIONS = [
+const DOC_STATUS_OPTIONS_LIMITED = [
   'รอตรวจสอบเอกสาร',
   'ส่งใบตรวจห้องแล้ว',
-  'เอกสารครบพร้อมทำสัญญา',
+  'ภาคสนามส่งงานแล้ว / รอธุรการตรวจสอบ',
   'ต้องแก้ไขเอกสาร',
+];
+
+const DOC_STATUS_OPTIONS_FULL = [
+  ...DOC_STATUS_OPTIONS_LIMITED,
+  'เอกสารครบพร้อมทำสัญญา',
   'ทำสัญญาเรียบร้อย',
 ];
 
@@ -81,10 +92,12 @@ const ZONE_OPTIONS = [
 ];
 
 const TIME_SLOT_OPTIONS = [
-  { value: 'ทั้งวัน', label: 'ทั้งวัน (09:00 - 20:00)', short: 'ทั้งวัน' },
-  { value: 'ช่วงเช้า (09:00-12:00)', label: 'ช่วงเช้า (09:00 - 12:00)', short: 'เช้า 09-12' },
-  { value: 'ช่วงบ่าย (13:00-17:00)', label: 'ช่วงบ่าย (13:00 - 17:00)', short: 'บ่าย 13-17' },
-  { value: 'ช่วงเย็น (17:00-20:00)', label: 'ช่วงเย็น (17:00 - 20:00)', short: 'เย็น 17-20' },
+  { value: 'ทั้งวัน (09:00 - 19:00)', label: 'ทั้งวัน (09:00 - 19:00)', short: 'ทั้งวัน' },
+  { value: '09:00 - 10:30', label: 'รอบเช้า 1 (09:00 - 10:30)', short: '09:00-10:30' },
+  { value: '11:00 - 12:30', label: 'รอบสาย 2 (11:00 - 12:30)', short: '11:00-12:30' },
+  { value: '13:30 - 15:00', label: 'รอบบ่าย 3 (13:30 - 15:00)', short: '13:30-15:00' },
+  { value: '15:30 - 17:00', label: 'รอบเย็น 4 (15:30 - 17:00)', short: '15:30-17:00' },
+  { value: '17:30 - 19:00', label: 'รอบค่ำ 5 (17:30 - 19:00)', short: '17:30-19:00' },
 ];
 
 const THAI_MONTHS = [
@@ -104,6 +117,20 @@ const THAI_MONTHS = [
 
 const WEEK_DAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
 
+function extractAdminAssignee(rawNotes?: string | null): string {
+  if (!rawNotes) return '';
+  const match = rawNotes.match(/\[ธุรการรับงาน:\s*([^\]]+)\]/);
+  return match ? match[1].trim() : '';
+}
+
+function requiresContractAdmin(caseType?: string): boolean {
+  const clean = String(caseType || '').trim();
+  return (
+    clean === 'ทำสัญญาเช่าใหม่ (ออกสัญญา + นัดหน้างาน)' ||
+    clean === 'ต่อสัญญาเช่ารายปี (ออกสัญญาต่ออายุ)'
+  );
+}
+
 function extractInspectionFromNotes(rawNotes?: string | null): string {
   if (!rawNotes) return '';
   const match = rawNotes.match(/ไฟล์ตรวจห้อง:\s*([^\]|\n]+)/);
@@ -116,9 +143,15 @@ function extractPrintBranchFromNotes(rawNotes?: string | null): string {
   return match ? match[1].trim() : '';
 }
 
-function extractDocDropFromNotes(rawNotes?: string | null): string {
+function extractContractLocationFromNotes(rawNotes?: string | null): string {
   if (!rawNotes) return '';
-  const match = rawNotes.match(/จุดเก็บเอกสาร:\s*([^\]|\n]+)/);
+  const match = rawNotes.match(/สัญญาฉบับจริง:\s*([^\]|\n]+)/);
+  return match ? match[1].trim() : '';
+}
+
+function extractPostalNoteFromNotes(rawNotes?: string | null): string {
+  if (!rawNotes) return '';
+  const match = rawNotes.match(/หมายเหตุไปรษณีย์:\s*([^\]|\n]+)/);
   return match ? match[1].trim() : '';
 }
 
@@ -127,14 +160,16 @@ export default function FieldOfficerDashboardPage() {
 
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
-  const [availabilities, setAvailabilities] = useState<FieldAvailability[]>([]);
+  const [availabilities, setAvailabilities] = useState<OfficerAvailability[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [togglingDate, setTogglingDate] = useState<string | null>(null);
 
   const [inspectionInputs, setInspectionInputs] = useState<Record<string, string>>({});
   const [printBranchInputs, setPrintBranchInputs] = useState<Record<string, string>>({});
-  const [docDropInputs, setDocDropInputs] = useState<Record<string, string>>({});
+  const [contractLocInputs, setContractLocInputs] = useState<Record<string, string>>({});
+  const [needPostalInputs, setNeedPostalInputs] = useState<Record<string, boolean>>({});
+  const [postalNoteInputs, setPostalNoteInputs] = useState<Record<string, string>>({});
 
   const [isEditingName, setIsEditingName] = useState(false);
   const [editNameInput, setEditNameInput] = useState('');
@@ -142,7 +177,7 @@ export default function FieldOfficerDashboardPage() {
 
   const [todayStr, setTodayStr] = useState<string>('');
   const [calYear, setCalYear] = useState<number>(2026);
-  const [calMonth, setCalMonth] = useState<number>(10);
+  const [calMonth, setCalMonth] = useState<number>(11);
   const [selectedZone, setSelectedZone] = useState<string>(ZONE_OPTIONS[0]);
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>(TIME_SLOT_OPTIONS[0].value);
 
@@ -163,7 +198,7 @@ export default function FieldOfficerDashboardPage() {
 
   function showToast(type: 'success' | 'error', text: string) {
     setToast({ type, text });
-    setTimeout(() => setToast(null), 3500);
+    setTimeout(() => setToast(null), 4000);
   }
 
   async function loadFieldDashboard() {
@@ -185,7 +220,7 @@ export default function FieldOfficerDashboardPage() {
         .single();
 
       const resolvedRole = String(
-        profile?.role || user.user_metadata?.role || 'bhubfo'
+        profile?.role || user.user_metadata?.role || 'bhubfield'
       )
         .trim()
         .toLowerCase();
@@ -193,34 +228,59 @@ export default function FieldOfficerDashboardPage() {
       const resolvedUser: UserProfile = {
         id: user.id,
         name: profile?.name || user.email?.split('@')[0] || 'เจ้าหน้าที่ BHub',
-        full_name: profile?.full_name || profile?.name || user.email?.split('@')[0] || 'เจ้าหน้าที่ BHub',
+        full_name:
+          profile?.full_name ||
+          profile?.name ||
+          user.email?.split('@')[0] ||
+          'เจ้าหน้าที่ BHub',
         role: resolvedRole,
       };
       setCurrentUser(resolvedUser);
       setEditNameInput(resolvedUser.full_name || resolvedUser.name || '');
 
-      const [{ data: apptData }, { data: availData }] = await Promise.all([
+      const [{ data: apptData }, availRes] = await Promise.all([
         supabase.from('appointments').select('*').order('date', { ascending: true }),
-        supabase.from('field_availability').select('*').order('date', { ascending: true }),
+        supabase.from('officer_availability').select('*').order('available_date', { ascending: true }),
       ]);
 
       const rows = (apptData as Appointment[]) || [];
       setAppointments(rows);
-      setAvailabilities(availData || []);
+
+      if (!availRes.error && availRes.data) {
+        setAvailabilities(availRes.data);
+      } else {
+        const fallbackAvail = await supabase
+          .from('field_availability')
+          .select('*')
+          .order('date', { ascending: true });
+        setAvailabilities(fallbackAvail.data || []);
+      }
 
       const initialLinks: Record<string, string> = {};
       const initialPrints: Record<string, string> = {};
-      const initialDrops: Record<string, string> = {};
+      const initialContractLocs: Record<string, string> = {};
+      const initialPostals: Record<string, boolean> = {};
+      const initialPostalNotes: Record<string, string> = {};
 
       rows.forEach((r) => {
-        initialLinks[r.id] = r.inspection_file_url || extractInspectionFromNotes(r.notes) || '';
-        initialPrints[r.id] = extractPrintBranchFromNotes(r.notes) || PRINT_BRANCH_OPTIONS[0];
-        initialDrops[r.id] = extractDocDropFromNotes(r.notes) || DOC_DROP_LOCATIONS[0];
+        initialLinks[r.id] =
+          r.inspection_file_url || extractInspectionFromNotes(r.notes) || '';
+        initialPrints[r.id] =
+          extractPrintBranchFromNotes(r.notes) || PRINT_BRANCH_OPTIONS[0];
+        initialContractLocs[r.id] =
+          r.contract_location ||
+          extractContractLocationFromNotes(r.notes) ||
+          CONTRACT_LOCATION_OPTIONS[0];
+        initialPostals[r.id] = Boolean(r.need_postal_delivery);
+        initialPostalNotes[r.id] =
+          r.postal_recipient_note || extractPostalNoteFromNotes(r.notes) || '';
       });
 
       setInspectionInputs(initialLinks);
       setPrintBranchInputs(initialPrints);
-      setDocDropInputs(initialDrops);
+      setContractLocInputs(initialContractLocs);
+      setNeedPostalInputs(initialPostals);
+      setPostalNoteInputs(initialPostalNotes);
     } catch (err) {
       console.error('Error loading เจ้าหน้าที่ BHub dashboard:', err);
     } finally {
@@ -297,9 +357,10 @@ export default function FieldOfficerDashboardPage() {
   }, [availabilities, currentUser]);
 
   const myAvailByDate = useMemo(() => {
-    const map: Record<string, FieldAvailability> = {};
+    const map: Record<string, OfficerAvailability> = {};
     myAvailabilities.forEach((av) => {
-      if (av.date) map[av.date] = av;
+      const d = av.available_date || av.date;
+      if (d) map[d] = av;
     });
     return map;
   }, [myAvailabilities]);
@@ -338,16 +399,17 @@ export default function FieldOfficerDashboardPage() {
       const existing = myAvailByDate[dateStr];
 
       if (existing) {
+        const currentSlot = existing.shift_period || existing.time_slot || 'ทั้งวัน (09:00 - 19:00)';
+        const currentZone = existing.preferred_zone || existing.zone || 'ทุกโซน';
         const isSameSetting =
-          (existing.time_slot || 'ทั้งวัน') === selectedTimeSlot &&
-          (existing.zone || 'ทุกโซน') === selectedZone;
+          currentSlot === selectedTimeSlot && currentZone === selectedZone;
 
         if (!isSameSetting) {
           const { error } = await supabase
-            .from('field_availability')
+            .from('officer_availability')
             .update({
-              time_slot: selectedTimeSlot,
-              zone: selectedZone,
+              shift_period: selectedTimeSlot,
+              preferred_zone: selectedZone,
             })
             .eq('id', existing.id);
 
@@ -356,7 +418,13 @@ export default function FieldOfficerDashboardPage() {
           setAvailabilities((prev) =>
             prev.map((a) =>
               a.id === existing.id
-                ? { ...a, time_slot: selectedTimeSlot, zone: selectedZone }
+                ? {
+                    ...a,
+                    shift_period: selectedTimeSlot,
+                    time_slot: selectedTimeSlot,
+                    preferred_zone: selectedZone,
+                    zone: selectedZone,
+                  }
                 : a
             )
           );
@@ -366,7 +434,7 @@ export default function FieldOfficerDashboardPage() {
           );
         } else {
           const { error } = await supabase
-            .from('field_availability')
+            .from('officer_availability')
             .delete()
             .eq('id', existing.id);
 
@@ -377,17 +445,14 @@ export default function FieldOfficerDashboardPage() {
         }
       } else {
         const payload = {
-          date: dateStr,
+          available_date: dateStr,
           officer_name: displayName,
-          user_name: displayName,
-          name: displayName,
-          zone: selectedZone,
-          time_slot: selectedTimeSlot,
-          status: 'ว่าง',
+          preferred_zone: selectedZone,
+          shift_period: selectedTimeSlot,
         };
 
         const { data, error } = await supabase
-          .from('field_availability')
+          .from('officer_availability')
           .insert([payload])
           .select()
           .single();
@@ -444,7 +509,8 @@ export default function FieldOfficerDashboardPage() {
         .update({
           field_officer: displayName,
           assign_status: 'รับงานแล้ว',
-          status: job.status === 'รอดำเนินการ' ? 'รับงานแล้ว' : job.status || 'รับงานแล้ว',
+          status:
+            job.status === 'รอดำเนินการ' ? 'รับงานแล้ว' : job.status || 'รับงานแล้ว',
         })
         .eq('id', job.id);
 
@@ -457,7 +523,10 @@ export default function FieldOfficerDashboardPage() {
                 ...a,
                 field_officer: displayName,
                 assign_status: 'รับงานแล้ว',
-                status: a.status === 'รอดำเนินการ' ? 'รับงานแล้ว' : a.status || 'รับงานแล้ว',
+                status:
+                  a.status === 'รอดำเนินการ'
+                    ? 'รับงานแล้ว'
+                    : a.status || 'รับงานแล้ว',
               }
             : a
         )
@@ -509,44 +578,98 @@ export default function FieldOfficerDashboardPage() {
     }
   }
 
-  async function handleSaveFieldProgress(job: Appointment, closeJob = false) {
+  // เคสที่ต้องผ่านฝ่ายออกสัญญา และธุรการยังไม่ได้รับงาน -> ภาคสนามห้ามปิดจ๊อบ "ทำสัญญาเรียบร้อย" เอง
+  function canFieldCloseCaseDirectly(job: Appointment): boolean {
+    if (!requiresContractAdmin(job.case_type)) {
+      return true;
+    }
+    const assignedAdmin = extractAdminAssignee(job.notes);
+    return Boolean(assignedAdmin && assignedAdmin.trim().length > 0);
+  }
+
+  async function handleSubmitFieldHandover(job: Appointment, markCompleted = false) {
     setBusyId(job.id);
     try {
-      const printBranch = printBranchInputs[job.id] || PRINT_BRANCH_OPTIONS[0];
-      const docDrop = docDropInputs[job.id] || DOC_DROP_LOCATIONS[0];
+      const needsAdmin = requiresContractAdmin(job.case_type);
+      const assignedAdmin = extractAdminAssignee(job.notes);
+      const hasAdmin = Boolean(assignedAdmin);
+
+      if (markCompleted && needsAdmin && !hasAdmin) {
+        showToast(
+          'error',
+          'เคสนี้ต้องผ่านฝ่ายธุรการ/ออกสัญญาก่อน และธุรการยังไม่ได้รับงาน ภาคสนามจึงยังปิดจ๊อบ "ทำสัญญาเรียบร้อย" ไม่ได้ค่ะ (กด "ส่งงานภาคสนาม" เพื่อแจ้งธุรการแทนได้)'
+        );
+        setBusyId(null);
+        return;
+      }
+
+      const contractLoc =
+        contractLocInputs[job.id] || CONTRACT_LOCATION_OPTIONS[0];
+      const needPostal = Boolean(needPostalInputs[job.id]);
+      const postalNote = (postalNoteInputs[job.id] || '').trim();
+      const printBranch =
+        printBranchInputs[job.id] || PRINT_BRANCH_OPTIONS[0];
       const fileLink = (inspectionInputs[job.id] || '').trim();
 
       const cleanedBase = String(job.notes || '')
+        .replace(/\n?\[ภาคสนามส่งงาน:[^\]]+\]/g, '')
         .replace(/\n?\[ภาคสนามอัปเดต:[^\]]+\]/g, '')
         .trim();
 
-      const updateParts = [
+      const handoverParts = [
+        `ผู้ส่งงาน: ${displayName}`,
+        `สัญญาฉบับจริง: ${contractLoc}`,
+        `ส่งไปรษณีย์ให้เจ้าของ: ${needPostal ? 'ต้องส่ง' : 'ไม่ต้องส่ง'}`,
+        postalNote ? `หมายเหตุไปรษณีย์: ${postalNote}` : '',
         `จุดปริ้นสัญญา: ${printBranch}`,
-        `จุดเก็บเอกสาร: ${docDrop}`,
         fileLink ? `ไฟล์ตรวจห้อง: ${fileLink}` : '',
-        closeJob ? `ปิดจ๊อบครบทุกฝ่ายโดย ${displayName}` : '',
+        !hasAdmin && needsAdmin ? 'สถานะธุรการ: รอธุการรับงานและปิดสัญญา' : '',
       ].filter(Boolean);
 
-      const updatedNotes = `${cleanedBase}\n[ภาคสนามอัปเดต: ${updateParts.join(' | ')}]`.trim();
+      const updatedNotes = `${cleanedBase}\n[ภาคสนามส่งงาน: ${handoverParts.join(' | ')}]`.trim();
 
-      const nextDocStatus = closeJob
+      const nextDocStatus = markCompleted
         ? 'ทำสัญญาเรียบร้อย'
-        : fileLink && job.doc_status === 'รอตรวจสอบเอกสาร'
+        : needsAdmin && !hasAdmin
+        ? 'ภาคสนามส่งงานแล้ว / รอธุการรับงาน'
+        : fileLink
         ? 'ส่งใบตรวจห้องแล้ว'
-        : job.doc_status || 'รับงานแล้ว';
+        : job.doc_status || 'ภาคสนามส่งงานแล้ว';
 
-      const nextStatus = closeJob ? 'เสร็จสิ้น' : job.status || 'รับงานแล้ว';
+      const nextStatus = markCompleted
+        ? 'เสร็จสิ้น'
+        : needsAdmin && !hasAdmin
+        ? 'รอธุการรับงาน'
+        : job.status || 'ดำเนินการแล้ว';
+
+      const payload: Record<string, any> = {
+        doc_status: nextDocStatus,
+        status: nextStatus,
+        notes: updatedNotes,
+        contract_location: contractLoc,
+        need_postal_delivery: needPostal,
+        postal_recipient_note: postalNote || null,
+        inspection_file_url: fileLink || null,
+        handover_at: new Date().toISOString(),
+      };
 
       const { error } = await supabase
         .from('appointments')
-        .update({
-          doc_status: nextDocStatus,
-          status: nextStatus,
-          notes: updatedNotes,
-        })
+        .update(payload)
         .eq('id', job.id);
 
-      if (error) throw error;
+      if (error) {
+        // Fallback กรณีบางคอลัมน์ยังไม่ถูกสร้างในตาราง appointments
+        const fallback = await supabase
+          .from('appointments')
+          .update({
+            doc_status: nextDocStatus,
+            status: nextStatus,
+            notes: updatedNotes,
+          })
+          .eq('id', job.id);
+        if (fallback.error) throw fallback.error;
+      }
 
       setAppointments((prev) =>
         prev.map((a) =>
@@ -556,6 +679,10 @@ export default function FieldOfficerDashboardPage() {
                 doc_status: nextDocStatus,
                 status: nextStatus,
                 notes: updatedNotes,
+                contract_location: contractLoc,
+                need_postal_delivery: needPostal,
+                postal_recipient_note: postalNote || null,
+                inspection_file_url: fileLink || null,
               }
             : a
         )
@@ -563,22 +690,34 @@ export default function FieldOfficerDashboardPage() {
 
       showToast(
         'success',
-        closeJob
+        markCompleted
           ? `🎉 ปิดจ๊อบ ${job.project_name} ห้อง ${job.room_no} เรียบร้อยแล้ว`
-          : `บันทึกจุดปริ้น/ใบตรวจห้องและตำแหน่งเอกสารเรียบร้อยแล้ว`
+          : needsAdmin && !hasAdmin
+          ? `ส่งงานภาคสนามแล้ว (${contractLoc} • ${needPostal ? 'ต้องส่งไปรษณีย์' : 'ไม่ส่งไปรษณีย์'}) — รอธุการรับงานต่อ`
+          : `บันทึกข้อมูลส่งงานภาคสนามเรียบร้อยแล้ว`
       );
     } catch (err: any) {
-      showToast('error', err?.message || 'บันทึกข้อมูลภาคสนามไม่สำเร็จ');
+      showToast('error', err?.message || 'บันทึกข้อมูลส่งงานไม่สำเร็จ');
     } finally {
       setBusyId(null);
     }
   }
 
   async function handleDocStatusChange(job: Appointment, nextDocStatus: string) {
+    if (nextDocStatus === 'ทำสัญญาเรียบร้อย' && !canFieldCloseCaseDirectly(job)) {
+      showToast(
+        'error',
+        'ไม่สามารถเปลี่ยนเป็น "ทำสัญญาเรียบร้อย" ได้ เนื่องจากธุรการยังไม่ได้รับงานเคสนี้ค่ะ'
+      );
+      return;
+    }
+
     setBusyId(job.id);
     try {
       const nextStatus =
-        nextDocStatus === 'ทำสัญญาเรียบร้อย' ? 'เสร็จสิ้น' : job.status || 'รับงานแล้ว';
+        nextDocStatus === 'ทำสัญญาเรียบร้อย'
+          ? 'เสร็จสิ้น'
+          : job.status || 'รับงานแล้ว';
 
       const { error } = await supabase
         .from('appointments')
@@ -592,7 +731,9 @@ export default function FieldOfficerDashboardPage() {
 
       setAppointments((prev) =>
         prev.map((a) =>
-          a.id === job.id ? { ...a, doc_status: nextDocStatus, status: nextStatus } : a
+          a.id === job.id
+            ? { ...a, doc_status: nextDocStatus, status: nextStatus }
+            : a
         )
       );
       showToast('success', `อัปเดตสถานะเป็น "${nextDocStatus}" แล้ว`);
@@ -647,7 +788,7 @@ export default function FieldOfficerDashboardPage() {
   }
 
   function getShortSlotLabel(slot?: string) {
-    if (!slot || slot === 'ทั้งวัน') return 'ทั้งวัน';
+    if (!slot || slot.includes('ทั้งวัน')) return 'ทั้งวัน';
     const found = TIME_SLOT_OPTIONS.find((s) => s.value === slot);
     return found ? found.short : slot;
   }
@@ -660,7 +801,9 @@ export default function FieldOfficerDashboardPage() {
     );
   }
 
-  const completedCount = myJobs.filter((j) => j.doc_status === 'ทำสัญญาเรียบร้อย').length;
+  const completedCount = myJobs.filter(
+    (j) => j.doc_status === 'ทำสัญญาเรียบร้อย'
+  ).length;
 
   return (
     <div className="min-h-screen bg-[#F4F8FC] p-4 md:p-8 text-slate-900">
@@ -681,7 +824,7 @@ export default function FieldOfficerDashboardPage() {
         <div className="bg-[#0B2545] text-white p-6 rounded-2xl shadow-sm border-b-4 border-[#E89D25] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-1.5">
             <div className="text-xs font-bold text-[#F5B041]">
-              BHub Connect • กระดานเจ้าหน้าที่ BHub (BhubFo) ปฏิทินลงวันว่าง รับงาน คืนงาน และปิดจ๊อบ
+              BHub Connect • กระดานเจ้าหน้าที่ BHub (Bhub Field) ปฏิทินลงวันว่าง รับงาน คืนงาน และส่งงาน
             </div>
             <h1 className="text-xl md:text-2xl font-extrabold tracking-tight">
               Dashboard เจ้าหน้าที่ภาคสนาม (BHub Field)
@@ -690,7 +833,8 @@ export default function FieldOfficerDashboardPage() {
             {!isEditingName ? (
               <div className="flex flex-wrap items-center gap-2 text-xs text-sky-100 pt-0.5">
                 <span>
-                  เจ้าหน้าที่ BHub: <span className="font-bold text-white">{displayName}</span>
+                  เจ้าหน้าที่ BHub:{' '}
+                  <span className="font-bold text-white">{displayName}</span>
                 </span>
                 <button
                   type="button"
@@ -762,17 +906,23 @@ export default function FieldOfficerDashboardPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
             <div className="text-xs text-slate-500">คิวเปิดให้กดรับงาน</div>
-            <div className="text-2xl font-extrabold text-[#E89D25] mt-1">{openJobs.length}</div>
+            <div className="text-2xl font-extrabold text-[#E89D25] mt-1">
+              {openJobs.length}
+            </div>
           </div>
 
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
             <div className="text-xs text-slate-500">งานที่ฉันรับไว้แล้ว</div>
-            <div className="text-2xl font-extrabold text-[#2596BE] mt-1">{myJobs.length}</div>
+            <div className="text-2xl font-extrabold text-[#2596BE] mt-1">
+              {myJobs.length}
+            </div>
           </div>
 
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
             <div className="text-xs text-slate-500">ปิดจ๊อบเรียบร้อยแล้ว</div>
-            <div className="text-2xl font-extrabold text-[#0B2545] mt-1">{completedCount}</div>
+            <div className="text-2xl font-extrabold text-[#0B2545] mt-1">
+              {completedCount}
+            </div>
           </div>
 
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
@@ -876,7 +1026,12 @@ export default function FieldOfficerDashboardPage() {
             <div className="grid grid-cols-7 divide-x divide-y divide-slate-200 bg-white">
               {calendarDays.map((cell, index) => {
                 if (!cell.dateStr || !cell.dayNum) {
-                  return <div key={`empty-${index}`} className="h-24 sm:h-28 bg-slate-50/60" />;
+                  return (
+                    <div
+                      key={`empty-${index}`}
+                      className="h-24 sm:h-28 bg-slate-50/60"
+                    />
+                  );
                 }
 
                 const availRecord = myAvailByDate[cell.dateStr];
@@ -884,6 +1039,11 @@ export default function FieldOfficerDashboardPage() {
                 const isToday = cell.dateStr === todayStr;
                 const jobsCount = myJobsCountByDate[cell.dateStr] || 0;
                 const isBusy = togglingDate === cell.dateStr;
+
+                const recSlot =
+                  availRecord?.shift_period || availRecord?.time_slot;
+                const recZone =
+                  availRecord?.preferred_zone || availRecord?.zone || 'ทุกโซน';
 
                 return (
                   <button
@@ -920,10 +1080,10 @@ export default function FieldOfficerDashboardPage() {
                     {isAvail ? (
                       <div className="space-y-0.5 w-full">
                         <div className="inline-block px-1.5 py-0.5 rounded bg-[#2596BE] text-white text-[10px] font-bold">
-                          ✓ {getShortSlotLabel(availRecord.time_slot)}
+                          ✓ {getShortSlotLabel(recSlot)}
                         </div>
                         <div className="text-[10px] text-[#0B2545] truncate">
-                          {availRecord.zone || 'ทุกโซน'}
+                          {recZone}
                         </div>
                       </div>
                     ) : (
@@ -943,7 +1103,7 @@ export default function FieldOfficerDashboardPage() {
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="ค้นหาชื่อโครงการ, เลขห้อง, หรือชื่อ AG ผู้ลงคิว..."
-            className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2596BE]"
+            className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2596BE]"
           />
         </div>
 
@@ -961,6 +1121,13 @@ export default function FieldOfficerDashboardPage() {
             <div className="space-y-4">
               {myJobs.map((job) => {
                 const isJobDone = job.doc_status === 'ทำสัญญาเรียบร้อย';
+                const needsAdmin = requiresContractAdmin(job.case_type);
+                const assignedAdmin = extractAdminAssignee(job.notes);
+                const hasAdmin = Boolean(assignedAdmin);
+                const canDirectClose = canFieldCloseCaseDirectly(job);
+                const statusSelectOptions = canDirectClose
+                  ? DOC_STATUS_OPTIONS_FULL
+                  : DOC_STATUS_OPTIONS_LIMITED;
 
                 return (
                   <div
@@ -980,21 +1147,28 @@ export default function FieldOfficerDashboardPage() {
                           <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white border border-[#2596BE]/30 text-[#0B2545]">
                             {job.case_type}
                           </span>
+                          {needsAdmin && !hasAdmin && !isJobDone && (
+                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                              ⏳ รอธุรการรับงาน
+                            </span>
+                          )}
                           {isJobDone && (
                             <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-600 text-white">
-                              🎉 ปิดจ๊อบครบทุกฝ่ายแล้ว
+                              🎉 ปิดจ๊อบเรียบร้อยแล้ว
                             </span>
                           )}
                         </div>
                         <div className="text-xs text-slate-600">
-                          📅 {formatDisplayDate(job.date)} • ⏰ {job.time_slot || job.time || '-'} • ผู้ลงคิว:{' '}
+                          📅 {formatDisplayDate(job.date)} • ⏰{' '}
+                          {job.time_slot || job.time || '-'} • ผู้ลงคิว:{' '}
                           <span className="font-semibold text-[#0B2545]">
                             {job.agent_name || '-'}
                           </span>
                         </div>
                         {(job.ag_pc || job.ag_fo) && (
                           <div className="text-xs text-slate-600">
-                            👑 AG(PC ผู้หา Lead): <strong>{job.ag_pc || 'ไม่มี'}</strong> • 🚶 AG(FO ผู้พาเยี่ยมชม):{' '}
+                            👑 AG(PC ผู้หา Lead):{' '}
+                            <strong>{job.ag_pc || 'ไม่มี'}</strong> • 🚶 AG(FO ผู้พาเยี่ยมชม):{' '}
                             <strong>{job.ag_fo || 'ไม่มี'}</strong>
                           </div>
                         )}
@@ -1012,7 +1186,7 @@ export default function FieldOfficerDashboardPage() {
                           onChange={(e) => handleDocStatusChange(job, e.target.value)}
                           className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-[#0B2545] focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
                         >
-                          {DOC_STATUS_OPTIONS.map((opt) => (
+                          {statusSelectOptions.map((opt) => (
                             <option key={opt} value={opt}>
                               {opt}
                             </option>
@@ -1032,68 +1206,122 @@ export default function FieldOfficerDashboardPage() {
                       </div>
                     </div>
 
-                    {/* ส่วนแจ้งจุดปริ้นสัญญา, แนบใบตรวจห้อง, จุดเก็บเอกสาร และปุ่มปิดจ๊อบ */}
-                    <div className="pt-3 border-t border-sky-200/70 grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                          🖨️ แจ้งสาขาที่ปริ้นสัญญา
-                        </label>
-                        <select
-                          value={printBranchInputs[job.id] || PRINT_BRANCH_OPTIONS[0]}
-                          onChange={(e) =>
-                            setPrintBranchInputs((prev) => ({
-                              ...prev,
-                              [job.id]: e.target.value,
-                            }))
-                          }
-                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
-                        >
-                          {PRINT_BRANCH_OPTIONS.map((b) => (
-                            <option key={b} value={b}>
-                              {b}
-                            </option>
-                          ))}
-                        </select>
+                    {/* ฟอร์มส่งงานหลังตรวจห้อง (ข้อมูลกลางให้ AG / ธุรการ รับทราบ) */}
+                    <div className="pt-3 border-t border-sky-200/70 space-y-3">
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                            1. สัญญาฉบับจริงอยู่ที่ไหน
+                          </label>
+                          <select
+                            value={
+                              contractLocInputs[job.id] ||
+                              CONTRACT_LOCATION_OPTIONS[0]
+                            }
+                            onChange={(e) =>
+                              setContractLocInputs((prev) => ({
+                                ...prev,
+                                [job.id]: e.target.value,
+                              }))
+                            }
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+                          >
+                            {CONTRACT_LOCATION_OPTIONS.map((loc) => (
+                              <option key={loc} value={loc}>
+                                {loc}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                            2. การส่งไปรษณีย์ให้เจ้าของ
+                          </label>
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setNeedPostalInputs((prev) => ({
+                                  ...prev,
+                                  [job.id]: !prev[job.id],
+                                }))
+                              }
+                              className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                                needPostalInputs[job.id]
+                                  ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
+                                  : 'bg-white text-slate-700 border-slate-300'
+                              }`}
+                            >
+                              {needPostalInputs[job.id]
+                                ? '📮 ต้องส่งไปรษณีย์ให้เจ้าของ'
+                                : 'ไม่ต้องส่งไปรษณีย์'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                            3. ลิงก์ / ไฟล์ใบตรวจห้อง
+                          </label>
+                          <input
+                            type="text"
+                            value={inspectionInputs[job.id] || ''}
+                            onChange={(e) =>
+                              setInspectionInputs((prev) => ({
+                                ...prev,
+                                [job.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="วางลิงก์ไฟล์ตรวจห้อง (Drive / PDF / รูป)..."
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
+                          />
+                        </div>
                       </div>
 
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                          📦 แจ้ง Center/AG: เอกสารอยู่ที่ใด
-                        </label>
-                        <select
-                          value={docDropInputs[job.id] || DOC_DROP_LOCATIONS[0]}
-                          onChange={(e) =>
-                            setDocDropInputs((prev) => ({
-                              ...prev,
-                              [job.id]: e.target.value,
-                            }))
-                          }
-                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
-                        >
-                          {DOC_DROP_LOCATIONS.map((loc) => (
-                            <option key={loc} value={loc}>
-                              {loc}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                            🖨️ แจ้งสาขาที่ปริ้นสัญญา
+                          </label>
+                          <select
+                            value={
+                              printBranchInputs[job.id] ||
+                              PRINT_BRANCH_OPTIONS[0]
+                            }
+                            onChange={(e) =>
+                              setPrintBranchInputs((prev) => ({
+                                ...prev,
+                                [job.id]: e.target.value,
+                              }))
+                            }
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+                          >
+                            {PRINT_BRANCH_OPTIONS.map((b) => (
+                              <option key={b} value={b}>
+                                {b}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
 
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                          📄 ลิงก์ใบตรวจรับห้อง
-                        </label>
-                        <input
-                          type="text"
-                          value={inspectionInputs[job.id] || ''}
-                          onChange={(e) =>
-                            setInspectionInputs((prev) => ({
-                              ...prev,
-                              [job.id]: e.target.value,
-                            }))
-                          }
-                          placeholder="วางลิงก์ Google Drive / รูปตรวจห้อง..."
-                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900"
-                        />
+                        <div>
+                          <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                            รายละเอียดการส่งไปรษณีย์ / หมายเหตุเพิ่มเติม
+                          </label>
+                          <input
+                            type="text"
+                            value={postalNoteInputs[job.id] || ''}
+                            onChange={(e) =>
+                              setPostalNoteInputs((prev) => ({
+                                ...prev,
+                                [job.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="เช่น รอส่ง EMS ให้เจ้าของ / ฝากเอกสารไว้ที่นิติฯ..."
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
+                          />
+                        </div>
                       </div>
                     </div>
 
@@ -1101,20 +1329,20 @@ export default function FieldOfficerDashboardPage() {
                       <button
                         type="button"
                         disabled={busyId === job.id}
-                        onClick={() => handleSaveFieldProgress(job, false)}
-                        className="px-3.5 py-2 rounded-xl bg-white hover:bg-sky-50 text-[#0B2545] border border-[#2596BE] text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                        onClick={() => handleSubmitFieldHandover(job, false)}
+                        className="px-4 py-2 rounded-xl bg-[#0B2545] hover:bg-[#133866] text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer"
                       >
-                        💾 บันทึกจุดปริ้น / ใบตรวจห้อง
+                        📤 ส่งงานภาคสนาม (แจ้ง AG &amp; ธุรการ)
                       </button>
 
-                      {!isJobDone && (
+                      {!isJobDone && canDirectClose && (
                         <button
                           type="button"
                           disabled={busyId === job.id}
-                          onClick={() => handleSaveFieldProgress(job, true)}
+                          onClick={() => handleSubmitFieldHandover(job, true)}
                           className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer"
                         >
-                          🎉 เอกสารครบทุกฝ่าย → ปิดจ๊อบ
+                          🎉 ปิดจ๊อบทำสัญญาเรียบร้อย
                         </button>
                       )}
                     </div>
@@ -1152,7 +1380,8 @@ export default function FieldOfficerDashboardPage() {
                       </span>
                     </div>
                     <div className="text-xs text-slate-600">
-                      📅 {formatDisplayDate(job.date)} • ⏰ {job.time_slot || job.time || '-'} • ผู้ลงคิว:{' '}
+                      📅 {formatDisplayDate(job.date)} • ⏰{' '}
+                      {job.time_slot || job.time || '-'} • ผู้ลงคิว:{' '}
                       <span className="font-semibold text-[#0B2545]">
                         {job.agent_name || '-'}
                       </span>
