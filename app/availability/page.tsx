@@ -4,20 +4,14 @@ import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/src/utils/supabase';
 
-const FIELD_OFFICERS = [
-  'ฟาง',
-  'อาร์ม',
-  'บอย',
-  'โบว์',
-  'หวาน',
-  'ปุ๊ก',
-  'แฟ้ม',
-  'เมย์',
-  'มายด์',
-  'เต็มใจ',
-  'พี่ฮัน',
-  'พี่ญดา',
-];
+const FIELD_ROLES = new Set([
+  'bhubfield',
+  'bhub_field',
+  'bhubfo',
+  'bhub_fo',
+  'field',
+  'staff',
+]);
 
 const SHIFT_OPTIONS = [
   { value: 'ทั้งวัน (09:00 - 19:00)', label: 'ทั้งวัน (09:00 - 19:00)' },
@@ -45,8 +39,9 @@ function formatDateYYYYMMDD(year: number, monthIndex0: number, day: number): str
 export default function AvailabilityPage() {
   const [saving, setSaving] = useState(false);
   const [records, setRecords] = useState<any[]>([]);
+  const [fieldOfficers, setFieldOfficers] = useState<string[]>([]);
   const [todayStr, setTodayStr] = useState<string>('');
-  const [selectedMonth, setSelectedMonth] = useState<string>('2026-11');
+  const [selectedMonth, setSelectedMonth] = useState<string>('2026-12');
   const [selectedDates, setSelectedDates] = useState<string[]>([]);
 
   // ตัวกรองตารางด้านล่าง
@@ -54,7 +49,7 @@ export default function AvailabilityPage() {
   const [filterOfficer, setFilterOfficer] = useState('');
 
   const [form, setForm] = useState({
-    officerName: FIELD_OFFICERS[0],
+    officerName: '',
     shiftPeriod: SHIFT_OPTIONS[0].value,
     preferredZone: ZONES[0],
     notes: '',
@@ -70,7 +65,7 @@ export default function AvailabilityPage() {
 
     setTodayStr(currentToday);
     setSelectedMonth(currentMonth);
-    fetchAvailability(currentToday);
+    initPageData(currentToday);
   }, []);
 
   // เมื่อเปลี่ยนเดือน ให้เคลียร์วันที่เลือกไว้ก่อนเพื่อป้องกันวันข้ามเดือน
@@ -95,13 +90,81 @@ export default function AvailabilityPage() {
     if (!error && data) {
       setRecords(data);
     }
+    return data || [];
+  }
+
+  async function initPageData(minDate?: string) {
+    const [availRows, usersRes, authRes] = await Promise.all([
+      fetchAvailability(minDate),
+      supabase.from('users').select('id, name, full_name, role').order('name', { ascending: true }),
+      supabase.auth.getUser(),
+    ]);
+
+    const currentAuthUser = authRes.data?.user;
+    let currentLoggedInName = '';
+    let currentLoggedInRole = '';
+
+    if (currentAuthUser) {
+      const matchedProfile = (usersRes.data || []).find((u: any) => u.id === currentAuthUser.id);
+      currentLoggedInRole = String(
+        matchedProfile?.role || currentAuthUser.user_metadata?.role || ''
+      )
+        .trim()
+        .toLowerCase();
+
+      currentLoggedInName = String(
+        matchedProfile?.full_name ||
+          matchedProfile?.name ||
+          currentAuthUser.user_metadata?.full_name ||
+          currentAuthUser.user_metadata?.name ||
+          currentAuthUser.email?.split('@')[0] ||
+          ''
+      ).trim();
+    }
+
+    // ดึงเฉพาะผู้ใช้งานที่ได้รับสิทธิ์เป็นทีมภาคสนาม (Bhub Field)
+    const roleFieldNames = (usersRes.data || [])
+      .filter((u: any) => FIELD_ROLES.has(String(u.role || '').trim().toLowerCase()))
+      .map((u: any) => String(u.full_name || u.name || '').trim())
+      .filter(Boolean);
+
+    // รวมชื่อที่มีอยู่แล้วในตาราง officer_availability เพื่อไม่ให้ข้อมูลเดิมขาดหาย
+    const existingRecordNames = (availRows || [])
+      .map((r: any) => String(r.officer_name || '').trim())
+      .filter(Boolean);
+
+    const mergedNames = Array.from(
+      new Set([
+        ...roleFieldNames,
+        ...(FIELD_ROLES.has(currentLoggedInRole) && currentLoggedInName
+          ? [currentLoggedInName]
+          : []),
+        ...existingRecordNames,
+      ])
+    );
+
+    setFieldOfficers(mergedNames);
+
+    setForm((prev) => {
+      if (prev.officerName && mergedNames.includes(prev.officerName)) {
+        return prev;
+      }
+      if (
+        FIELD_ROLES.has(currentLoggedInRole) &&
+        currentLoggedInName &&
+        mergedNames.includes(currentLoggedInName)
+      ) {
+        return { ...prev, officerName: currentLoggedInName };
+      }
+      return { ...prev, officerName: mergedNames[0] || '' };
+    });
   }
 
   // สร้างโครงสร้างวันในเดือนที่เลือก
   const monthCalendar = useMemo(() => {
     const [yearStr, monthStr] = selectedMonth.split('-');
     const year = Number(yearStr) || 2026;
-    const monthIndex0 = (Number(monthStr) || 11) - 1;
+    const monthIndex0 = (Number(monthStr) || 12) - 1;
 
     const firstDayOfWeek = new Date(year, monthIndex0, 1).getDay(); // 0 = อาทิตย์
     const daysInMonth = new Date(year, monthIndex0 + 1, 0).getDate();
@@ -170,6 +233,10 @@ export default function AvailabilityPage() {
 
   async function handleBulkSave(e: React.FormEvent) {
     e.preventDefault();
+    if (!form.officerName) {
+      alert('ยังไม่มีรายชื่อเจ้าหน้าที่ภาคสนาม (Bhub Field) ในระบบ กรุณาเพิ่มหรือเปลี่ยนสิทธิ์ผู้ใช้ในหน้า /users ก่อนครับ');
+      return;
+    }
     if (selectedDates.length === 0) {
       alert('กรุณาคลิกเลือกวันที่สะดวกอย่างน้อย 1 วันในตารางปฏิทินก่อนครับ');
       return;
@@ -258,7 +325,7 @@ export default function AvailabilityPage() {
                 ลงตารางว่างทีมภาคสนาม (BHub Availability)
               </h1>
               <p className="text-xs text-slate-500">
-                เลือกหลายวันในตารางรายเดือนได้ในคลิกเดียว ไม่ต้องกรอกซ้ำทีละแถว
+                ดึงรายชื่อผู้สมัครจริงที่ได้รับสิทธิ์ Bhub Field อัตโนมัติ เลือกหลายวันได้ในคลิกเดียว
               </p>
             </div>
           </div>
@@ -295,11 +362,15 @@ export default function AvailabilityPage() {
                 onChange={(e) => setForm({ ...form, officerName: e.target.value })}
                 className={inputClass}
               >
-                {FIELD_OFFICERS.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
+                {fieldOfficers.length === 0 ? (
+                  <option value="">ยังไม่มีเจ้าหน้าที่ภาคสนาม (Bhub Field)</option>
+                ) : (
+                  fieldOfficers.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 
@@ -476,7 +547,7 @@ export default function AvailabilityPage() {
             />
             <button
               type="submit"
-              disabled={saving || selectedDates.length === 0}
+              disabled={saving || selectedDates.length === 0 || !form.officerName}
               className="px-6 py-2.5 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               {saving
@@ -499,7 +570,7 @@ export default function AvailabilityPage() {
                 className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800"
               >
                 <option value="">ทุกชื่อเจ้าหน้าที่</option>
-                {FIELD_OFFICERS.map((name) => (
+                {fieldOfficers.map((name) => (
                   <option key={name} value={name}>
                     {name}
                   </option>
