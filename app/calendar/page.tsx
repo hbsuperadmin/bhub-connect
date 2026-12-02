@@ -76,14 +76,6 @@ const ROLE_LABELS: Record<string, string> = {
   agent: 'Agent',
 };
 
-function getLocalTodayIso(): string {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
-
 function extractNoteTag(rawNotes: string | null | undefined, labels: string[]): string {
   if (!rawNotes) return '';
   for (const label of labels) {
@@ -288,7 +280,8 @@ export default function CalendarPage() {
     const now = new Date();
     const yyyy = now.getFullYear();
     const mm = now.getMonth();
-    const formattedToday = getLocalTodayIso();
+    const dd = String(now.getDate()).padStart(2, '0');
+    const formattedToday = `${yyyy}-${String(mm + 1).padStart(2, '0')}-${dd}`;
 
     setTodayStr(formattedToday);
     setCurrentYear(yyyy);
@@ -373,13 +366,13 @@ export default function CalendarPage() {
   }
 
   function goToToday() {
-    const now = new Date();
-    const yyyy = now.getFullYear();
-    const mm = now.getMonth();
-    const formattedToday = getLocalTodayIso();
-    setCurrentYear(yyyy);
-    setCurrentMonth(mm);
-    setSelectedDate(formattedToday);
+    if (!todayStr) return;
+    const parts = todayStr.split('-').map(Number);
+    if (parts.length === 3 && !parts.some(Number.isNaN)) {
+      setCurrentYear(parts[0]);
+      setCurrentMonth(parts[1] - 1);
+    }
+    setSelectedDate(todayStr);
   }
 
   function formatDisplayDate(dateStr?: string | null) {
@@ -424,7 +417,6 @@ export default function CalendarPage() {
     currentUser.role === 'superadmin' || currentUser.role === 'admin';
   const userInitial = (currentUser.name || 'Y').charAt(0).toUpperCase();
   const displayRole = ROLE_LABELS[currentUser.role] || currentUser.role;
-  const activeTodayIso = todayStr || getLocalTodayIso();
 
   return (
     <div
@@ -769,7 +761,7 @@ export default function CalendarPage() {
                     const dayOfficers = availabilities.filter(
                       (av) => av.available_date === cell.dateStr
                     );
-                    const isToday = cell.dateStr === activeTodayIso;
+                    const isToday = Boolean(todayStr && cell.dateStr === todayStr);
                     const isSelected = cell.dateStr === selectedDate;
 
                     return (
@@ -909,7 +901,7 @@ export default function CalendarPage() {
                       const isCancelled =
                         item.doc_status === 'ยกเลิก' ||
                         item.status === 'cancelled';
-                      const summary = buildSummaryCardData(item, activeTodayIso);
+                      const summary = buildSummaryCardData(item, todayStr);
 
                       return (
                         <div
