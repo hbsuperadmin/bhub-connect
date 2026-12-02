@@ -102,24 +102,19 @@ const THAI_BANKS = [
 
 const SIGNING_MODES = [
   {
-    value: 'เซ็นสดทั้งหมด (สั่งปริ้นครบชุด)',
-    label: 'เซ็นสดทั้งหมด',
+    value: 'เซ็นสดทั้งสองฝ่าย (สั่งปริ้นครบชุด)',
+    label: 'เซ็นสดทั้งสองฝ่าย',
     printNote: 'สั่งปริ้นครบชุด',
   },
   {
-    value: 'เซ็นออนไลน์คู่ (ปริ้นเฉพาะชุดที่อยู่กับบริษัท)',
-    label: 'เซ็นออนไลน์คู่',
-    printNote: 'ปริ้นเฉพาะชุดที่อยู่กับบริษัท',
+    value: 'เซ็นออนไลน์ฝ่ายใดฝ่ายหนึ่ง (สั่งปริ้นครบชุด)',
+    label: 'เซ็นออนไลน์ฝ่ายใดฝ่ายหนึ่ง',
+    printNote: 'สั่งปริ้นครบชุด',
   },
   {
-    value: 'ผสม: บางคนเซ็นสด / บางคนเซ็นออนไลน์',
-    label: 'บางคนเซ็นสด / บางคนเซ็นออนไลน์',
-    printNote: 'แยกสั่งปริ้นเฉพาะคนที่เซ็นสด',
-  },
-  {
-    value: 'เซ็นออนไลน์ทั้งหมด',
-    label: 'เซ็นออนไลน์ทั้งหมด',
-    printNote: 'ไม่ต้องสั่งปริ้นเอกสารกระดาษ',
+    value: 'เซ็นออนไลน์ทั้งสองฝ่าย (สั่งปริ้นเฉพาะชุดของบริษัท)',
+    label: 'เซ็นออนไลน์ทั้งสองฝ่าย',
+    printNote: 'สั่งปริ้นเฉพาะชุดของบริษัท',
   },
 ] as const;
 
@@ -170,10 +165,10 @@ type ParkingFeeMode = 'included' | 'excluded';
 type MeetingPartyOption = (typeof MEETING_PARTIES_OPTIONS)[number];
 
 const INPUT_CLASS =
-  'w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-950 font-medium text-sm placeholder:text-slate-400 placeholder:font-normal focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25 transition';
+  'w-full px-4 py-3 rounded-xl border border-slate-300 bg-white text-slate-950 font-semibold text-base placeholder:text-slate-400 placeholder:font-normal focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25 transition';
 
 const SELECT_CLASS =
-  'w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-950 font-medium text-sm focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25 transition';
+  'w-full px-4 py-3 rounded-xl border border-slate-300 bg-white text-slate-950 font-semibold text-base focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25 transition';
 
 function isContractCaseType(caseTypeLabel: string): boolean {
   const clean = String(caseTypeLabel || '').trim();
@@ -364,10 +359,7 @@ export default function BookingPage() {
   const [contractStartDate, setContractStartDate] = useState<string>('');
   const [contractEndDate, setContractEndDate] = useState<string>('');
 
-  // การส่งไปรษณีย์ (Tracking Number), ไฟล์ตรวจห้อง และลิงก์ใบจอง
-  const [trackingCarrier, setTrackingCarrier] = useState<string>('ไปรษณีย์ไทย (EMS)');
-  const [trackingNumber, setTrackingNumber] = useState<string>('');
-  const [inspectionFileUrl, setInspectionFileUrl] = useState<string>('');
+  // ลิงก์ใบจอง
   const [bookingSlipUrl, setBookingSlipUrl] = useState<string>('');
 
   // อัตราค่าเช่า & เงื่อนไขการชำระเงิน
@@ -800,12 +792,6 @@ export default function BookingPage() {
     return base;
   }, [selectedSigningMeta, signingPrintDetail]);
 
-  const formattedTrackingSummary = useMemo(() => {
-    if (!trackingNumber.trim()) return '';
-    const carrier = trackingCarrier.trim() ? `${trackingCarrier.trim()}: ` : '';
-    return `${carrier}${trackingNumber.trim()}`;
-  }, [trackingCarrier, trackingNumber]);
-
   function buildContractSummaryBlock(): string {
     const lines: string[] = [];
 
@@ -813,12 +799,6 @@ export default function BookingPage() {
       lines.push(`ประเภทงานภาคสนาม: ${caseType}`);
       if (isMoveOutCase && terminationReason) {
         lines.push(`เหตุผลย้ายออก/ไม่ต่อสัญญา: ${terminationReason}`);
-      }
-      if (formattedTrackingSummary) {
-        lines.push(`เลขพัสดุไปรษณีย์: ${formattedTrackingSummary}`);
-      }
-      if (inspectionFileUrl.trim()) {
-        lines.push(`ไฟล์ตรวจห้อง: ${inspectionFileUrl.trim()}`);
       }
       if (lines.length === 0) return '';
       return `[ข้อมูลภาคสนามจาก AG: ${lines.join(' | ')}]`;
@@ -866,12 +846,6 @@ export default function BookingPage() {
     }
     lines.push(`การลงนาม/สั่งปริ้น: ${combinedSigningText}`);
     if (occupantsCount.trim()) lines.push(`ผู้พักอาศัย: ${occupantsCount.trim()}`);
-    if (formattedTrackingSummary) {
-      lines.push(`เลขพัสดุไปรษณีย์: ${formattedTrackingSummary}`);
-    }
-    if (inspectionFileUrl.trim()) {
-      lines.push(`ไฟล์ตรวจห้อง: ${inspectionFileUrl.trim()}`);
-    }
     if (adminNotes.trim()) lines.push(`หมายเหตุถึงแอดมิน: ${adminNotes.trim()}`);
 
     if (lines.length === 0) return '';
@@ -900,9 +874,6 @@ export default function BookingPage() {
     setDocumentIssuer('B-Tenancy');
     setContractStartDate('');
     setContractEndDate('');
-    setTrackingCarrier('ไปรษณีย์ไทย (EMS)');
-    setTrackingNumber('');
-    setInspectionFileUrl('');
     setBookingSlipUrl('');
     setRentPricePerMonth('');
     setCommonFeeMode('included');
@@ -1077,8 +1048,6 @@ export default function BookingPage() {
             contract_signing_appointment_date: hasContractAdminStep
               ? contractSigningAppointmentDate || date
               : null,
-            tracking_summary: formattedTrackingSummary || null,
-            inspection_file_url: inspectionFileUrl.trim() || null,
             booking_slip_url: bookingSlipUrl.trim() || null,
             ...fullPayload,
           }),
@@ -1106,30 +1075,30 @@ export default function BookingPage() {
 
   return (
     <div className="min-h-screen bg-[#F3F7FB] text-slate-900">
-      <header className="bg-[#0B2545] text-white border-b-3 border-[#E89D25] px-4 py-3 shadow-xs">
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+      <header className="bg-[#0B2545] text-white border-b-3 border-[#E89D25] px-4 py-3.5 shadow-xs">
+        <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <img
               src="/bhub-logo.jpeg"
               alt="BHub Logo"
-              className="w-9 h-9 rounded-full object-cover border-2 border-[#E89D25] bg-white shrink-0"
+              className="w-10 h-10 rounded-full object-cover border-2 border-[#E89D25] bg-white shrink-0"
             />
             <div className="min-w-0">
-              <div className="text-[10px] font-bold text-[#F5B041] leading-tight">
+              <div className="text-xs font-bold text-[#F5B041] leading-tight">
                 BHub Connect • AG
               </div>
-              <h1 className="text-sm sm:text-base font-extrabold tracking-tight truncate">
+              <h1 className="text-base sm:text-lg font-extrabold tracking-tight truncate">
                 ลงคิวงาน &amp; ทำสัญญาใหม่
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {canBackToMainDashboard && (
               <button
                 type="button"
                 onClick={handleBackToDashboard}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2596BE]/25 hover:bg-[#2596BE]/40 text-white border border-[#2596BE]/50 text-xs font-bold whitespace-nowrap transition cursor-pointer"
+                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-[#2596BE]/25 hover:bg-[#2596BE]/40 text-white border border-[#2596BE]/50 text-xs sm:text-sm font-bold whitespace-nowrap transition cursor-pointer"
               >
                 <span>←</span>
                 <span>Dashboard</span>
@@ -1138,14 +1107,14 @@ export default function BookingPage() {
             <button
               type="button"
               onClick={() => router.push('/my-work')}
-              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-semibold whitespace-nowrap transition cursor-pointer"
+              className="px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs sm:text-sm font-semibold whitespace-nowrap transition cursor-pointer"
             >
               รายการงานของฉัน
             </button>
             <button
               type="button"
               onClick={handleLogout}
-              className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/25 text-xs font-semibold whitespace-nowrap transition cursor-pointer"
+              className="px-3.5 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/25 text-xs sm:text-sm font-semibold whitespace-nowrap transition cursor-pointer"
             >
               ออกจากระบบ
             </button>
@@ -1154,9 +1123,9 @@ export default function BookingPage() {
       </header>
 
       <div className="py-6 px-4">
-        <div className="max-w-3xl mx-auto space-y-6">
+        <div className="max-w-4xl mx-auto space-y-6">
           {errorMsg && (
-            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-300 text-sm text-rose-800 font-semibold">
+            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-300 text-base text-rose-800 font-semibold">
               ⚠️ {errorMsg}
             </div>
           )}
@@ -1165,10 +1134,10 @@ export default function BookingPage() {
             {/* หมวด 1: ข้อมูลห้อง & ประเภทเคส */}
             <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h2 className="text-base font-bold text-[#0B2545]">
+                <h2 className="text-lg font-extrabold text-[#0B2545]">
                   1. ข้อมูลห้องและประเภทเคส
                 </h2>
-                <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-[#0B2545] text-[#F5B041] border border-[#E89D25]">
+                <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#0B2545] text-[#F5B041] border border-[#E89D25]">
                   BHub Connect • AG
                 </span>
               </div>
@@ -1176,15 +1145,15 @@ export default function BookingPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div ref={projectDropdownRef} className="relative">
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-xs font-bold text-slate-800">
+                    <label className="block text-sm font-bold text-slate-900">
                       ชื่อโครงการ <span className="text-rose-600">*</span>
                     </label>
                     {selectedProject ? (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                         ✓ ชื่อโครงการมาตรฐาน
                       </span>
                     ) : projectQuery.trim() ? (
-                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
                         ชื่อโครงการนอกลิสต์
                       </span>
                     ) : null}
@@ -1202,16 +1171,16 @@ export default function BookingPage() {
                   />
 
                   {selectedProject?.project_name_th && (
-                    <div className="text-[11px] text-slate-500 mt-1">
+                    <div className="text-xs text-slate-600 mt-1.5">
                       ชื่อไทย:{' '}
-                      <span className="font-semibold text-slate-700">
+                      <span className="font-bold text-slate-800">
                         {selectedProject.project_name_th}
                       </span>
                     </div>
                   )}
 
                   {projectDropdownOpen && filteredProjects.length > 0 && (
-                    <div className="absolute z-30 mt-1.5 w-full max-h-60 overflow-y-auto rounded-xl bg-white border border-slate-300 shadow-lg divide-y divide-slate-100">
+                    <div className="absolute z-30 mt-1.5 w-full max-h-64 overflow-y-auto rounded-xl bg-white border border-slate-300 shadow-lg divide-y divide-slate-100">
                       {filteredProjects.map((proj) => {
                         const isCurrent = selectedProject?.id === proj.id;
                         return (
@@ -1219,17 +1188,17 @@ export default function BookingPage() {
                             key={proj.id}
                             type="button"
                             onClick={() => handleSelectProject(proj)}
-                            className={`w-full text-left px-3.5 py-2.5 transition cursor-pointer ${
+                            className={`w-full text-left px-4 py-3 transition cursor-pointer ${
                               isCurrent
                                 ? 'bg-sky-50 text-[#0B2545]'
                                 : 'hover:bg-slate-50 text-slate-900'
                             }`}
                           >
-                            <div className="text-xs font-bold text-[#0B2545]">
+                            <div className="text-sm font-bold text-[#0B2545]">
                               {proj.project_name_en}
                             </div>
                             {proj.project_name_th && (
-                              <div className="text-[11px] text-slate-500 mt-0.5">
+                              <div className="text-xs text-slate-600 mt-0.5">
                                 {proj.project_name_th}
                               </div>
                             )}
@@ -1241,7 +1210,7 @@ export default function BookingPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                  <label className="block text-sm font-bold text-slate-900 mb-1.5">
                     เลขห้อง <span className="text-rose-600">*</span>
                   </label>
                   <input
@@ -1256,7 +1225,7 @@ export default function BookingPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                <label className="block text-sm font-bold text-slate-900 mb-1.5">
                   ประเภทเคส <span className="text-rose-600">*</span>
                 </label>
                 <select
@@ -1274,22 +1243,22 @@ export default function BookingPage() {
 
               {/* แถบสรุปเส้นทางการส่งงานอัตโนมัติตามประเภทเคส */}
               {!hasContractAdminStep ? (
-                <div className="p-3.5 rounded-xl bg-sky-50 border border-[#2596BE]/40 text-xs text-[#0B2545] font-semibold">
+                <div className="p-4 rounded-xl bg-sky-50 border border-[#2596BE]/40 text-sm text-[#0B2545] font-semibold">
                   🛠️ <strong>งานภาคสนามโดยตรง:</strong> ระบบตัดส่วนงานและคิวของฝ่ายออกสัญญา (ธุรการ) ออกเรียบร้อยแล้ว เพื่อส่งตรงเข้ากระดานภาคสนามค่ะ
                 </div>
               ) : isRenewalCase ? (
                 <div className="p-4 rounded-xl bg-amber-50/70 border border-[#E89D25] space-y-2.5">
-                  <div className="text-xs font-bold text-[#0B2545]">
+                  <div className="text-sm font-bold text-[#0B2545]">
                     🔄 เคสต่อสัญญาเช่ารายปี — เลือกรูปแบบการนัดภาคสนาม:
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <button
                       type="button"
                       onClick={() => setRenewalNeedsField(false)}
-                      className={`p-2.5 rounded-xl border text-left text-xs font-bold transition cursor-pointer ${
+                      className={`p-3 rounded-xl border text-left text-sm font-bold transition cursor-pointer ${
                         !renewalNeedsField
                           ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                          : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                          : 'bg-white text-slate-900 border-slate-300 hover:bg-sky-50'
                       }`}
                     >
                       📄 ฝ่ายออกสัญญาอย่างเดียว (ไม่ลงภาคสนาม)
@@ -1297,10 +1266,10 @@ export default function BookingPage() {
                     <button
                       type="button"
                       onClick={() => setRenewalNeedsField(true)}
-                      className={`p-2.5 rounded-xl border text-left text-xs font-bold transition cursor-pointer ${
+                      className={`p-3 rounded-xl border text-left text-sm font-bold transition cursor-pointer ${
                         renewalNeedsField
                           ? 'bg-[#2596BE] text-white border-[#2596BE]'
-                          : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                          : 'bg-white text-slate-900 border-slate-300 hover:bg-sky-50'
                       }`}
                     >
                       🤝 ฝ่ายออกสัญญา + นัดภาคสนามร่วมด้วย
@@ -1308,7 +1277,7 @@ export default function BookingPage() {
                   </div>
                 </div>
               ) : (
-                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-300 text-xs text-emerald-950 font-semibold">
+                <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-300 text-sm text-emerald-950 font-semibold">
                   📋 <strong>ทำสัญญาเช่าใหม่:</strong> ระบบส่งงานให้ทั้ง <strong>ฝ่ายออกสัญญา (ธุรการ)</strong> และ <strong>เจ้าหน้าที่ BHub ภาคสนาม</strong> พร้อมกันค่ะ
                 </div>
               )}
@@ -1316,10 +1285,10 @@ export default function BookingPage() {
               {isMoveOutCase && (
                 <div className="p-4 rounded-xl bg-amber-50/70 border border-[#E89D25] space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-[#0B2545]">
+                    <label className="text-sm font-bold text-[#0B2545]">
                       📊 สาเหตุการย้ายออก / ไม่ต่อสัญญา (บันทึกเพื่อวิเคราะห์ความยั่งยืน)
                     </label>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-amber-800 border border-amber-300">
+                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-white text-amber-800 border border-amber-300">
                       Retention Tracking
                     </span>
                   </div>
@@ -1339,26 +1308,24 @@ export default function BookingPage() {
 
               {/* แยกบทบาท AG (PC = ผู้หา Lead) และ AG (FO = ผู้พาเยี่ยมชม) ให้ชัดเจน */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                <div className="p-3.5 rounded-xl bg-amber-50/40 border border-[#E89D25] space-y-2.5">
+                <div className="p-4 rounded-xl bg-amber-50/40 border border-[#E89D25] space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <label className="text-xs font-extrabold text-[#0B2545] block">
-                        👑 AG (PC) • ผู้หา Lead / เจ้าของห้อง
-                      </label>
-                    </div>
-                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#E89D25] text-[#0B2545]">
+                    <label className="text-sm font-extrabold text-[#0B2545] block">
+                      👑 AG (PC) • ผู้หา Lead / เจ้าของห้อง
+                    </label>
+                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#E89D25] text-[#0B2545]">
                       {resolvedAgPc}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => setAgPcMode('none')}
-                      className={`py-2 px-2 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                      className={`py-2.5 px-2 rounded-lg text-sm font-bold border transition cursor-pointer ${
                         agPcMode === 'none'
                           ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                          : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                          : 'bg-white text-slate-900 border-slate-300 hover:bg-sky-50'
                       }`}
                     >
                       ไม่มี
@@ -1367,10 +1334,10 @@ export default function BookingPage() {
                     <button
                       type="button"
                       onClick={() => setAgPcMode('self')}
-                      className={`py-2 px-2 rounded-lg text-xs font-bold border transition truncate cursor-pointer ${
+                      className={`py-2.5 px-2 rounded-lg text-sm font-bold border transition truncate cursor-pointer ${
                         agPcMode === 'self'
                           ? 'bg-[#2596BE] text-white border-[#2596BE]'
-                          : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                          : 'bg-white text-slate-900 border-slate-300 hover:bg-sky-50'
                       }`}
                       title={`ใส่ชื่อฉัน (${agentName})`}
                     >
@@ -1380,10 +1347,10 @@ export default function BookingPage() {
                     <button
                       type="button"
                       onClick={() => setAgPcMode('other')}
-                      className={`py-2 px-2 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                      className={`py-2.5 px-2 rounded-lg text-sm font-bold border transition cursor-pointer ${
                         agPcMode === 'other'
                           ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
-                          : 'bg-white text-slate-800 border-slate-300 hover:bg-amber-50'
+                          : 'bg-white text-slate-900 border-slate-300 hover:bg-amber-50'
                       }`}
                     >
                       ระบุชื่ออื่น
@@ -1398,7 +1365,7 @@ export default function BookingPage() {
                         value={agPcCustom}
                         onChange={(e) => setAgPcCustom(e.target.value)}
                         placeholder="เลือกหรือพิมพ์ชื่อ AG (PC) ผู้หา Lead..."
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-950 font-medium text-xs placeholder:text-slate-400 focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-950 font-semibold text-sm placeholder:text-slate-400 focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25"
                       />
                       <datalist id="agent-list-pc">
                         {agentOptions.map((ag) => (
@@ -1409,26 +1376,24 @@ export default function BookingPage() {
                   )}
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-[#F8FAFD] border border-[#2596BE]/40 space-y-2.5">
+                <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#2596BE]/40 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <label className="text-xs font-extrabold text-[#0B2545] block">
-                        🚶 AG (FO) • ผู้พาเยี่ยมชม / ผู้เช่า
-                      </label>
-                    </div>
-                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-[#0B2545]">
+                    <label className="text-sm font-extrabold text-[#0B2545] block">
+                      🚶 AG (FO) • ผู้พาเยี่ยมชม / ผู้เช่า
+                    </label>
+                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-sky-100 text-[#0B2545]">
                       {resolvedAgFo}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => setAgFoMode('none')}
-                      className={`py-2 px-2 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                      className={`py-2.5 px-2 rounded-lg text-sm font-bold border transition cursor-pointer ${
                         agFoMode === 'none'
                           ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                          : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                          : 'bg-white text-slate-900 border-slate-300 hover:bg-sky-50'
                       }`}
                     >
                       ไม่มี
@@ -1437,10 +1402,10 @@ export default function BookingPage() {
                     <button
                       type="button"
                       onClick={() => setAgFoMode('self')}
-                      className={`py-2 px-2 rounded-lg text-xs font-bold border transition truncate cursor-pointer ${
+                      className={`py-2.5 px-2 rounded-lg text-sm font-bold border transition truncate cursor-pointer ${
                         agFoMode === 'self'
                           ? 'bg-[#2596BE] text-white border-[#2596BE]'
-                          : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                          : 'bg-white text-slate-900 border-slate-300 hover:bg-sky-50'
                       }`}
                       title={`ใส่ชื่อฉัน (${agentName})`}
                     >
@@ -1450,10 +1415,10 @@ export default function BookingPage() {
                     <button
                       type="button"
                       onClick={() => setAgFoMode('other')}
-                      className={`py-2 px-2 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                      className={`py-2.5 px-2 rounded-lg text-sm font-bold border transition cursor-pointer ${
                         agFoMode === 'other'
                           ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
-                          : 'bg-white text-slate-800 border-slate-300 hover:bg-amber-50'
+                          : 'bg-white text-slate-900 border-slate-300 hover:bg-amber-50'
                       }`}
                     >
                       ระบุชื่ออื่น
@@ -1468,7 +1433,7 @@ export default function BookingPage() {
                         value={agFoCustom}
                         onChange={(e) => setAgFoCustom(e.target.value)}
                         placeholder="เลือกหรือพิมพ์ชื่อ AG (FO) ผู้พาเยี่ยมชม..."
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-950 font-medium text-xs placeholder:text-slate-400 focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-950 font-semibold text-sm placeholder:text-slate-400 focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25"
                       />
                       <datalist id="agent-list-fo">
                         {agentOptions.map((ag) => (
@@ -1486,25 +1451,25 @@ export default function BookingPage() {
               <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
                   <div>
-                    <h2 className="text-base font-bold text-[#0B2545]">
+                    <h2 className="text-lg font-extrabold text-[#0B2545]">
                       2. ข้อมูลสำหรับ Admin ฝ่ายออกสัญญา &amp; การส่งเอกสาร
                     </h2>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      ระบุรายละเอียดสัญญา แนบลิงก์ใบจอง เลขพัสดุ และลิงก์ไฟล์ตรวจรับห้องเพื่อใช้ร่วมกันทั้งทีม
+                    <p className="text-sm text-slate-600 mt-0.5">
+                      ระบุรายละเอียดสัญญาและแนบลิงก์ใบจองเพื่อให้แอดมินออกสัญญาได้ถูกต้อง
                     </p>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/40 w-fit">
+                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/40 w-fit">
                     ฝ่ายออกสัญญา • AG
                   </span>
                 </div>
 
-                <div className="p-4 rounded-xl bg-amber-50/60 border border-[#E89D25] space-y-2">
+                <div className="p-4 rounded-xl bg-amber-50/60 border border-[#E89D25] space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-xs font-bold text-[#0B2545]">
+                    <label className="text-sm font-bold text-[#0B2545]">
                       🗓️ วันที่นัดทำสัญญา (สำหรับแอดมินจัดลำดับงาน)
                     </label>
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white text-[#0B2545] border border-[#E89D25]">
+                      <span className="text-xs font-bold px-3 py-1 rounded-full bg-white text-[#0B2545] border border-[#E89D25]">
                         {contractSigningAppointmentDate
                           ? `นัดทำสัญญา: ${formatThaiDateFromIso(contractSigningAppointmentDate)}`
                           : 'ยังไม่ได้ระบุวัน'}
@@ -1516,7 +1481,7 @@ export default function BookingPage() {
                             setHasCustomSigningDate(false);
                             setContractSigningAppointmentDate(date);
                           }}
-                          className="text-[10px] font-bold text-[#2596BE] hover:underline cursor-pointer"
+                          className="text-xs font-bold text-[#2596BE] hover:underline cursor-pointer"
                         >
                           ซิงก์ตามวันนัดคิว
                         </button>
@@ -1534,7 +1499,7 @@ export default function BookingPage() {
                       }}
                       className={INPUT_CLASS}
                     />
-                    <p className="text-[11px] text-slate-600">
+                    <p className="text-xs text-slate-600 leading-relaxed">
                       ระบบจะดึงวันเดียวกับคิวนัดหมายให้อัตโนมัติ หรือเลือกปรับวันแยกได้หากแอดมินต้องจัดลำดับเตรียมเอกสารล่วงหน้า
                     </p>
                   </div>
@@ -1542,7 +1507,7 @@ export default function BookingPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                    <label className="block text-sm font-bold text-slate-900 mb-1.5">
                       📋 ประเภทสัญญา
                     </label>
                     <select
@@ -1559,7 +1524,7 @@ export default function BookingPage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                    <label className="block text-sm font-bold text-slate-900 mb-1.5">
                       👥 ผู้พักอาศัย
                     </label>
                     <input
@@ -1574,15 +1539,15 @@ export default function BookingPage() {
 
                 <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-[#0B2545]">
+                    <label className="text-sm font-bold text-[#0B2545]">
                       📄 เอกสารที่ออก (เลือกออกเอกสารโดย)
                     </label>
-                    <span className="text-[11px] font-semibold text-slate-600">
+                    <span className="text-xs font-semibold text-slate-600">
                       เลือกแล้ว: <strong className="text-[#0B2545]">{documentIssuer}</strong>
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     {DOCUMENT_ISSUERS.map((issuer) => {
                       const active = documentIssuer === issuer;
                       return (
@@ -1590,10 +1555,10 @@ export default function BookingPage() {
                           key={issuer}
                           type="button"
                           onClick={() => setDocumentIssuer(issuer)}
-                          className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          className={`py-2.5 px-3 rounded-xl text-sm font-bold border transition cursor-pointer ${
                             active
                               ? 'bg-[#0B2545] text-white border-[#0B2545] shadow-xs'
-                              : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                              : 'bg-white text-slate-900 border-slate-300 hover:bg-sky-50'
                           }`}
                         >
                           {issuer}
@@ -1603,75 +1568,14 @@ export default function BookingPage() {
                   </div>
                 </div>
 
-                {/* ช่อง Tracking Number ไปรษณีย์ และ ไฟล์ตรวจห้อง */}
-                <div className="p-4 rounded-xl bg-sky-50/50 border border-[#2596BE]/40 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-xs font-bold text-[#0B2545]">
-                      📮 การส่งไปรษณีย์ (Tracking Number) &amp; ไฟล์ตรวจรับห้อง
-                    </label>
-                    <span className="text-[11px] font-semibold text-slate-600">
-                      ใช้ร่วมกันระหว่าง ธุรการ • ภาคสนาม • AG
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        ขนส่ง / ประเภทการส่ง
-                      </label>
-                      <input
-                        type="text"
-                        list="postal-carriers"
-                        value={trackingCarrier}
-                        onChange={(e) => setTrackingCarrier(e.target.value)}
-                        placeholder="เช่น ไปรษณีย์ไทย (EMS), Flash, Kerry"
-                        className={INPUT_CLASS}
-                      />
-                      <datalist id="postal-carriers">
-                        <option value="ไปรษณีย์ไทย (EMS)" />
-                        <option value="ไปรษณีย์ไทย (ลงทะเบียน)" />
-                        <option value="Flash Express" />
-                        <option value="Kerry Express" />
-                        <option value="J&T Express" />
-                      </datalist>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        เลข Tracking Number (กรณีส่งไปรษณีย์)
-                      </label>
-                      <input
-                        type="text"
-                        value={trackingNumber}
-                        onChange={(e) => setTrackingNumber(e.target.value)}
-                        placeholder="เช่น EF123456789TH (กรอกทีหลังได้)"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      ลิงก์ / ที่อยู่ไฟล์ตรวจรับห้อง (Google Drive / รูปตรวจห้อง)
-                    </label>
-                    <input
-                      type="text"
-                      value={inspectionFileUrl}
-                      onChange={(e) => setInspectionFileUrl(e.target.value)}
-                      placeholder="เช่น https://drive.google.com/... หรือหมายเหตุตำแหน่งไฟล์ตรวจห้อง"
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-                </div>
-
                 <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
-                    <label className="text-xs font-bold text-[#0B2545]">
+                    <label className="text-sm font-bold text-[#0B2545]">
                       📅 ระยะเวลาสัญญา (วันเริ่มต้น – วันสิ้นสุด)
                     </label>
                     {durationInfo.summary && (
                       <span
-                        className={`px-2.5 py-0.5 rounded-full text-xs font-bold w-fit ${
+                        className={`px-3 py-1 rounded-full text-xs font-bold w-fit ${
                           durationInfo.days && durationInfo.days > 0
                             ? 'bg-sky-100 text-[#0B2545] border border-[#2596BE]/50'
                             : 'bg-rose-100 text-rose-800 border border-rose-300'
@@ -1684,7 +1588,7 @@ export default function BookingPage() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         วันเริ่มสัญญา
                       </label>
                       <input
@@ -1696,7 +1600,7 @@ export default function BookingPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         วันสิ้นสุดสัญญา
                       </label>
                       <input
@@ -1711,14 +1615,14 @@ export default function BookingPage() {
 
                 <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-xs font-bold text-[#0B2545]">
+                    <label className="text-sm font-bold text-[#0B2545]">
                       💰 อัตราค่าเช่า &amp; เงื่อนไขการชำระเงิน
                     </label>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white text-[#0B2545] border border-slate-300">
+                      <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-white text-[#0B2545] border border-slate-300">
                         {commonFeeLabel}
                       </span>
-                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white text-[#0B2545] border border-slate-300">
+                      <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-white text-[#0B2545] border border-slate-300">
                         {parkingFeeLabel}
                       </span>
                     </div>
@@ -1726,7 +1630,7 @@ export default function BookingPage() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         อัตราค่าเช่า (บาท)/เดือน
                       </label>
                       <input
@@ -1740,17 +1644,17 @@ export default function BookingPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         ค่าเช่า (รวม / ไม่รวมค่าส่วนกลาง)
                       </label>
                       <div className="grid grid-cols-2 gap-1.5">
                         <button
                           type="button"
                           onClick={() => setCommonFeeMode('included')}
-                          className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          className={`py-3 px-2 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer ${
                             commonFeeMode === 'included'
                               ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                              : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                              : 'bg-white text-slate-900 border-slate-300 hover:bg-sky-50'
                           }`}
                         >
                           รวมส่วนกลาง
@@ -1758,10 +1662,10 @@ export default function BookingPage() {
                         <button
                           type="button"
                           onClick={() => setCommonFeeMode('excluded')}
-                          className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          className={`py-3 px-2 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer ${
                             commonFeeMode === 'excluded'
                               ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
-                              : 'bg-white text-slate-800 border-slate-300 hover:bg-amber-50'
+                              : 'bg-white text-slate-900 border-slate-300 hover:bg-amber-50'
                           }`}
                         >
                           ไม่รวมส่วนกลาง
@@ -1770,17 +1674,17 @@ export default function BookingPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         ค่าเช่า (รวม / ไม่รวมค่าที่จอดรถ)
                       </label>
                       <div className="grid grid-cols-2 gap-1.5">
                         <button
                           type="button"
                           onClick={() => setParkingFeeMode('included')}
-                          className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          className={`py-3 px-2 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer ${
                             parkingFeeMode === 'included'
                               ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                              : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                              : 'bg-white text-slate-900 border-slate-300 hover:bg-sky-50'
                           }`}
                         >
                           รวมที่จอดรถ
@@ -1788,10 +1692,10 @@ export default function BookingPage() {
                         <button
                           type="button"
                           onClick={() => setParkingFeeMode('excluded')}
-                          className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          className={`py-3 px-2 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer ${
                             parkingFeeMode === 'excluded'
                               ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
-                              : 'bg-white text-slate-800 border-slate-300 hover:bg-amber-50'
+                              : 'bg-white text-slate-900 border-slate-300 hover:bg-amber-50'
                           }`}
                         >
                           ไม่รวมที่จอดรถ
@@ -1802,7 +1706,7 @@ export default function BookingPage() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-200/80">
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         วันที่ชำระเงินจอง
                       </label>
                       <input
@@ -1814,7 +1718,7 @@ export default function BookingPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         จำนวนเงินจอง (บาท)
                       </label>
                       <input
@@ -1829,7 +1733,7 @@ export default function BookingPage() {
 
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label className="block text-[11px] font-bold text-slate-700">
+                        <label className="block text-xs font-bold text-slate-800">
                           ชำระเงิน ณ วันทำสัญญาคงเหลือ (บาท)
                         </label>
                         <button
@@ -1840,7 +1744,7 @@ export default function BookingPage() {
                               setContractPaymentCustom(String(autoContractRemainingAmount));
                             }
                           }}
-                          className="text-[10px] font-bold text-[#2596BE] hover:underline cursor-pointer"
+                          className="text-xs font-bold text-[#2596BE] hover:underline cursor-pointer"
                         >
                           {isCustomContractPayment ? 'ใช้สูตรคำนวณ' : 'แก้ไขเอง'}
                         </button>
@@ -1856,14 +1760,14 @@ export default function BookingPage() {
                           className={INPUT_CLASS}
                         />
                       ) : (
-                        <div className="w-full px-3.5 py-2.5 rounded-xl border border-[#2596BE]/50 bg-sky-50/80 text-[#0B2545] font-extrabold text-sm flex items-center justify-between">
+                        <div className="w-full px-4 py-3 rounded-xl border border-[#2596BE]/50 bg-sky-50/80 text-[#0B2545] font-extrabold text-base flex items-center justify-between">
                           <span>
                             {autoContractRemainingAmount !== null
                               ? `${autoContractRemainingAmount.toLocaleString('en-US')} บาท`
                               : 'รอระบุค่าเช่า'}
                           </span>
                           {numericRentPrice !== null && (
-                            <span className="text-[10px] font-semibold text-slate-500">
+                            <span className="text-xs font-semibold text-slate-600">
                               ({numericRentPrice.toLocaleString('en-US')}×3 −{' '}
                               {(numericDepositAmount ?? 0).toLocaleString('en-US')})
                             </span>
@@ -1874,12 +1778,12 @@ export default function BookingPage() {
                   </div>
 
                   {/* ช่องแนบลิงก์ใบจองส่งให้แอดมิน/ธุรการ */}
-                  <div className="p-3.5 rounded-xl bg-amber-50/70 border border-[#E89D25] space-y-1.5">
+                  <div className="p-4 rounded-xl bg-amber-50/70 border border-[#E89D25] space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-1">
-                      <label className="text-xs font-bold text-[#0B2545]">
+                      <label className="text-sm font-bold text-[#0B2545]">
                         🧾 ลิงก์ใบจอง (แนบให้ Admin ฝ่ายออกสัญญาตรวจสอบ)
                       </label>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-amber-900 border border-amber-300">
+                      <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-white text-amber-900 border border-amber-300">
                         แสดงในหน้าธุรการทันที
                       </span>
                     </div>
@@ -1893,7 +1797,7 @@ export default function BookingPage() {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    <label className="block text-xs font-bold text-slate-800 mb-1">
                       หมายเหตุการชำระเงิน (เช่น กรณีชำระเงินเป็นรายวัน หรือเงื่อนไขพิเศษ)
                     </label>
                     <input
@@ -1908,17 +1812,17 @@ export default function BookingPage() {
 
                 <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-[#0B2545]">
+                    <label className="text-sm font-bold text-[#0B2545]">
                       👤 ข้อมูลเจ้าของห้อง
                     </label>
-                    <span className="text-[11px] font-semibold text-slate-500">
+                    <span className="text-xs font-semibold text-slate-500">
                       แยกช่องชื่อ เบอร์โทร และ LINE ID
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         ชื่อ-นามสกุล / ชื่อเล่นเจ้าของ
                       </label>
                       <input
@@ -1931,7 +1835,7 @@ export default function BookingPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         เบอร์โทรเจ้าของ
                       </label>
                       <input
@@ -1944,7 +1848,7 @@ export default function BookingPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         LINE ID เจ้าของ
                       </label>
                       <input
@@ -1960,7 +1864,7 @@ export default function BookingPage() {
 
                 <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                    <label className="text-xs font-bold text-[#0B2545]">
+                    <label className="text-sm font-bold text-[#0B2545]">
                       👤 ผู้เช่าทำสัญญา (แจ้งแอดมินตั้งแต่แรกหากมี 2 คน)
                     </label>
                     <div className="inline-flex rounded-xl bg-white p-1 border border-slate-300 w-fit">
@@ -1972,10 +1876,10 @@ export default function BookingPage() {
                           setTenant2Phone('');
                           setTenant2LineId('');
                         }}
-                        className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
                           !hasTwoTenants
                             ? 'bg-[#0B2545] text-white'
-                            : 'text-slate-700 hover:bg-sky-50'
+                            : 'text-slate-800 hover:bg-sky-50'
                         }`}
                       >
                         ผู้เช่า 1 คน
@@ -1983,10 +1887,10 @@ export default function BookingPage() {
                       <button
                         type="button"
                         onClick={() => setTenantCountMode('2')}
-                        className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
                           hasTwoTenants
                             ? 'bg-[#E89D25] text-slate-950'
-                            : 'text-slate-700 hover:bg-amber-50'
+                            : 'text-slate-800 hover:bg-amber-50'
                         }`}
                       >
                         ผู้เช่า 2 คน
@@ -1996,13 +1900,13 @@ export default function BookingPage() {
 
                   <div className="space-y-2.5">
                     {hasTwoTenants && (
-                      <div className="text-xs font-bold text-[#0B2545]">
+                      <div className="text-sm font-bold text-[#0B2545]">
                         ผู้เช่าคนที่ 1
                       </div>
                     )}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        <label className="block text-xs font-bold text-slate-800 mb-1">
                           {hasTwoTenants ? 'ชื่อผู้เช่าคนที่ 1' : 'ชื่อ-นามสกุลผู้เช่า'}
                         </label>
                         <input
@@ -2015,7 +1919,7 @@ export default function BookingPage() {
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        <label className="block text-xs font-bold text-slate-800 mb-1">
                           เบอร์โทรผู้เช่า{hasTwoTenants ? ' (คนที่ 1)' : ''}
                         </label>
                         <input
@@ -2028,7 +1932,7 @@ export default function BookingPage() {
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        <label className="block text-xs font-bold text-slate-800 mb-1">
                           LINE ID ผู้เช่า{hasTwoTenants ? ' (คนที่ 1)' : ''}
                         </label>
                         <input
@@ -2045,17 +1949,17 @@ export default function BookingPage() {
                   {hasTwoTenants && (
                     <div className="pt-3 border-t border-amber-300/70 space-y-2.5">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-[#0B2545]">
+                        <span className="text-sm font-bold text-[#0B2545]">
                           ผู้เช่าคนที่ 2 (ร่วมทำสัญญา)
                         </span>
-                        <span className="text-[11px] font-bold text-amber-800">
+                        <span className="text-xs font-bold text-amber-800">
                           แจ้งแอดมินว่าเคสนี้มีผู้เช่า 2 คน
                         </span>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
-                          <label className="block text-[11px] font-bold text-slate-800 mb-1">
+                          <label className="block text-xs font-bold text-slate-800 mb-1">
                             ชื่อผู้เช่าคนที่ 2
                           </label>
                           <input
@@ -2063,12 +1967,12 @@ export default function BookingPage() {
                             value={tenant2Name}
                             onChange={(e) => setTenant2Name(e.target.value)}
                             placeholder="ชื่อ-นามสกุลผู้เช่าคนที่ 2"
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#E89D25] bg-white text-slate-950 font-medium text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E89D25]/30"
+                            className="w-full px-4 py-3 rounded-xl border border-[#E89D25] bg-white text-slate-950 font-semibold text-base placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E89D25]/30"
                           />
                         </div>
 
                         <div>
-                          <label className="block text-[11px] font-bold text-slate-800 mb-1">
+                          <label className="block text-xs font-bold text-slate-800 mb-1">
                             เบอร์โทรผู้เช่า (คนที่ 2)
                           </label>
                           <input
@@ -2076,12 +1980,12 @@ export default function BookingPage() {
                             value={tenant2Phone}
                             onChange={(e) => setTenant2Phone(e.target.value)}
                             placeholder="เช่น 089-xxx-xxxx"
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#E89D25] bg-white text-slate-950 font-medium text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E89D25]/30"
+                            className="w-full px-4 py-3 rounded-xl border border-[#E89D25] bg-white text-slate-950 font-semibold text-base placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E89D25]/30"
                           />
                         </div>
 
                         <div>
-                          <label className="block text-[11px] font-bold text-slate-800 mb-1">
+                          <label className="block text-xs font-bold text-slate-800 mb-1">
                             LINE ID ผู้เช่า (คนที่ 2)
                           </label>
                           <input
@@ -2089,7 +1993,7 @@ export default function BookingPage() {
                             value={tenant2LineId}
                             onChange={(e) => setTenant2LineId(e.target.value)}
                             placeholder="เช่น tenant2_line"
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#E89D25] bg-white text-slate-950 font-medium text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E89D25]/30"
+                            className="w-full px-4 py-3 rounded-xl border border-[#E89D25] bg-white text-slate-950 font-semibold text-base placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E89D25]/30"
                           />
                         </div>
                       </div>
@@ -2099,15 +2003,15 @@ export default function BookingPage() {
 
                 <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                    <label className="text-xs font-bold text-[#0B2545]">
+                    <label className="text-sm font-bold text-[#0B2545]">
                       🌏 ผู้เช่าเป็นคนไทย หรือ ต่างชาติ
                     </label>
-                    <span className="text-[11px] font-semibold text-slate-600">
+                    <span className="text-xs font-semibold text-slate-600">
                       {isForeignTenant ? 'ต้องแจ้งทำ TM30' : 'ไม่ต้องทำ TM30'}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -2115,10 +2019,10 @@ export default function BookingPage() {
                         setTm30HandlerNote('');
                         setTm30DocsRequired('');
                       }}
-                      className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      className={`py-3 px-3 rounded-xl text-sm font-bold border transition cursor-pointer ${
                         !isForeignTenant
                           ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                          : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                          : 'bg-white text-slate-900 border-slate-300 hover:bg-sky-50'
                       }`}
                     >
                       คนไทย
@@ -2127,10 +2031,10 @@ export default function BookingPage() {
                     <button
                       type="button"
                       onClick={() => setTenantNationality('foreigner')}
-                      className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      className={`py-3 px-3 rounded-xl text-sm font-bold border transition cursor-pointer ${
                         isForeignTenant
                           ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
-                          : 'bg-white text-slate-800 border-slate-300 hover:bg-amber-50'
+                          : 'bg-white text-slate-900 border-slate-300 hover:bg-amber-50'
                       }`}
                     >
                       ชาวต่างชาติ (ต้องทำ TM30)
@@ -2139,15 +2043,15 @@ export default function BookingPage() {
 
                   {isForeignTenant && (
                     <div className="pt-2 space-y-3 border-t border-amber-300/80">
-                      <div className="p-3 rounded-xl bg-amber-50 border border-[#E89D25] text-xs text-slate-900 font-semibold">
+                      <div className="p-3.5 rounded-xl bg-amber-50 border border-[#E89D25] text-sm text-slate-900 font-semibold">
                         ⚠️ ผู้เช่าเป็นชาวต่างชาติ — เคสนี้ต้องทำ <strong>TM30</strong> กรุณาแจ้งแอดมินว่าใครเป็นผู้ทำ TM30
                       </div>
 
                       <div>
-                        <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                        <label className="block text-sm font-bold text-slate-900 mb-1.5">
                           ผู้ทำ TM30 <span className="text-rose-600">*</span>
                         </label>
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-3 gap-2.5">
                           {TM30_HANDLERS.map((handler) => {
                             const active = tm30Handler === handler;
                             return (
@@ -2155,10 +2059,10 @@ export default function BookingPage() {
                                 key={handler}
                                 type="button"
                                 onClick={() => setTm30Handler(handler)}
-                                className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                className={`py-2.5 px-3 rounded-xl text-sm font-bold border transition cursor-pointer ${
                                   active
                                     ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                                    : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                                    : 'bg-white text-slate-900 border-slate-300 hover:bg-sky-50'
                                 }`}
                               >
                                 {handler}
@@ -2199,17 +2103,17 @@ export default function BookingPage() {
 
                 <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-[#0B2545]">
+                    <label className="text-sm font-bold text-[#0B2545]">
                       📞 บุคคลอ้างอิง
                     </label>
-                    <span className="text-[11px] font-semibold text-slate-500">
+                    <span className="text-xs font-semibold text-slate-500">
                       แยกช่องชื่อ สถานะ และเบอร์โทร
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         ชื่อบุคคลอ้างอิง
                       </label>
                       <input
@@ -2222,7 +2126,7 @@ export default function BookingPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         สถานะ / ความสัมพันธ์
                       </label>
                       <input
@@ -2235,7 +2139,7 @@ export default function BookingPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         เบอร์โทรบุคคลอ้างอิง
                       </label>
                       <input
@@ -2251,17 +2155,17 @@ export default function BookingPage() {
 
                 <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-[#0B2545]">
+                    <label className="text-sm font-bold text-[#0B2545]">
                       🏦 บัญชีรับค่าเช่า
                     </label>
-                    <span className="text-[11px] font-semibold text-slate-500">
+                    <span className="text-xs font-semibold text-slate-500">
                       เลือกธนาคารและระบุเลขที่บัญชี
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         ชื่อธนาคาร
                       </label>
                       <select
@@ -2279,7 +2183,7 @@ export default function BookingPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         เลขที่บัญชีธนาคาร
                       </label>
                       <input
@@ -2292,7 +2196,7 @@ export default function BookingPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
                         ชื่อบัญชี
                       </label>
                       <input
@@ -2306,17 +2210,18 @@ export default function BookingPage() {
                   </div>
                 </div>
 
+                {/* หมวดการลงนาม (ปรับใหม่ 3 ตัวเลือกชัดเจน) */}
                 <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
-                    <label className="text-xs font-bold text-[#0B2545]">
+                    <label className="text-sm font-bold text-[#0B2545]">
                       ✍️ การลงนาม (มีผลต่อการสั่งปริ้น)
                     </label>
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-slate-900 border border-[#E89D25] w-fit">
+                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-slate-950 border border-[#E89D25] w-fit">
                       การปริ้น: {selectedSigningMeta.printNote}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     {SIGNING_MODES.map((mode) => {
                       const active = signingMode === mode.value;
                       return (
@@ -2324,19 +2229,19 @@ export default function BookingPage() {
                           key={mode.value}
                           type="button"
                           onClick={() => setSigningMode(mode.value)}
-                          className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                          className={`p-3 rounded-xl border text-left transition cursor-pointer ${
                             active
-                              ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                              : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                              ? 'bg-[#0B2545] text-white border-[#0B2545] shadow-xs'
+                              : 'bg-white text-slate-900 border-slate-300 hover:bg-sky-50'
                           }`}
                         >
-                          <div className="text-xs font-bold">{mode.label}</div>
+                          <div className="text-sm font-bold">{mode.label}</div>
                           <div
-                            className={`text-[11px] mt-0.5 ${
-                              active ? 'text-sky-200' : 'text-slate-600'
+                            className={`text-xs mt-0.5 ${
+                              active ? 'text-[#F5B041] font-semibold' : 'text-slate-600'
                             }`}
                           >
-                            {mode.printNote}
+                            ({mode.printNote})
                           </div>
                         </button>
                       );
@@ -2344,21 +2249,21 @@ export default function BookingPage() {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    <label className="block text-xs font-bold text-slate-800 mb-1">
                       รายละเอียดการเซ็น / การสั่งปริ้นเพิ่มเติม (ถ้ามี)
                     </label>
                     <input
                       type="text"
                       value={signingPrintDetail}
                       onChange={(e) => setSigningPrintDetail(e.target.value)}
-                      placeholder="เช่น ผู้เช่าคนที่ 1 เซ็นสด ปริ้น 2 ชุด / ผู้เช่าคนที่ 2 เซ็นออนไลน์ ไม่ต้องปริ้นเพิ่ม..."
+                      placeholder="เช่น ผู้เช่าเซ็นสด เจ้าของเซ็นออนไลน์..."
                       className={INPUT_CLASS}
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                  <label className="block text-sm font-bold text-slate-900 mb-1.5">
                     หมายเหตุถึงแอดมินฝ่ายออกสัญญา (เผื่อมีรายละเอียดเพิ่มเติมอยากแจ้ง)
                   </label>
                   <textarea
@@ -2376,14 +2281,14 @@ export default function BookingPage() {
             <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
                 <div>
-                  <h2 className="text-base font-bold text-[#0B2545]">
+                  <h2 className="text-lg font-extrabold text-[#0B2545]">
                     {!hasContractAdminStep
                       ? '2. นัดวันและลงคิวเวลาภาคสนาม (B-HUB Slot)'
                       : needsFieldOfficer
                       ? '3. นัดวันทำสัญญาและลงคิวเวลา (B-HUB Slot)'
                       : '3. วันที่ส่งเรื่องต่อสัญญา & ยืนยันลงคิว'}
                   </h2>
-                  <p className="text-xs text-slate-600 mt-0.5">
+                  <p className="text-sm text-slate-600 mt-0.5">
                     {!hasContractAdminStep
                       ? 'ส่งคิวเข้ากระดานให้เจ้าหน้าที่ BHub ภาคสนามกดรับงานโดยตรง (ไม่ผ่านฝ่ายออกสัญญา)'
                       : needsFieldOfficer
@@ -2393,8 +2298,8 @@ export default function BookingPage() {
                 </div>
 
                 {needsFieldOfficer && (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/50 w-fit">
-                    <span className="w-2 h-2 rounded-full bg-[#2596BE]" />
+                  <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/50 w-fit">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#2596BE]" />
                     เจ้าหน้าที่ BHub ว่างรอบนี้ {matchingAvailabilities.length} คน
                   </span>
                 )}
@@ -2402,7 +2307,7 @@ export default function BookingPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                  <label className="block text-sm font-bold text-slate-900 mb-1.5">
                     {needsFieldOfficer ? 'วันที่นัดหมาย' : 'วันที่กำหนดออกสัญญา'}{' '}
                     <span className="text-rose-600">*</span>
                   </label>
@@ -2416,7 +2321,7 @@ export default function BookingPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                  <label className="block text-sm font-bold text-slate-900 mb-1.5">
                     เซลล์ผู้ลงคิว (AG) <span className="text-rose-600">*</span>
                   </label>
                   <input
@@ -2424,22 +2329,22 @@ export default function BookingPage() {
                     required
                     value={agentName}
                     onChange={(e) => setAgentName(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#2596BE]/50 bg-sky-50/70 text-[#0B2545] text-sm font-bold focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25"
+                    className="w-full px-4 py-3 rounded-xl border border-[#2596BE]/50 bg-sky-50/70 text-[#0B2545] text-base font-extrabold focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25"
                   />
                 </div>
               </div>
 
               {hasContractAdminStep && (
-                <div className="p-3.5 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2">
+                <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-[#0B2545]">
+                    <label className="text-sm font-bold text-[#0B2545]">
                       🤝 วันทำสัญญาพบใครบ้าง
                     </label>
-                    <span className="text-[11px] font-bold text-[#0B2545]">
+                    <span className="text-xs font-bold text-[#0B2545]">
                       {meetingParties}
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     {MEETING_PARTIES_OPTIONS.map((party) => {
                       const active = meetingParties === party;
                       return (
@@ -2447,10 +2352,10 @@ export default function BookingPage() {
                           key={party}
                           type="button"
                           onClick={() => setMeetingParties(party)}
-                          className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          className={`py-2.5 px-3 rounded-xl text-sm font-bold border transition cursor-pointer ${
                             active
                               ? 'bg-[#0B2545] text-white border-[#0B2545] shadow-xs'
-                              : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                              : 'bg-white text-slate-900 border-slate-300 hover:bg-sky-50'
                           }`}
                         >
                           {party}
@@ -2464,7 +2369,7 @@ export default function BookingPage() {
               {needsFieldOfficer && (
                 <>
                   <div>
-                    <label className="block text-xs font-bold text-slate-800 mb-2">
+                    <label className="block text-sm font-bold text-slate-900 mb-2">
                       เลือกรอบเวลาภาคสนาม (B-HUB Slot) <span className="text-rose-600">*</span>
                     </label>
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
@@ -2478,17 +2383,17 @@ export default function BookingPage() {
                             className={`p-3 rounded-xl border text-left transition cursor-pointer ${
                               isSelected
                                 ? 'bg-[#0B2545] border-[#0B2545] text-white shadow-sm'
-                                : 'bg-white border-slate-300 text-slate-800 hover:border-[#2596BE] hover:bg-sky-50/50'
+                                : 'bg-white border-slate-300 text-slate-900 hover:border-[#2596BE] hover:bg-sky-50/50'
                             }`}
                           >
                             <div
-                              className={`text-[11px] font-semibold ${
+                              className={`text-xs font-semibold ${
                                 isSelected ? 'text-[#F5B041]' : 'text-slate-500'
                               }`}
                             >
                               {slot.label}
                             </div>
-                            <div className="text-xs sm:text-sm font-bold mt-0.5">
+                            <div className="text-sm font-extrabold mt-0.5">
                               {slot.time}
                             </div>
                           </button>
@@ -2497,13 +2402,13 @@ export default function BookingPage() {
                     </div>
                   </div>
 
-                  <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2">
-                    <div className="text-xs font-bold text-[#0B2545]">
+                  <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2.5">
+                    <div className="text-sm font-bold text-[#0B2545]">
                       รายชื่อเจ้าหน้าที่ BHub ที่ว่าง ({formattedThaiDate || '-'} • รอบ {selectedSlot}):
                     </div>
 
                     {matchingAvailabilities.length === 0 ? (
-                      <div className="text-xs text-slate-600">
+                      <div className="text-sm text-slate-600">
                         ยังไม่มีเจ้าหน้าที่ BHub ลงวันว่างตรงกับวันที่และรอบเวลานี้ (สามารถลงคิวไว้ก่อนได้ค่ะ)
                       </div>
                     ) : (
@@ -2519,7 +2424,7 @@ export default function BookingPage() {
                           return (
                             <span
                               key={item.id}
-                              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${badgeColorClass}`}
+                              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold border ${badgeColorClass}`}
                             >
                               • {officer} ({slotText}) • โซน: {zoneText}
                             </span>
@@ -2532,7 +2437,7 @@ export default function BookingPage() {
               )}
 
               <div>
-                <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                <label className="block text-sm font-bold text-slate-900 mb-1.5">
                   หมายเหตุเพิ่มเติม (ถ้ามี)
                 </label>
                 <textarea
@@ -2547,7 +2452,7 @@ export default function BookingPage() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full py-3.5 rounded-xl bg-[#0B2545] hover:bg-[#133866] text-white border-b-2 border-[#E89D25] text-sm font-bold tracking-wide shadow-sm transition disabled:opacity-50 cursor-pointer"
+                className="w-full py-4 rounded-xl bg-[#0B2545] hover:bg-[#133866] text-white border-b-2 border-[#E89D25] text-base font-extrabold tracking-wide shadow-sm transition disabled:opacity-50 cursor-pointer"
               >
                 {submitting
                   ? 'กำลังบันทึกและส่งคิวงาน...'
@@ -2571,7 +2476,7 @@ export default function BookingPage() {
             <h3 className="text-lg font-bold text-[#0B2545]">
               ลงคิวและส่งงานเรียบร้อยแล้ว!
             </h3>
-            <p className="text-xs text-slate-700 leading-relaxed">
+            <p className="text-sm text-slate-700 leading-relaxed">
               โครงการ <span className="font-bold text-[#0B2545]">{resolvedProjectNameEn}</span> ห้อง{' '}
               <span className="font-bold text-[#0B2545]">{roomNo}</span>
               <br />
@@ -2598,14 +2503,14 @@ export default function BookingPage() {
               <button
                 type="button"
                 onClick={handleBackToDashboard}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-[#0B2545] hover:bg-[#133866] text-white text-xs font-bold transition cursor-pointer"
+                className="flex-1 py-2.5 px-4 rounded-xl bg-[#0B2545] hover:bg-[#133866] text-white text-sm font-bold transition cursor-pointer"
               >
                 กลับหน้า Dashboard ของฉัน
               </button>
               <button
                 type="button"
                 onClick={resetBookingForm}
-                className="py-2.5 px-4 rounded-xl border border-[#E89D25] bg-amber-50 hover:bg-amber-100 text-[#0B2545] text-xs font-bold transition cursor-pointer"
+                className="py-2.5 px-4 rounded-xl border border-[#E89D25] bg-amber-50 hover:bg-amber-100 text-[#0B2545] text-sm font-bold transition cursor-pointer"
               >
                 ลงคิวเพิ่มอีกเคส
               </button>
