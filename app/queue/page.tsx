@@ -121,14 +121,37 @@ function extractFieldFromNotes(notes: string, label: string): string | null {
   return match ? match[1].trim() : null;
 }
 
+function categorizeDetailItem(label: string): 'contract' | 'finance' | 'parties' {
+  if (
+    label.includes('ค่าเช่า') ||
+    label.includes('ส่วนกลาง') ||
+    label.includes('ที่จอดรถ') ||
+    label.includes('เงินจอง') ||
+    label.includes('ชำระเงิน') ||
+    label.includes('บัญชี') ||
+    label.includes('ธนาคาร')
+  ) {
+    return 'finance';
+  }
+  if (
+    label.includes('เจ้าของ') ||
+    label.includes('ผู้เช่า') ||
+    label.includes('สัญชาติ') ||
+    label.includes('TM30') ||
+    label.includes('อ้างอิง') ||
+    label.includes('ผู้พักอาศัย')
+  ) {
+    return 'parties';
+  }
+  return 'contract';
+}
+
 function parseStructuredDetails(task: Task) {
   const notes = task.notes || '';
   const combined = `${notes}\n${task.appt_notes || ''}`.trim();
 
-  // ดึงหัวข้อโครงการและห้อง
   const headerLine = notes.split('•')[0]?.trim() || '';
 
-  // ดึง PC / FO
   const parenMatch = combined.match(/\(PC:\s*([^|)]+)\s*\|\s*FO:\s*([^)]+)\)/i);
   const notePc = (parenMatch ? parenMatch[1].trim() : '') || extractFieldFromNotes(combined, 'AG(PC)') || '';
   const noteFo = (parenMatch ? parenMatch[2].trim() : '') || extractFieldFromNotes(combined, 'AG(FO)') || '';
@@ -139,9 +162,8 @@ function parseStructuredDetails(task: Task) {
   const pc = dbPc || (notePc && notePc !== 'ไม่มี' ? notePc : null);
   const fo = dbFo || (noteFo && noteFo !== 'ไม่มี' ? noteFo : null);
 
-  // ดึงข้อมูลสัญญาแบบแยกบรรทัดอ่านง่าย
   const contractBlockMatch = combined.match(/\[ข้อมูลออกสัญญาจาก AG:\s*([^\]]+)\]/i);
-  const detailItems: Array<{ label: string; value: string }> = [];
+  const detailItems: Array<{ label: string; value: string; category: 'contract' | 'finance' | 'parties' }> = [];
 
   if (contractBlockMatch) {
     const rawParts = contractBlockMatch[1].split('|').map((s) => s.trim()).filter(Boolean);
@@ -150,17 +172,23 @@ function parseStructuredDetails(task: Task) {
       if (colonIdx > -1) {
         const key = part.slice(0, colonIdx).trim();
         const val = part.slice(colonIdx + 1).trim();
-        // ข้ามฟิลด์ที่แยกโชว์เป็น Badge เด่นแล้ว
         if (!['ลิงก์ใบจอง', 'ไฟล์ตรวจห้อง', 'เลขพัสดุไปรษณีย์'].includes(key)) {
-          detailItems.push({ label: key, value: val });
+          detailItems.push({
+            label: key,
+            value: val,
+            category: categorizeDetailItem(key),
+          });
         }
       } else {
-        detailItems.push({ label: 'เงื่อนไข', value: part });
+        detailItems.push({
+          label: 'เงื่อนไขเพิ่มเติม',
+          value: part,
+          category: categorizeDetailItem(part),
+        });
       }
     });
   }
 
-  // ตรวจสอบสัญชาติ / TM30
   const nationalityFromNotes = extractFieldFromNotes(combined, 'สัญชาติผู้เช่า') || '';
   const tm30FromNotes = extractFieldFromNotes(combined, 'TM30') || '';
   const tm30HandlerFromNotes = extractFieldFromNotes(combined, 'ผู้ทำ TM30') || '';
@@ -171,7 +199,6 @@ function parseStructuredDetails(task: Task) {
     nationalityFromNotes.includes('ต่างชาติ') ||
     tm30FromNotes.includes('ต้องทำ TM30');
 
-  // ลิงก์ไฟล์ต่างๆ
   const bookingSlipUrl =
     (task.booking_slip_url || '').trim() ||
     extractFieldFromNotes(combined, 'ลิงก์ใบจอง') ||
@@ -216,12 +243,17 @@ function parseStructuredDetails(task: Task) {
     combined.includes('ต่อสัญญาเช่ารายปี') || combined.includes('ต่อสัญญาเช่า');
   const contractKindLabel = isRenewal ? 'ต่อสัญญาเช่ารายปี' : 'ทำสัญญาเช่าใหม่';
 
-  // หมายเหตุเพิ่มเติมของ AG ที่อยู่นอกวงเล็บ
   const extraFreeNotes = combined
     .replace(/\[[^\]]+\]/g, '')
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line && !line.includes('ทำสัญญาเช่าใหม่') && !line.includes('ต่อสัญญาเช่ารายปี') && !line.startsWith('AG:'))
+    .filter(
+      (line) =>
+        line &&
+        !line.includes('ทำสัญญาเช่าใหม่') &&
+        !line.includes('ต่อสัญญาเช่ารายปี') &&
+        !line.startsWith('AG:')
+    )
     .join(' • ');
 
   return {
@@ -261,6 +293,9 @@ export default function QueuePage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // หน้าต่างดูรายละเอียดเต็มจอ (Full-Screen Detail Viewer)
+  const [inspectTask, setInspectTask] = useState<Task | null>(null);
 
   // ฟอร์มสร้างคิวงานออกสัญญาใหม่
   const [showCreateForm, setShowCreateForm] = useState<boolean>(false);
@@ -371,6 +406,10 @@ export default function QueuePage() {
       });
 
       setAllTasks(enrichedTasks);
+
+      setInspectTask((prev) =>
+        prev ? enrichedTasks.find((item) => item.id === prev.id) || null : null
+      );
     } catch (err: any) {
       showToast('error', err?.message || 'โหลดคิวงานไม่สำเร็จ');
     } finally {
@@ -626,7 +665,6 @@ export default function QueuePage() {
           .eq('id', docModalTask.appointment_id);
 
         if (apptErr) {
-          // Fallback กรณียังไม่ได้รัน SQL เพิ่มคอลัมน์ lease_contract_url
           await supabase
             .from('appointments')
             .update({ notes: updatedApptNotes })
@@ -727,6 +765,23 @@ export default function QueuePage() {
     }
   }
 
+  function handleCopyAllDetails(task: Task) {
+    const info = parseStructuredDetails(task);
+    const lines = [
+      `โครงการ/ห้อง: ${info.headerLine || '-'}`,
+      `ประเภทงาน: ${info.contractKindLabel} (${info.docIssuer || '-'})`,
+      `กำหนดนัด: ${formatDisplayDate(task.due_date)}`,
+      `AG (PC): ${info.pc || '-'} | AG (FO): ${info.fo || '-'} | ภาคสนาม: ${info.fieldOfficer || 'รอรับงาน'}`,
+      info.isForeigner ? `⚠️ ลูกค้าต่างชาติ: ต้องทำ TM30 (${info.tm30Handler || '-'})` : '',
+      ...info.detailItems.map((d) => `${d.label}: ${d.value}`),
+    ].filter(Boolean);
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(lines.join('\n'));
+      showToast('success', 'คัดลอกข้อมูลสัญญาทั้งหมดลงคลิปบอร์ดแล้ว');
+    }
+  }
+
   const handleLogout = async () => {
     await supabase.auth.signOut();
     router.replace('/login');
@@ -738,6 +793,11 @@ export default function QueuePage() {
     if (parts.length !== 3) return dateStr;
     return `${parts[2]}/${parts[1]}/${parts[0]}`;
   }
+
+  const inspectedInfo = useMemo(
+    () => (inspectTask ? parseStructuredDetails(inspectTask) : null),
+    [inspectTask]
+  );
 
   return (
     <div className="min-h-screen bg-[#F4F8FC] text-slate-900">
@@ -755,7 +815,7 @@ export default function QueuePage() {
 
       {/* Top Navigation */}
       <nav className="bg-[#0B2545] text-white border-b-4 border-[#E89D25] px-4 sm:px-6 py-4 shadow-xs">
-        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-xs font-bold text-[#F5B041]">
               BHub Connect • Bhub Contract (รับงาน • ออกสัญญา • แจ้งปัญหา AG • ส่งไฟล์ PDF สัญญา)
@@ -801,7 +861,8 @@ export default function QueuePage() {
         </div>
       </nav>
 
-      <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-5">
+      {/* ขยายความกว้างเป็น max-w-7xl เพื่อให้อ่านข้อมูลได้กว้างและไม่อึดอัด */}
+      <div className="max-w-7xl mx-auto p-4 sm:p-6 space-y-5">
         {/* แถบตัวกรองเดือน + ค้นหา */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div className="flex flex-wrap items-end gap-3">
@@ -836,7 +897,7 @@ export default function QueuePage() {
             )}
           </div>
 
-          <div className="w-full sm:w-80">
+          <div className="w-full sm:w-96">
             <label className="block text-xs sm:text-sm font-bold text-[#0B2545] mb-1">
               ค้นหาโครงการ / ห้อง / AG / ภาคสนาม
             </label>
@@ -979,7 +1040,7 @@ export default function QueuePage() {
           })}
         </div>
 
-        {/* Task List (ขยายขนาดตัวอักษร + เรียงบรรทัดอ่านง่าย + แถบเตือนต่างชาติเด่นชัด) */}
+        {/* Task List */}
         <div className="space-y-4">
           {loading ? (
             <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-base text-slate-600 font-medium">
@@ -1019,9 +1080,9 @@ export default function QueuePage() {
                     </div>
                   )}
 
-                  {/* ส่วนหัวการ์ด: โครงการ + ห้อง + ป้ายสถานะ + ปุ่มจัดการ */}
-                  <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 border-b border-slate-100 pb-4">
-                    <div className="space-y-2">
+                  {/* ส่วนหัวการ์ด: โครงการ + ห้อง + ปุ่มแว่นขยายเปิดเต็มหน้าจอ + ปุ่มจัดการ */}
+                  <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-4 border-b border-slate-100 pb-4">
+                    <div className="space-y-2.5 min-w-0">
                       <div className="flex flex-wrap items-center gap-2.5">
                         <select
                           value={task.priority}
@@ -1038,12 +1099,17 @@ export default function QueuePage() {
                           ))}
                         </select>
 
-                        <h3 className="text-lg sm:text-xl font-extrabold text-[#0B2545]">
+                        <button
+                          type="button"
+                          onClick={() => setInspectTask(task)}
+                          className="text-left text-lg sm:text-xl font-extrabold text-[#0B2545] hover:text-[#2596BE] transition cursor-pointer"
+                          title="คลิกเพื่อขยายดูข้อมูลเต็มหน้าจอ"
+                        >
                           {info.headerLine ||
                             (task.task_type === 'contract_sign'
                               ? info.contractKindLabel
                               : TASK_LABEL[task.task_type] || task.task_type)}
-                        </h3>
+                        </button>
 
                         <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-[#0B2545] border border-slate-200">
                           {info.contractKindLabel}
@@ -1056,8 +1122,8 @@ export default function QueuePage() {
                         )}
                       </div>
 
-                      {/* แถวผู้รับผิดชอบ 3 ฝ่าย (PC / FO / ภาคสนาม / ตำแหน่งสัญญา) */}
-                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {/* แถวผู้รับผิดชอบ 3 ฝ่าย */}
+                      <div className="flex flex-wrap items-center gap-2">
                         {info.pc ? (
                           <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs sm:text-sm font-extrabold bg-[#E89D25] text-[#0B2545] border border-[#C88212]">
                             👑 AG (PC): {info.pc}
@@ -1107,7 +1173,7 @@ export default function QueuePage() {
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs sm:text-sm">
+                      <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
                         <span className="px-3 py-1 rounded-lg bg-indigo-50 text-indigo-950 border border-indigo-200 font-bold">
                           📦 สถานะเอกสาร: {info.docHolder || 'อยู่กับธุรการ (รอจัดทำ)'}
                         </span>
@@ -1117,8 +1183,17 @@ export default function QueuePage() {
                       </div>
                     </div>
 
-                    {/* ปุ่มจัดการฝั่งขวา */}
+                    {/* ปุ่มจัดการฝั่งขวา รวมปุ่มแว่นขยายเปิดเต็มหน้าจอ */}
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setInspectTask(task)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-amber-100 hover:bg-amber-200 text-[#0B2545] border border-[#E89D25] rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer shadow-2xs"
+                      >
+                        <span>🔍</span>
+                        <span>ขยายดูเต็มจอ</span>
+                      </button>
+
                       <button
                         type="button"
                         disabled={isBusy}
@@ -1178,7 +1253,7 @@ export default function QueuePage() {
                     </div>
                   )}
 
-                  {/* แถบปุ่มเปิดไฟล์สำคัญ (ใบจองจาก AG / PDF สัญญาเช่า / ใบตรวจห้อง) */}
+                  {/* แถบปุ่มเปิดไฟล์สำคัญ */}
                   {(info.bookingSlipUrl || info.leaseContractUrl || info.inspectionUrl) && (
                     <div className="flex flex-wrap items-center gap-2.5 p-3 rounded-xl bg-sky-50/70 border border-[#2596BE]/30">
                       <span className="text-xs sm:text-sm font-extrabold text-[#0B2545]">
@@ -1220,22 +1295,31 @@ export default function QueuePage() {
                     </div>
                   )}
 
-                  {/* ตารางรายละเอียดข้อมูลสัญญา แบบเรียงบรรทัดชัดเจน ตัวหนังสือใหญ่ขึ้น (text-sm) */}
+                  {/* ตารางรายละเอียดข้อมูลสัญญา แบบ 2 คอลัมน์ ตัวหนังสือใหญ่และเรียงบรรทัดเรียบร้อย */}
                   {info.detailItems.length > 0 && (
                     <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                      <div className="text-xs font-extrabold text-[#0B2545] uppercase tracking-wide mb-2.5">
-                        📋 รายละเอียดข้อมูลออกสัญญา
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="text-xs sm:text-sm font-extrabold text-[#0B2545]">
+                          📋 รายละเอียดข้อมูลออกสัญญา
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setInspectTask(task)}
+                          className="text-xs font-bold text-[#2596BE] hover:underline cursor-pointer"
+                        >
+                          🔍 เปิดอ่านเต็มหน้าจอ →
+                        </button>
                       </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2.5 text-sm">
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-2.5 text-sm sm:text-[15px]">
                         {info.detailItems.map((item, idx) => (
                           <div
                             key={idx}
-                            className="flex flex-col sm:flex-row sm:items-baseline gap-1 border-b border-slate-200/70 pb-1.5"
+                            className="flex flex-col sm:flex-row sm:items-baseline gap-1 border-b border-slate-200/80 pb-2"
                           >
-                            <span className="font-bold text-slate-600 shrink-0 min-w-[140px]">
+                            <span className="font-bold text-slate-600 shrink-0 sm:min-w-[165px]">
                               • {item.label}:
                             </span>
-                            <span className="font-semibold text-slate-950 break-words">
+                            <span className="font-semibold text-slate-950 break-words leading-relaxed">
                               {item.value}
                             </span>
                           </div>
@@ -1246,7 +1330,7 @@ export default function QueuePage() {
 
                   {/* หมายเหตุเพิ่มเติม (ถ้ามี) */}
                   {info.extraFreeNotes && (
-                    <div className="text-sm text-slate-700 bg-amber-50/50 border border-amber-200/70 rounded-xl p-3">
+                    <div className="text-sm text-slate-800 bg-amber-50/60 border border-amber-200 rounded-xl p-3.5">
                       <span className="font-bold text-[#0B2545]">📝 หมายเหตุเพิ่มเติม: </span>
                       <span>{info.extraFreeNotes}</span>
                     </div>
@@ -1257,6 +1341,252 @@ export default function QueuePage() {
           )}
         </div>
       </div>
+
+      {/* =====================================================================
+          หน้าต่างอ่านรายละเอียดเต็มหน้าจอ (Full-Screen Detail View เมื่อกด 🔍)
+         ===================================================================== */}
+      {inspectTask && inspectedInfo && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs overflow-y-auto p-3 sm:p-6">
+          <div className="max-w-5xl mx-auto bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-2">
+            {/* Header ของหน้าต่างเต็มจอ */}
+            <div className="bg-[#0B2545] text-white px-6 py-5 border-b-4 border-[#E89D25] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-xs font-bold text-[#F5B041]">
+                  🔍 รายละเอียดข้อมูลออกสัญญาฉบับเต็ม • {inspectedInfo.contractKindLabel}
+                </div>
+                <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight">
+                  {inspectedInfo.headerLine || 'รายละเอียดคิวงานออกสัญญา'}
+                </h2>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleCopyAllDetails(inspectTask)}
+                  className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-bold border border-white/20 transition cursor-pointer"
+                >
+                  📋 คัดลอกข้อมูลทั้งหมด
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInspectTask(null)}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold transition cursor-pointer"
+                >
+                  ✕ ปิดหน้าต่าง
+                </button>
+              </div>
+            </div>
+
+            {/* แถบเตือนต่างชาติขนาดใหญ่ในหน้าต่างเต็มจอ */}
+            {inspectedInfo.isForeigner && (
+              <div className="bg-gradient-to-r from-amber-500 to-orange-600 text-white px-6 py-3.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 text-base sm:text-lg font-extrabold">
+                  <span className="text-2xl">🌏</span>
+                  <span>เคสลูกค้าชาวต่างชาติ — ต้องดำเนินการแจ้ง TM30!</span>
+                </div>
+                <span className="px-3.5 py-1 rounded-xl bg-white text-slate-950 text-sm font-extrabold">
+                  ผู้รับผิดชอบทำ TM30: {inspectedInfo.tm30Handler || 'ตรวจสอบด้านล่าง'}
+                </span>
+              </div>
+            )}
+
+            {/* เนื้อหาหลัก แยกเป็น 4 หมวดหมู่ชัดเจน ตัวอักษรใหญ่ (text-base) */}
+            <div className="p-6 sm:p-8 space-y-6 bg-[#F8FAFD]">
+              {/* หมวด 1: สรุปผู้รับผิดชอบ & สถานะงาน */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-2xs">
+                <h3 className="text-base font-extrabold text-[#0B2545] border-b border-slate-100 pb-2">
+                  1. ผู้รับผิดชอบและสถานะการดำเนินงาน
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-sm sm:text-base">
+                  <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+                    <div className="text-xs font-bold text-slate-500">👑 AG (PC ผู้หา Lead)</div>
+                    <div className="font-extrabold text-[#0B2545] mt-0.5">
+                      {inspectedInfo.pc || 'ไม่ระบุ'}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-sky-50/70 border border-sky-200">
+                    <div className="text-xs font-bold text-slate-500">🚶 AG (FO ผู้พาเยี่ยมชม)</div>
+                    <div className="font-extrabold text-[#0B2545] mt-0.5">
+                      {inspectedInfo.fo || 'ไม่ระบุ'}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-sky-50/70 border border-sky-200">
+                    <div className="text-xs font-bold text-slate-500">🛠️ เจ้าหน้าที่ภาคสนาม</div>
+                    <div className="font-extrabold text-[#0B2545] mt-0.5">
+                      {inspectedInfo.isNoFieldNeeded
+                        ? 'ไม่ลงภาคสนาม'
+                        : inspectedInfo.fieldOfficer || 'รอรับงาน'}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-xs font-bold text-slate-500">📅 กำหนดนัดทำสัญญา</div>
+                    <div className="font-extrabold text-slate-900 mt-0.5">
+                      {formatDisplayDate(inspectTask.due_date)}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                    <div className="text-xs font-bold text-slate-500">📍 ตำแหน่งสัญญาฉบับจริง</div>
+                    <div className="font-extrabold text-emerald-950 mt-0.5">
+                      {inspectedInfo.contractLocation || 'ยังไม่ระบุ'}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200">
+                    <div className="text-xs font-bold text-slate-500">📦 สถานะเอกสารปัจจุบัน</div>
+                    <div className="font-extrabold text-indigo-950 mt-0.5">
+                      {inspectedInfo.docHolder || 'อยู่กับธุรการ (รอจัดทำ)'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* หมวด 2: เงื่อนไขสัญญา & การลงนาม */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-2xs">
+                <h3 className="text-base font-extrabold text-[#0B2545] border-b border-slate-100 pb-2">
+                  2. เงื่อนไขสัญญาและการลงนาม
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3 text-base">
+                  {inspectedInfo.detailItems
+                    .filter((item) => item.category === 'contract')
+                    .map((item, idx) => (
+                      <div key={idx} className="border-b border-slate-100 pb-2">
+                        <div className="text-xs font-bold text-slate-500">{item.label}</div>
+                        <div className="font-bold text-slate-950 mt-0.5">{item.value}</div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+
+              {/* หมวด 3: อัตราค่าเช่า เงินจอง และบัญชีรับค่าเช่า */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-2xs">
+                <h3 className="text-base font-extrabold text-[#0B2545] border-b border-slate-100 pb-2">
+                  3. อัตราค่าเช่า การชำระเงิน และบัญชีรับค่าเช่า
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3 text-base">
+                  {inspectedInfo.detailItems
+                    .filter((item) => item.category === 'finance')
+                    .map((item, idx) => (
+                      <div key={idx} className="border-b border-slate-100 pb-2">
+                        <div className="text-xs font-bold text-slate-500">{item.label}</div>
+                        <div className="font-bold text-slate-950 mt-0.5">{item.value}</div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+
+              {/* หมวด 4: ข้อมูลคู่สัญญา (เจ้าของห้อง / ผู้เช่า / บุคคลอ้างอิง) */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-2xs">
+                <h3 className="text-base font-extrabold text-[#0B2545] border-b border-slate-100 pb-2">
+                  4. ข้อมูลเจ้าของห้อง ผู้เช่า และบุคคลอ้างอิง
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3 text-base">
+                  {inspectedInfo.detailItems
+                    .filter((item) => item.category === 'parties')
+                    .map((item, idx) => (
+                      <div key={idx} className="border-b border-slate-100 pb-2">
+                        <div className="text-xs font-bold text-slate-500">{item.label}</div>
+                        <div className="font-bold text-slate-950 mt-0.5">{item.value}</div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+
+              {/* หมวด 5: ลิงก์ไฟล์เอกสารทั้งหมด & หมายเหตุ */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-2xs">
+                <h3 className="text-base font-extrabold text-[#0B2545] border-b border-slate-100 pb-2">
+                  5. ไฟล์เอกสารที่แนบในเคส &amp; หมายเหตุเพิ่มเติม
+                </h3>
+                <div className="flex flex-wrap gap-3">
+                  {inspectedInfo.bookingSlipUrl ? (
+                    <a
+                      href={inspectedInfo.bookingSlipUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-sm font-bold"
+                    >
+                      🧾 เปิดดูใบจอง (จาก AG) ↗
+                    </a>
+                  ) : (
+                    <span className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-500 text-xs sm:text-sm font-semibold">
+                      ยังไม่มีลิงก์ใบจอง
+                    </span>
+                  )}
+
+                  {inspectedInfo.leaseContractUrl ? (
+                    <a
+                      href={inspectedInfo.leaseContractUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white text-sm font-bold"
+                    >
+                      📑 เปิดไฟล์ PDF สัญญาเช่า ↗
+                    </a>
+                  ) : (
+                    <span className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-500 text-xs sm:text-sm font-semibold">
+                      ยังไม่มีลิงก์ PDF สัญญาเช่า
+                    </span>
+                  )}
+
+                  {inspectedInfo.inspectionUrl && (
+                    <a
+                      href={inspectedInfo.inspectionUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border border-emerald-300 text-sm font-bold"
+                    >
+                      🏠 เปิดดูใบตรวจรับห้อง ↗
+                    </a>
+                  )}
+                </div>
+
+                {inspectedInfo.extraFreeNotes && (
+                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-sm sm:text-base text-slate-900">
+                    <span className="font-bold text-[#0B2545]">📝 หมายเหตุเพิ่มเติม: </span>
+                    <span>{inspectedInfo.extraFreeNotes}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* แถบปุ่มสั่งการด้านล่างของหน้าต่างเต็มจอ */}
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => openIssueModal(inspectTask)}
+                  className="px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-xl text-sm font-bold cursor-pointer"
+                >
+                  ⚠️ แจ้งปัญหา AG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openDocModal(inspectTask)}
+                  className="px-4 py-2.5 bg-white hover:bg-sky-50 text-[#0B2545] border border-[#2596BE] rounded-xl text-sm font-bold cursor-pointer"
+                >
+                  📎 แนบ PDF สัญญา / พัสดุ
+                </button>
+                {(inspectTask.status === 'queued' || inspectTask.status === 'assigned') && (
+                  <button
+                    type="button"
+                    disabled={busyId === inspectTask.id}
+                    onClick={() => handleUpdateStatus(inspectTask, 'in_progress')}
+                    className="px-5 py-2.5 bg-[#2596BE] hover:bg-[#1E7FA2] text-white rounded-xl text-sm font-bold cursor-pointer"
+                  >
+                    ✓ กดรับงานนี้
+                  </button>
+                )}
+                {inspectTask.status === 'in_progress' && (
+                  <button
+                    type="button"
+                    disabled={busyId === inspectTask.id}
+                    onClick={() => handleUpdateStatus(inspectTask, 'completed')}
+                    className="px-5 py-2.5 bg-[#0B2545] hover:bg-[#143968] text-white border-b-2 border-[#E89D25] rounded-xl text-sm font-bold cursor-pointer"
+                  >
+                    🎉 ปิดงานออกสัญญาเสร็จสิ้น
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* โมดอลแจ้งปัญหา (ติดอะไร) กลับไปหา AG */}
       {issueModalTask && (
