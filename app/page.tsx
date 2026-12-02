@@ -125,6 +125,9 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [todayStr, setTodayStr] = useState('');
 
+  // โหมดปลดล็อกแก้ไขแยกตามแถว (ป้องกันแอดมินเผลอเปลี่ยนสถานะโดยไม่ตั้งใจ)
+  const [unlockedRowIds, setUnlockedRowIds] = useState<Record<string, boolean>>({});
+
   // ตัวกรองข้อมูล
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -147,6 +150,13 @@ export default function DashboardPage() {
     const dd = String(now.getDate()).padStart(2, '0');
     setTodayStr(`${yyyy}-${mm}-${dd}`);
   }, []);
+
+  function toggleRowLock(rowId: string) {
+    setUnlockedRowIds((prev) => ({
+      ...prev,
+      [rowId]: !prev[rowId],
+    }));
+  }
 
   async function sendLineNotify(message: string, to?: string | null) {
     try {
@@ -304,11 +314,6 @@ export default function DashboardPage() {
       setLoading(false);
     }
   }
-
-  const canAcceptAdminTask = useMemo(() => {
-    const r = normalizeSystemRole(currentUser?.role);
-    return CONTRACT_ADMIN_ROLES.has(r);
-  }, [currentUser]);
 
   const canViewExecReports = useMemo(() => {
     const r = normalizeSystemRole(currentUser?.role);
@@ -765,7 +770,7 @@ export default function DashboardPage() {
           <nav className="mt-5 space-y-4 text-xs sm:text-sm">
             <div className="space-y-1">
               <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-sky-300/75">
-                1. ภาพรวม &amp; ลงคิว
+1. ภาพรวม &amp; ลงคิว
               </div>
               <Link
                 href="/"
@@ -792,7 +797,7 @@ export default function DashboardPage() {
 
             <div className="space-y-1 pt-2 border-t border-white/10">
               <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-sky-300/75">
-                2. นัดหมาย &amp; เจ้าหน้าที่ BHub
+2. นัดหมาย &amp; เจ้าหน้าที่ BHub
               </div>
               <Link
                 href="/calendar"
@@ -819,7 +824,7 @@ export default function DashboardPage() {
 
             <div className="space-y-1 pt-2 border-t border-white/10">
               <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-sky-300/75">
-                3. ธุรการ &amp; รายงานฝ่ายบริหาร
+3. ธุรการ &amp; รายงานฝ่ายบริหาร
               </div>
               <Link
                 href="/queue"
@@ -853,7 +858,7 @@ export default function DashboardPage() {
 
             <div className="space-y-1 pt-2 border-t border-white/10">
               <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-sky-300/75">
-                4. ตั้งค่าระบบ
+4. ตั้งค่าระบบ
               </div>
               <Link
                 href="/users"
@@ -901,6 +906,9 @@ export default function DashboardPage() {
             <h2 className="text-xl sm:text-2xl font-extrabold text-[#0B2545]">
               ภาพรวมคิวทำสัญญา &amp; สถานะการรับงาน
             </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              โหมดรับทราบข้อมูล (Read-only) เป็นค่าเริ่มต้น — กด &ldquo;ปลดล็อกแก้ไข&rdquo; เฉพาะแถวที่มีการแจ้งขอให้ช่วยแก้ไขเปลี่ยนแปลง
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -1032,9 +1040,11 @@ export default function DashboardPage() {
                 ) : (
                   filteredAppointments.map((item) => {
                     const isCancelled = item.status === 'ยกเลิก';
+                    const isUnlocked = Boolean(unlockedRowIds[item.id]) && !isCancelled;
                     const isAccepted = Boolean(item.field_officer) && !isCancelled;
                     const assignedAdmin = getAssignedAdminName(item);
                     const isAdminAccepted = Boolean(assignedAdmin) && !isCancelled;
+                    const docStatusValue = item.doc_status || 'รอตรวจสอบเอกสาร';
                     const trackingVal =
                       item.tracking_number || extractTrackingFromNotes(item.notes);
                     const inspectionVal =
@@ -1046,6 +1056,8 @@ export default function DashboardPage() {
                         className={
                           isCancelled
                             ? 'bg-rose-50/50 text-slate-400'
+                            : isUnlocked
+                            ? 'bg-amber-50/40 transition'
                             : 'hover:bg-sky-50/40 transition'
                         }
                       >
@@ -1108,67 +1120,65 @@ export default function DashboardPage() {
                           )}
                         </td>
 
-                        {/* ธุรการ */}
+                        {/* ธุรการ (Read-only ตามค่าเริ่มต้น / แก้ไขเมื่อปลดล็อกแถว) */}
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           <div className="flex flex-col gap-1.5">
-                            <select
-                              disabled={isCancelled}
-                              value={assignedAdmin}
-                              onChange={(e) => handleAssignAdmin(item.id, e.target.value)}
-                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 bg-white disabled:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
-                            >
-                              <option value="">-- รอธุรการรับงาน --</option>
-                              {adminStaff.map((adm) => (
-                                <option key={adm.id} value={adm.name}>
-                                  {adm.name} {adm.line_user_id ? '🟢' : ''}
-                                </option>
-                              ))}
-                            </select>
+                            {isUnlocked ? (
+                              <select
+                                disabled={isCancelled}
+                                value={assignedAdmin}
+                                onChange={(e) => handleAssignAdmin(item.id, e.target.value)}
+                                className="px-2.5 py-1.5 rounded-lg border border-amber-400 text-xs font-medium text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                              >
+                                <option value="">-- รอธุรการรับงาน --</option>
+                                {adminStaff.map((adm) => (
+                                  <option key={adm.id} value={adm.name}>
+                                    {adm.name} {adm.line_user_id ? '🟢' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="text-xs font-bold text-slate-800">
+                                {assignedAdmin || 'รอธุรการรับงาน'}
+                              </span>
+                            )}
 
                             {!isCancelled && (
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={`inline-flex items-center w-fit px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                                    isAdminAccepted
-                                      ? 'bg-sky-50 text-[#0B2545] border border-[#2596BE]/40'
-                                      : 'bg-[#E89D25]/15 text-[#9A5B00] border border-[#E89D25]/40'
-                                  }`}
-                                >
-                                  {isAdminAccepted ? '✅ รับงานแล้ว' : '⏳ รอรับงาน'}
-                                </span>
-
-                                {!isAdminAccepted && canAcceptAdminTask && currentUser?.name && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleAssignAdmin(item.id, currentUser.name)
-                                    }
-                                    className="px-2 py-0.5 rounded-md bg-[#0B2545] hover:bg-[#143968] text-white text-[10px] font-bold transition cursor-pointer"
-                                  >
-                                    รับงาน
-                                  </button>
-                                )}
-                              </div>
+                              <span
+                                className={`inline-flex items-center w-fit px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                  isAdminAccepted
+                                    ? 'bg-sky-50 text-[#0B2545] border border-[#2596BE]/40'
+                                    : 'bg-[#E89D25]/15 text-[#9A5B00] border border-[#E89D25]/40'
+                                }`}
+                              >
+                                {isAdminAccepted ? '✅ รับงานแล้ว' : '⏳ รอรับงาน'}
+                              </span>
                             )}
                           </div>
                         </td>
 
-                        {/* เจ้าหน้าที่ BHub ภาคสนาม */}
+                        {/* เจ้าหน้าที่ BHub ภาคสนาม (Read-only ตามค่าเริ่มต้น / แก้ไขเมื่อปลดล็อกแถว) */}
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           <div className="flex flex-col gap-1.5">
-                            <select
-                              disabled={isCancelled}
-                              value={item.field_officer || ''}
-                              onChange={(e) => handleAssignOfficer(item.id, e.target.value)}
-                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 bg-white disabled:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
-                            >
-                              <option value="">-- รอภาคสนามรับงาน --</option>
-                              {officers.map((off) => (
-                                <option key={off.id} value={off.name}>
-                                  {off.name} {off.line_user_id ? '🟢' : ''}
-                                </option>
-                              ))}
-                            </select>
+                            {isUnlocked ? (
+                              <select
+                                disabled={isCancelled}
+                                value={item.field_officer || ''}
+                                onChange={(e) => handleAssignOfficer(item.id, e.target.value)}
+                                className="px-2.5 py-1.5 rounded-lg border border-amber-400 text-xs font-medium text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                              >
+                                <option value="">-- รอภาคสนามรับงาน --</option>
+                                {officers.map((off) => (
+                                  <option key={off.id} value={off.name}>
+                                    {off.name} {off.line_user_id ? '🟢' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="text-xs font-bold text-slate-800">
+                                {item.field_officer || 'รอภาคสนามรับงาน'}
+                              </span>
+                            )}
 
                             {!isCancelled && (
                               <span
@@ -1186,30 +1196,55 @@ export default function DashboardPage() {
                           </div>
                         </td>
 
+                        {/* สถานะเอกสาร (Read-only ตามค่าเริ่มต้น / แก้ไขเมื่อปลดล็อกแถว) */}
                         <td className="py-3.5 px-4 whitespace-nowrap">
-                          <select
-                            disabled={isCancelled}
-                            value={item.doc_status || 'รอตรวจสอบเอกสาร'}
-                            onChange={(e) => handleUpdateDocStatus(item.id, e.target.value)}
-                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 bg-white disabled:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
-                          >
-                            <option value="รอแอดมินยืนยันรับงาน">รอแอดมินยืนยันรับงาน</option>
-                            <option value="รับงานแล้ว / กำลังออกสัญญา">
-                              รับงานแล้ว / กำลังออกสัญญา
-                            </option>
-                            <option value="รอตรวจสอบเอกสาร">รอตรวจสอบเอกสาร</option>
-                            <option value="เอกสารครบพร้อมทำสัญญา">เอกสารครบพร้อมทำสัญญา</option>
-                            <option value="ทำสัญญาเรียบร้อย">ทำสัญญาเรียบร้อย</option>
-                            <option value="ต้องแก้ไขเอกสาร">ต้องแก้ไขเอกสาร</option>
-                          </select>
+                          {isUnlocked ? (
+                            <select
+                              disabled={isCancelled}
+                              value={docStatusValue}
+                              onChange={(e) => handleUpdateDocStatus(item.id, e.target.value)}
+                              className="px-2.5 py-1.5 rounded-lg border border-amber-400 text-xs font-medium text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                            >
+                              <option value="รอแอดมินยืนยันรับงาน">รอแอดมินยืนยันรับงาน</option>
+                              <option value="รับงานแล้ว / กำลังออกสัญญา">
+                                รับงานแล้ว / กำลังออกสัญญา
+                              </option>
+                              <option value="รอตรวจสอบเอกสาร">รอตรวจสอบเอกสาร</option>
+                              <option value="เอกสารครบพร้อมทำสัญญา">เอกสารครบพร้อมทำสัญญา</option>
+                              <option value="ทำสัญญาเรียบร้อย">ทำสัญญาเรียบร้อย</option>
+                              <option value="ต้องแก้ไขเอกสาร">ต้องแก้ไขเอกสาร</option>
+                            </select>
+                          ) : (
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 text-xs font-semibold border border-slate-200">
+                              {docStatusValue}
+                            </span>
+                          )}
                         </td>
+
+                        {/* ปุ่มปลดล็อกแก้ไขเฉพาะแถว + แก้ไข / เลื่อนนัด */}
                         <td className="py-3.5 px-4 whitespace-nowrap text-right">
-                          <button
-                            onClick={() => openEditModal(item)}
-                            className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-sky-50 text-xs font-bold text-[#0B2545] transition cursor-pointer"
-                          >
-                            แก้ไข / เลื่อนนัด
-                          </button>
+                          <div className="inline-flex flex-col sm:flex-row items-end sm:items-center justify-end gap-1.5">
+                            {!isCancelled && (
+                              <button
+                                type="button"
+                                onClick={() => toggleRowLock(item.id)}
+                                className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold transition cursor-pointer ${
+                                  isUnlocked
+                                    ? 'border-amber-500 bg-amber-100 text-amber-950 hover:bg-amber-200'
+                                    : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                {isUnlocked ? '🔒 ล็อกกลับ' : '🔓 ปลดล็อกแก้ไข'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(item)}
+                              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-sky-50 text-xs font-bold text-[#0B2545] transition cursor-pointer"
+                            >
+                              แก้ไข / เลื่อนนัด
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
