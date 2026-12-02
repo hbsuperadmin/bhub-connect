@@ -15,6 +15,8 @@ interface Task {
   due_date: string | null;
   created_at: string;
   completed_at?: string | null;
+  ag_pc?: string | null;
+  ag_fo?: string | null;
 }
 
 const ADMIN_DASHBOARD_ROLES = new Set([
@@ -118,16 +120,19 @@ function formatThaiMonthLabel(monthIso: string): string {
 
 function extractFieldFromNotes(notes: string, label: string): string | null {
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const regex = new RegExp(`${escaped}:\\s*([^|•\\]]+)`, 'i');
+  const regex = new RegExp(`${escaped}:\\s*([^|•\\]\\)]+)`, 'i');
   const match = notes.match(regex);
   return match ? match[1].trim() : null;
 }
 
-function parseTaskOwnerInfo(notes?: string | null) {
+function parseTaskOwnerInfo(task: Task) {
+  const notes = task.notes;
   if (!notes) {
+    const dbPc = task.ag_pc && task.ag_pc !== 'ไม่มี' ? task.ag_pc.trim() : null;
+    const dbFo = task.ag_fo && task.ag_fo !== 'ไม่มี' ? task.ag_fo.trim() : null;
     return {
-      pc: null,
-      fo: null,
+      pc: dbPc,
+      fo: dbFo,
       bookedBy: null,
       tracking: null,
       inspectionUrl: null,
@@ -141,13 +146,28 @@ function parseTaskOwnerInfo(notes?: string | null) {
     };
   }
 
-  const rawPc = extractFieldFromNotes(notes, 'AG(PC)') || '';
-  const rawFo = extractFieldFromNotes(notes, 'AG(FO)') || '';
+  const parenMatch = notes.match(/\(PC:\s*([^|)]+)\s*\|\s*FO:\s*([^)]+)\)/i);
+  const notePc =
+    (parenMatch ? parenMatch[1].trim() : '') ||
+    extractFieldFromNotes(notes, 'AG(PC)') ||
+    extractFieldFromNotes(notes, 'PC') ||
+    '';
+  const noteFo =
+    (parenMatch ? parenMatch[2].trim() : '') ||
+    extractFieldFromNotes(notes, 'AG(FO)') ||
+    extractFieldFromNotes(notes, 'FO') ||
+    '';
   const bookedMatch = notes.match(/AG:\s*([^|(•\]]+)/i);
   const rawBooked = bookedMatch ? bookedMatch[1].trim() : '';
 
-  const pc = rawPc && rawPc !== 'ไม่มี' ? rawPc : null;
-  const fo = rawFo && rawFo !== 'ไม่มี' ? rawFo : null;
+  const dbPc = task.ag_pc && task.ag_pc !== 'ไม่มี' ? task.ag_pc.trim() : '';
+  const dbFo = task.ag_fo && task.ag_fo !== 'ไม่มี' ? task.ag_fo.trim() : '';
+
+  const resolvedPc = dbPc || (notePc && notePc !== 'ไม่มี' ? notePc : '');
+  const resolvedFo = dbFo || (noteFo && noteFo !== 'ไม่มี' ? noteFo : '');
+
+  const pc = resolvedPc || null;
+  const fo = resolvedFo || null;
   const bookedBy = rawBooked || null;
 
   const tracking = extractFieldFromNotes(notes, 'เลขพัสดุไปรษณีย์');
@@ -265,13 +285,40 @@ export default function QueuePage() {
   const fetchAllTasks = useCallback(async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
+      const { data: tasksData, error } = await supabase
         .from('task_queue')
         .select('*')
         .order('created_at', { ascending: true });
 
       if (error) throw error;
-      setAllTasks(data || []);
+
+      const rawTasks: Task[] = tasksData || [];
+      const apptIds = Array.from(
+        new Set(rawTasks.map((t) => t.appointment_id).filter(Boolean))
+      ) as string[];
+
+      let apptMap: Record<string, { ag_pc?: string | null; ag_fo?: string | null }> = {};
+      if (apptIds.length > 0) {
+        const { data: apptsData } = await supabase
+          .from('appointments')
+          .select('id, ag_pc, ag_fo')
+          .in('id', apptIds);
+
+        (apptsData || []).forEach((a: any) => {
+          apptMap[a.id] = { ag_pc: a.ag_pc, ag_fo: a.ag_fo };
+        });
+      }
+
+      const enrichedTasks = rawTasks.map((t) => {
+        const linked = t.appointment_id ? apptMap[t.appointment_id] : undefined;
+        return {
+          ...t,
+          ag_pc: linked?.ag_pc ?? t.ag_pc ?? null,
+          ag_fo: linked?.ag_fo ?? t.ag_fo ?? null,
+        };
+      });
+
+      setAllTasks(enrichedTasks);
     } catch (err: any) {
       showToast('error', err?.message || 'โหลดคิวงานไม่สำเร็จ');
     } finally {
@@ -319,7 +366,14 @@ export default function QueuePage() {
         if (!q) return true;
         const noteText = (t.notes || '').toLowerCase();
         const typeText = (TASK_LABEL[t.task_type] || t.task_type).toLowerCase();
-        return noteText.includes(q) || typeText.includes(q);
+        const pcText = (t.ag_pc || '').toLowerCase();
+        const foText = (t.ag_fo || '').toLowerCase();
+        return (
+          noteText.includes(q) ||
+          typeText.includes(q) ||
+          pcText.includes(q) ||
+          foText.includes(q)
+        );
       })
       .sort((a, b) => {
         const wa = PRIORITY_WEIGHT[a.priority] ?? 99;
@@ -444,7 +498,7 @@ export default function QueuePage() {
   };
 
   function openDocModal(task: Task) {
-    const info = parseTaskOwnerInfo(task.notes);
+    const info = parseTaskOwnerInfo(task);
     setDocModalTask(task);
     setDocHolderInput(info.docHolder || DOC_HOLDER_OPTIONS[0]);
     setTrackingInput(info.tracking || '');
@@ -521,7 +575,7 @@ export default function QueuePage() {
   }
 
   function openIssueModal(task: Task) {
-    const info = parseTaskOwnerInfo(task.notes);
+    const info = parseTaskOwnerInfo(task);
     setIssueModalTask(task);
     setIssueReasonInput(info.issueNote || '');
   }
@@ -796,7 +850,7 @@ export default function QueuePage() {
                 value={newNotes}
                 onChange={(e) => setNewNotes(e.target.value)}
                 placeholder="เช่น โครงการ ยู ดีไลท์ รัตนาธิเบศร์ ห้อง 1205 รอเตรียมสัญญาเช่า"
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-950 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-950 text-xs sm:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
               />
             </div>
 
@@ -858,13 +912,13 @@ export default function QueuePage() {
             </div>
           ) : displayedTasks.length === 0 ? (
             <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-              ไม่มีงานในคิวสถานะ "{STATUS_LABEL[filter]}"{' '}
+              ไม่มีงานในคิวสถานะ &quot;{STATUS_LABEL[filter]}&quot;{' '}
               {selectedMonth ? `ประจำเดือน ${formatThaiMonthLabel(selectedMonth)}` : ''}
             </div>
           ) : (
             displayedTasks.map((task) => {
               const isBusy = busyId === task.id;
-              const ownerInfo = parseTaskOwnerInfo(task.notes);
+              const ownerInfo = parseTaskOwnerInfo(task);
 
               return (
                 <div
@@ -1074,7 +1128,7 @@ export default function QueuePage() {
                 value={issueReasonInput}
                 onChange={(e) => setIssueReasonInput(e.target.value)}
                 placeholder="เช่น ขาดสำเนาบัตรประชาชนเจ้าของห้อง / เลขที่บัญชีรับค่าเช่าไม่ตรงชื่อเจ้าของ / รอหน้าพาสปอร์ตผู้เช่า..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-950 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-500"
               />
             </div>
 
@@ -1149,7 +1203,7 @@ export default function QueuePage() {
                 value={trackingInput}
                 onChange={(e) => setTrackingInput(e.target.value)}
                 placeholder="เช่น EMS EF123456789TH"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-950 text-sm font-semibold placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
               />
             </div>
 
@@ -1162,7 +1216,7 @@ export default function QueuePage() {
                 value={docNoteInput}
                 onChange={(e) => setDocNoteInput(e.target.value)}
                 placeholder="เช่น ปริ้นวางไว้ที่สาขารัชวิภาแล้ว / ส่ง EMS ให้เจ้าของเรียบร้อย"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-950 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
               />
             </div>
 
