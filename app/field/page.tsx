@@ -21,6 +21,7 @@ interface Appointment {
   status?: string;
   notes?: string;
   inspection_file_url?: string | null;
+  lease_contract_url?: string | null;
   contract_location?: string | null;
   need_postal_delivery?: boolean | null;
   postal_recipient_note?: string | null;
@@ -135,6 +136,12 @@ function requiresContractAdmin(caseType?: string): boolean {
 function extractInspectionFromNotes(rawNotes?: string | null): string {
   if (!rawNotes) return '';
   const match = rawNotes.match(/ไฟล์ตรวจห้อง:\s*([^\]|\n]+)/);
+  return match ? match[1].trim() : '';
+}
+
+function extractLeaseContractUrlFromNotes(rawNotes?: string | null): string {
+  if (!rawNotes) return '';
+  const match = rawNotes.match(/ไฟล์สัญญาเช่า:\s*([^\]|\n]+)/);
   return match ? match[1].trim() : '';
 }
 
@@ -579,7 +586,6 @@ export default function FieldOfficerDashboardPage() {
     }
   }
 
-  // เคสที่ต้องผ่านฝ่ายออกสัญญา และธุรการยังไม่ได้รับงาน -> ภาคสนามห้ามปิดจ๊อบ "ทำสัญญาเรียบร้อย" เอง
   function canFieldCloseCaseDirectly(job: Appointment): boolean {
     if (!requiresContractAdmin(job.case_type)) {
       return true;
@@ -660,7 +666,6 @@ export default function FieldOfficerDashboardPage() {
         .eq('id', job.id);
 
       if (error) {
-        // Fallback กรณีบางคอลัมน์ยังไม่ถูกสร้างในตาราง appointments
         const fallback = await supabase
           .from('appointments')
           .update({
@@ -1130,6 +1135,9 @@ export default function FieldOfficerDashboardPage() {
                   ? DOC_STATUS_OPTIONS_FULL
                   : DOC_STATUS_OPTIONS_LIMITED;
 
+                const leaseContractUrl =
+                  job.lease_contract_url || extractLeaseContractUrlFromNotes(job.notes);
+
                 return (
                   <div
                     key={job.id}
@@ -1171,6 +1179,24 @@ export default function FieldOfficerDashboardPage() {
                             👑 AG(PC ผู้หา Lead):{' '}
                             <strong>{job.ag_pc || 'ไม่มี'}</strong> • 🚶 AG(FO ผู้พาเยี่ยมชม):{' '}
                             <strong>{job.ag_fo || 'ไม่มี'}</strong>
+                          </div>
+                        )}
+                        {leaseContractUrl && (
+                          <div className="pt-1">
+                            {leaseContractUrl.startsWith('http') ? (
+                              <a
+                                href={leaseContractUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white text-xs font-bold shadow-2xs transition"
+                              >
+                                📑 เปิดไฟล์ PDF สัญญาเช่า ↗
+                              </a>
+                            ) : (
+                              <span className="text-xs text-slate-700 font-semibold">
+                                📑 ไฟล์สัญญาเช่า: {leaseContractUrl}
+                              </span>
+                            )}
                           </div>
                         )}
                         {job.notes && (
