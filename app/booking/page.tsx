@@ -12,6 +12,32 @@ const TIME_SLOTS = [
   { id: 'รอบค่ำ 5', label: 'รอบค่ำ 5', time: '17:30 - 19:00' },
 ];
 
+const MEETING_PARTIES_OPTIONS = [
+  'ผู้เช่า+เจ้าของ',
+  'ผู้เช่า+ตัวแทนเจ้าของ',
+  'ผู้เช่าคนเดียว',
+  'ยังไม่แน่ใจ',
+] as const;
+
+const OFFICER_COLOR_PALETTE = [
+  'bg-sky-100 text-sky-900 border-sky-300',
+  'bg-emerald-100 text-emerald-900 border-emerald-300',
+  'bg-violet-100 text-violet-900 border-violet-300',
+  'bg-amber-100 text-amber-950 border-amber-300',
+  'bg-rose-100 text-rose-900 border-rose-300',
+  'bg-teal-100 text-teal-900 border-teal-300',
+  'bg-indigo-100 text-indigo-900 border-indigo-300',
+  'bg-fuchsia-100 text-fuchsia-900 border-fuchsia-300',
+] as const;
+
+function getOfficerBadgeColor(nameKey: string): string {
+  let hash = 0;
+  for (let i = 0; i < nameKey.length; i++) {
+    hash = (hash * 31 + nameKey.charCodeAt(i)) >>> 0;
+  }
+  return OFFICER_COLOR_PALETTE[hash % OFFICER_COLOR_PALETTE.length];
+}
+
 const CASE_TYPES = [
   'ทำสัญญาเช่าใหม่ (ออกสัญญา + นัดหน้างาน)',
   'ต่อสัญญาเช่ารายปี (ออกสัญญาต่ออายุ)',
@@ -141,6 +167,7 @@ type SigningModeValue = (typeof SIGNING_MODES)[number]['value'];
 type Tm30Handler = (typeof TM30_HANDLERS)[number];
 type CommonFeeMode = 'included' | 'excluded';
 type ParkingFeeMode = 'included' | 'excluded';
+type MeetingPartyOption = (typeof MEETING_PARTIES_OPTIONS)[number];
 
 const INPUT_CLASS =
   'w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-950 font-medium text-sm placeholder:text-slate-400 placeholder:font-normal focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25 transition';
@@ -320,9 +347,11 @@ export default function BookingPage() {
   const [agFoMode, setAgFoMode] = useState<CoAgentMode>('none');
   const [agFoCustom, setAgFoCustom] = useState<string>('');
 
-  // วันนัดหมาย & รอบเวลา
+  // วันนัดหมาย & รอบเวลา & ผู้เข้าร่วมพบวันทำสัญญา
   const [date, setDate] = useState<string>('');
   const [selectedSlot, setSelectedSlot] = useState<string>('09:00 - 10:30');
+  const [meetingParties, setMeetingParties] =
+    useState<MeetingPartyOption>('ผู้เช่า+เจ้าของ');
   const [notes, setNotes] = useState<string>('');
 
   // ข้อมูลสัญญา & เอกสาร
@@ -800,6 +829,7 @@ export default function BookingPage() {
         `วันที่นัดทำสัญญา: ${formatThaiDateFromIso(contractSigningAppointmentDate)}`
       );
     }
+    lines.push(`วันทำสัญญาพบ: ${meetingParties}`);
     if (contractType.trim()) lines.push(`ประเภทสัญญา: ${contractType.trim()}`);
     if (isRenewalCase) {
       lines.push(
@@ -865,6 +895,7 @@ export default function BookingPage() {
     setContractSigningAppointmentDate(today);
     setHasCustomSigningDate(false);
     setSelectedSlot('09:00 - 10:30');
+    setMeetingParties('ผู้เช่า+เจ้าของ');
     setNotes('');
     setDocumentIssuer('B-Tenancy');
     setContractStartDate('');
@@ -939,8 +970,8 @@ export default function BookingPage() {
       const tagText = !hasContractAdminStep
         ? `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | เฉพาะภาคสนาม (ไม่มีงานธุรการ) | ส่งงาน: เจ้าหน้าที่ BHub ภาคสนาม]`
         : needsFieldOfficer
-        ? `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญา & เจ้าหน้าที่ BHub | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`
-        : `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญาอย่างเดียว (ไม่ลงภาคสนาม) | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`;
+        ? `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญา & เจ้าหน้าที่ BHub | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`
+        : `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญาอย่างเดียว (ไม่ลงภาคสนาม) | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`;
 
       const summaryBlock = buildContractSummaryBlock();
       const combinedNotes = [tagText, summaryBlock, notes.trim()]
@@ -988,7 +1019,6 @@ export default function BookingPage() {
         .single();
 
       if (firstInsert.error) {
-        // Fallback กรณีฐานข้อมูลยังไม่มีคอลัมน์ booking_slip_url
         const fallbackInsert = await supabase
           .from('appointments')
           .insert([basePayload])
@@ -1000,12 +1030,12 @@ export default function BookingPage() {
         createdAppt = firstInsert.data;
       }
 
-      // สร้างคิวงานธุรการ (task_queue) เฉพาะ 2 ประเภท: ทำสัญญาเช่าใหม่ และ ต่อสัญญาเช่ารายปี
       if (hasContractAdminStep) {
         const queueNotes = [
           `${resolvedProjectNameEn} ห้อง ${roomNo.trim()}`,
           isRenewalCase ? 'ต่อสัญญาเช่ารายปี' : 'ทำสัญญาเช่าใหม่',
           needsFieldOfficer ? `รอบ ${selectedSlot}` : 'ไม่ลงภาคสนาม',
+          `พบ: ${meetingParties}`,
           `AG: ${agentName.trim() || 'Agent'} (PC: ${resolvedAgPc} | FO: ${resolvedAgFo})`,
           summaryBlock,
         ]
@@ -1041,6 +1071,7 @@ export default function BookingPage() {
           body: JSON.stringify({
             type: !hasContractAdminStep ? 'NEW_FIELD_ONLY_BOOKING' : 'NEW_BOOKING_DISPATCH',
             targets,
+            meeting_parties: hasContractAdminStep ? meetingParties : null,
             contract_admin_status: hasContractAdminStep ? 'รอแอดมินยืนยันรับงาน' : null,
             bhub_field_status: needsFieldOfficer ? 'รอรับงาน' : 'ไม่ลงภาคสนาม',
             contract_signing_appointment_date: hasContractAdminStep
@@ -2398,6 +2429,38 @@ export default function BookingPage() {
                 </div>
               </div>
 
+              {hasContractAdminStep && (
+                <div className="p-3.5 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-[#0B2545]">
+                      🤝 วันทำสัญญาพบใครบ้าง
+                    </label>
+                    <span className="text-[11px] font-bold text-[#0B2545]">
+                      {meetingParties}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {MEETING_PARTIES_OPTIONS.map((party) => {
+                      const active = meetingParties === party;
+                      return (
+                        <button
+                          key={party}
+                          type="button"
+                          onClick={() => setMeetingParties(party)}
+                          className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                            active
+                              ? 'bg-[#0B2545] text-white border-[#0B2545] shadow-xs'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-sky-50'
+                          }`}
+                        >
+                          {party}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {needsFieldOfficer && (
                 <>
                   <div>
@@ -2452,10 +2515,11 @@ export default function BookingPage() {
                             item.preferred_zone || item.zone || item.zones || 'ทุกโซน';
                           const slotText =
                             item.shift_period || item.time_slot || 'ทั้งวัน';
+                          const badgeColorClass = getOfficerBadgeColor(officer.trim());
                           return (
                             <span
                               key={item.id}
-                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/50"
+                              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${badgeColorClass}`}
                             >
                               • {officer} ({slotText}) • โซน: {zoneText}
                             </span>
@@ -2513,6 +2577,7 @@ export default function BookingPage() {
               <br />
               วันที่ {formattedThaiDate}
               {needsFieldOfficer ? ` เวลา ${selectedSlot}` : ''}
+              {hasContractAdminStep ? ` • พบ: ${meetingParties}` : ''}
               <br />
               {!hasContractAdminStep ? (
                 <>
