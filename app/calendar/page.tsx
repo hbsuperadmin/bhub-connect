@@ -30,6 +30,8 @@ interface Appointment {
   document_location?: string | null;
   pickup_point?: string | null;
   doc_location?: string | null;
+  lat?: number | null;
+  lng?: number | null;
 }
 
 interface OfficerAvailability {
@@ -38,6 +40,28 @@ interface OfficerAvailability {
   available_date: string;
   shift_type?: string | null;
   zone?: string | null;
+}
+
+interface ScheduleSlotCandidate {
+  id?: string;
+  date: string;
+  startMinutes: number;
+  endMinutes: number;
+  project_name?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+}
+
+interface OfficerDayEvaluation {
+  allowed: boolean;
+  reasonType:
+    | 'available'
+    | 'same_project'
+    | 'within_5km'
+    | 'overlap'
+    | 'too_close_or_far';
+  badgeText: string;
+  distanceKm: number | null;
 }
 
 const THAI_MONTHS = [
@@ -76,7 +100,225 @@ const ROLE_LABELS: Record<string, string> = {
   agent: 'Agent',
 };
 
-function extractNoteTag(rawNotes: string | null | undefined, labels: string[]): string {
+function parseTimeToMinutes(
+  rawTime?: string | null,
+  fallbackDurationMins = 90
+): { startMinutes: number; endMinutes: number } | null {
+  if (!rawTime) return null;
+  const trimmed = rawTime.trim();
+
+  const rangeMatch = trimmed.match(
+    /(\d{1,2}):(\d{2})\s*[-–~ถึง]+\s*(\d{1,2}):(\d{2})/
+  );
+  if (rangeMatch) {
+    const startMinutes = Number(rangeMatch[1]) * 60 + Number(rangeMatch[2]);
+    const endMinutes = Number(rangeMatch[3]) * 60 + Number(rangeMatch[4]);
+    return {
+      startMinutes,
+      endMinutes:
+        endMinutes > startMinutes
+          ? endMinutes
+          : startMinutes + fallbackDurationMins,
+    };
+  }
+
+  const singleMatch = trimmed.match(/(\d{1,2}):(\d{2})/);
+  if (singleMatch) {
+    const startMinutes = Number(singleMatch[1]) * 60 + Number(singleMatch[2]);
+    return {
+      startMinutes,
+      endMinutes: startMinutes + fallbackDurationMins,
+    };
+  }
+
+  return null;
+}
+
+function calculateDistanceKm(
+  lat1?: number | null,
+  lng1?: number | null,
+  lat2?: number | null,
+  lng2?: number | null
+): number | null {
+  if (
+    typeof lat1 !== 'number' ||
+    typeof lng1 !== 'number' ||
+    typeof lat2 !== 'number' ||
+    typeof lng2 !== 'number' ||
+    Number.isNaN(lat1) ||
+    Number.isNaN(lng1) ||
+    Number.isNaN(lat2) ||
+    Number.isNaN(lng2)
+  ) {
+    return null;
+  }
+
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const earthRadiusKm = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Number((earthRadiusKm * c).toFixed(2));
+}
+
+function normalizeProjectName(name?: string | null): string {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function appointmentToCandidate(item: Appointment): ScheduleSlotCandidate | null {
+  const timeRange = parseTimeToMinutes(item.time_slot || item.time);
+  if (!timeRange) return null;
+  return {
+    id: item.id,
+    date: item.date,
+    startMinutes: timeRange.startMinutes,
+    endMinutes: timeRange.endMinutes,
+    project_name: item.project_name,
+    lat: item.lat,
+    lng: item.lng,
+  };
+}
+
+function evaluateOfficerForDay(
+  officerName: string,
+  dayAppointments: Appointment[]
+): OfficerDayEvaluation {
+  const targetNormalized = normalizeProjectName(cleanFieldOfficerName(officerName));
+  const bookedSlots: ScheduleSlotCandidate[] = [];
+  const targetSlots: ScheduleSlotCandidate[] = [];
+
+  for (const appt of dayAppointments) {
+    if (appt.status === 'cancelled' || appt.doc_status === 'ยกเลิก') continue;
+    const candidate = appointmentToCandidate(appt);
+    if (!candidate) continue;
+
+    const assignedNorm = normalizeProjectName(
+      cleanFieldOfficerName(appt.field_officer)
+    );
+    if (assignedNorm && assignedNorm === targetNormalized) {
+      bookedSlots.push(candidate);
+    } else {
+      targetSlots.push(candidate);
+    }
+  }
+
+  if (bookedSlots.length === 0) {
+    return {
+      allowed: true,
+      reasonType: 'available',
+      badgeText: 'ว่าง',
+      distanceKm: null,
+    };
+  }
+
+  const primaryTarget = targetSlots[0];
+  if (!primaryTarget) {
+    return {
+      allowed: false,
+      reasonType: 'overlap',
+      badgeText: `มีคิวแล้ว ${bookedSlots.length} งาน`,
+      distanceKm: null,
+    };
+  }
+
+  let exceptionType: 'same_project' | 'within_5km' | null = null;
+  let nearestDistanceKm: number | null = null;
+
+  for (const booked of bookedSlots) {
+    const isOverlapping =
+      primaryTarget.startMinutes < booked.endMinutes &&
+      primaryTarget.endMinutes > booked.startMinutes;
+
+    if (isOverlapping) {
+      return {
+        allowed: false,
+        reasonType: 'overlap',
+        badgeText: 'คิวชน',
+        distanceKm: null,
+      };
+    }
+
+    const gapMins = Math.max(
+      primaryTarget.startMinutes - booked.endMinutes,
+      booked.startMinutes - primaryTarget.endMinutes
+    );
+
+    const projA = normalizeProjectName(primaryTarget.project_name);
+    const projB = normalizeProjectName(booked.project_name);
+    const isSameProject = Boolean(projA && projB && projA === projB);
+
+    const distKm = calculateDistanceKm(
+      primaryTarget.lat,
+      primaryTarget.lng,
+      booked.lat,
+      booked.lng
+    );
+    if (distKm !== null) {
+      nearestDistanceKm =
+        nearestDistanceKm === null ? distKm : Math.min(nearestDistanceKm, distKm);
+    }
+
+    if (isSameProject && gapMins >= 60) {
+      exceptionType = exceptionType || 'same_project';
+      continue;
+    }
+
+    if (distKm !== null && distKm <= 5 && gapMins >= 75) {
+      exceptionType = exceptionType || 'within_5km';
+      continue;
+    }
+
+    if (gapMins < 120) {
+      return {
+        allowed: false,
+        reasonType: 'too_close_or_far',
+        badgeText: 'เวลาใกล้คิวเดิม',
+        distanceKm: distKm,
+      };
+    }
+  }
+
+  if (exceptionType === 'same_project') {
+    return {
+      allowed: true,
+      reasonType: 'same_project',
+      badgeText: 'คอนโดเดียวกัน',
+      distanceKm: nearestDistanceKm ?? 0,
+    };
+  }
+
+  if (exceptionType === 'within_5km') {
+    return {
+      allowed: true,
+      reasonType: 'within_5km',
+      badgeText: `≤ 5 กม. (${nearestDistanceKm} กม.)`,
+      distanceKm: nearestDistanceKm,
+    };
+  }
+
+  return {
+    allowed: true,
+    reasonType: 'available',
+    badgeText: 'ว่างรับเพิ่มได้',
+    distanceKm: nearestDistanceKm,
+  };
+}
+
+function extractNoteTag(
+  rawNotes: string | null | undefined,
+  labels: string[]
+): string {
   if (!rawNotes) return '';
   for (const label of labels) {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -93,7 +335,9 @@ function cleanFieldOfficerName(rawOfficer?: string | null): string {
   const base = String(rawOfficer || '').trim();
   if (!base) return 'รอภาคสนามรับงาน';
   const stripped = base
-    .split(/\s+(?:รับเอกสารที่|จุดรับเอกสาร|สถานที่รับเอกสาร|จุดรับ|จุดปริ้นสัญญา)/i)[0]
+    .split(
+      /\s+(?:รับเอกสารที่|จุดรับเอกสาร|สถานที่รับเอกสาร|จุดรับ|จุดปริ้นสัญญา)/i
+    )[0]
     .trim();
   return stripped || base;
 }
@@ -200,7 +444,9 @@ function buildSummaryCardData(item: Appointment, todayIso: string) {
   const roomDisplay = roomParts.join(' ') || '-';
 
   const meetingFromNote = extractNoteTag(notes, ['พบ']);
-  const partyPair = [item.tenant_name, item.owner_name].filter(Boolean).join(' + ');
+  const partyPair = [item.tenant_name, item.owner_name]
+    .filter(Boolean)
+    .join(' + ');
   const lesseeLessorDisplay = meetingFromNote || partyPair || '-';
 
   const pickupLocationText = getFieldReportedPickupLocation(item);
@@ -385,7 +631,8 @@ export default function CalendarPage() {
   const firstDayOfMonth = new Date(currentYear, currentMonth, 1).getDay();
   const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
 
-  const calendarCells: Array<{ day: number | null; dateStr: string | null }> = [];
+  const calendarCells: Array<{ day: number | null; dateStr: string | null }> =
+    [];
   for (let i = 0; i < firstDayOfMonth; i++) {
     calendarCells.push({ day: null, dateStr: null });
   }
@@ -397,7 +644,10 @@ export default function CalendarPage() {
     calendarCells.push({ day: d, dateStr });
   }
 
-  const monthPrefix = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
+  const monthPrefix = `${currentYear}-${String(currentMonth + 1).padStart(
+    2,
+    '0'
+  )}`;
   const monthlyAppointments = appointments.filter(
     (a) => a.date && a.date.startsWith(monthPrefix) && a.status !== 'cancelled'
   );
@@ -853,7 +1103,7 @@ export default function CalendarPage() {
               </div>
 
               <div className="p-5 space-y-5 max-h-[75vh] overflow-y-auto">
-                {/* ทีม BHub ที่ลงวันว่างไว้ */}
+                {/* ทีม BHub ที่ลงวันว่างไว้ + สถานะคิวชน / ยกเว้น */}
                 <div className="p-3.5 rounded-xl bg-sky-50/80 border border-sky-200/80">
                   <p className="text-xs font-bold text-[#041f33] mb-2">
                     ทีมภาคสนาม BHub ที่ลงวันว่าง:
@@ -864,20 +1114,41 @@ export default function CalendarPage() {
                     </p>
                   ) : (
                     <div className="flex flex-wrap gap-1.5">
-                      {selectedDayOfficers.map((av) => (
-                        <span
-                          key={av.id}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-[11px] font-semibold text-[#062d47]"
-                        >
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          {av.officer_name}
-                          {av.shift_type && (
-                            <span className="text-slate-400 font-normal">
-                              ({av.shift_type})
+                      {selectedDayOfficers.map((av) => {
+                        const evalStatus = evaluateOfficerForDay(
+                          av.officer_name,
+                          selectedDayAppointments
+                        );
+
+                        const badgeStyle = !evalStatus.allowed
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : evalStatus.reasonType === 'same_project' ||
+                            evalStatus.reasonType === 'within_5km'
+                          ? 'bg-amber-50 text-amber-800 border-amber-300'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+
+                        return (
+                          <span
+                            key={av.id}
+                            title={evalStatus.badgeText}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-[11px] font-semibold text-[#062d47]"
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                !evalStatus.allowed
+                                  ? 'bg-rose-500'
+                                  : 'bg-emerald-500'
+                              }`}
+                            />
+                            <span>{av.officer_name}</span>
+                            <span
+                              className={`px-1.5 py-0.2 rounded text-[9px] font-bold border ${badgeStyle}`}
+                            >
+                              {evalStatus.badgeText}
                             </span>
-                          )}
-                        </span>
-                      ))}
+                          </span>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
