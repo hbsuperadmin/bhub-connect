@@ -50,6 +50,16 @@ const THAI_MONTHS = [
   'ธันวาคม',
 ];
 
+const THAI_WEEKDAYS = [
+  'วันอาทิตย์',
+  'วันจันทร์',
+  'วันอังคาร',
+  'วันพุธ',
+  'วันพฤหัสบดี',
+  'วันศุกร์',
+  'วันเสาร์',
+];
+
 const WEEKDAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
 
 const DOC_STATUS_OPTIONS = [
@@ -69,6 +79,82 @@ const ROLE_LABELS: Record<string, string> = {
   bhubfo: 'BHubFO',
   agent: 'Agent',
 };
+
+function extractNoteTag(rawNotes: string | null | undefined, label: string): string {
+  if (!rawNotes) return '';
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`${escaped}:\\s*([^|•\\]\\n]+)`, 'i');
+  const match = rawNotes.match(regex);
+  return match ? match[1].trim() : '';
+}
+
+function formatFullThaiDate(dateStr?: string | null): string {
+  if (!dateStr) return '-';
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return dateStr;
+  const [y, m, d] = parts;
+  const monthName = THAI_MONTHS[m - 1] || String(m);
+  const buddhistYear = y < 2400 ? y + 543 : y;
+  return `${d} ${monthName} ${buddhistYear}`;
+}
+
+function formatThaiWeekday(dateStr?: string | null): string {
+  if (!dateStr) return '-';
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return '-';
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  return THAI_WEEKDAYS[dt.getDay()] || '-';
+}
+
+function buildSummaryCardData(item: Appointment) {
+  const notes = item.notes || '';
+  const slotText =
+    item.time_slot || (item.time ? item.time.slice(0, 5) : '-');
+
+  const teamText =
+    item.case_type ||
+    (notes.includes('ต่อสัญญาเช่า')
+      ? 'ต่อสัญญาเช่า'
+      : notes.includes('ทำสัญญาเช่า')
+      ? 'ทำสัญญาใหม่'
+      : '-');
+
+  const roomDetailFromNote =
+    extractNoteTag(notes, 'ห้อง') ||
+    (notes.split('\n')[0] || '').replace(/\[[^\]]+\]/g, '').trim();
+  const roomParts = [
+    item.room_no ? `ห้อง ${item.room_no}` : '',
+    item.floor ? `ชั้น ${item.floor}` : '',
+    !item.room_no && roomDetailFromNote ? roomDetailFromNote : '',
+  ].filter(Boolean);
+  const roomDisplay = roomParts.join(' ') || '-';
+
+  const meetingFromNote = extractNoteTag(notes, 'พบ');
+  const partyPair = [item.tenant_name, item.owner_name].filter(Boolean).join(' + ');
+  const lesseeLessorDisplay = meetingFromNote || partyPair || '-';
+
+  const docLocNote =
+    extractNoteTag(notes, 'จุดรับเอกสาร') ||
+    extractNoteTag(notes, 'รับเอกสารที่') ||
+    extractNoteTag(notes, 'จุดปริ้นสัญญา');
+  const assigneeBase = item.field_officer || 'รอรับงาน';
+  const responsibleDisplay = docLocNote
+    ? `${assigneeBase} (${docLocNote})`
+    : assigneeBase;
+
+  return {
+    weekdayText: formatThaiWeekday(item.date),
+    fullDateText: formatFullThaiDate(item.date),
+    slotText,
+    projectDisplay: item.project_name || '-',
+    teamDisplay: teamText,
+    roomDisplay,
+    lesseeLessorDisplay,
+    agentDisplay: item.agent_name || '-',
+    responsibleDisplay,
+    hasDocLocNote: Boolean(docLocNote),
+  };
+}
 
 function BHubConnectLogo({ compact = false }: { compact?: boolean }) {
   const [imgFailed, setImgFailed] = useState(false);
@@ -799,69 +885,111 @@ export default function CalendarPage() {
                     </a>
                   </div>
                 ) : (
-                  <div className="space-y-3.5">
+                  <div className="space-y-4">
                     {selectedDayAppointments.map((item) => {
                       const isCancelled =
                         item.doc_status === 'ยกเลิก' ||
                         item.status === 'cancelled';
-                      const displayTime =
-                        item.time_slot ||
-                        (item.time ? `${item.time.slice(0, 5)} น.` : '-');
+                      const summary = buildSummaryCardData(item);
 
                       return (
                         <div
                           key={item.id}
-                          className={`p-4 rounded-xl border space-y-2.5 ${
+                          className={`p-4 rounded-xl border space-y-3 ${
                             isCancelled
                               ? 'bg-slate-50 border-slate-200 opacity-60'
                               : 'bg-white border-sky-900/15 shadow-2xs'
                           }`}
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-100 text-[#07395a]">
-                                {displayTime}
-                              </span>
-                              <h4 className="text-sm font-extrabold text-slate-900 mt-1">
-                                {item.project_name || '-'}
-                              </h4>
-                              <p className="text-[11px] text-slate-500">
-                                {item.room_no ? `ห้อง ${item.room_no}` : ''}
-                                {item.floor ? ` ชั้น ${item.floor}` : ''}
-                                {item.contract_no ? ` • ${item.contract_no}` : ''}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="text-[11px] text-slate-600 space-y-0.5 border-t border-slate-100 pt-2">
-                            <div>
-                              <span className="text-slate-400">ประเภท: </span>
-                              <span className="font-semibold">
-                                {item.case_type || '-'}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="text-slate-400">
-                                เจ้าของ / ผู้เช่า:{' '}
-                              </span>
-                              <span className="font-semibold">
-                                {item.owner_name || '-'} /{' '}
-                                {item.tenant_name || '-'}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="text-slate-400">ผู้ลงเคส: </span>
-                              <span className="font-bold text-slate-800">
-                                {item.agent_name || '-'}
-                              </span>
-                              {(item.ag_pc || item.ag_fo) && (
-                                <span className="text-slate-500">
-                                  {' '}
-                                  (PC: {item.ag_pc || '-'} | FO:{' '}
-                                  {item.ag_fo || '-'})
-                                </span>
-                              )}
-                            </div>
+                          {/* กล่องสรุปข้อมูลแบบตารางสำหรับ Admin BHub */}
+                          <div className="overflow-hidden rounded-lg border border-slate-400 text-xs">
+                            <table className="w-full border-collapse text-center">
+                              <tbody>
+                                <tr>
+                                  <th className="w-28 px-2 py-1.5 bg-[#8f644b] text-white font-bold border border-slate-400">
+                                    Date
+                                  </th>
+                                  <td className="px-2 py-1.5 bg-[#8f644b] text-white font-bold border border-slate-400">
+                                    {summary.weekdayText}
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <th className="px-2 py-1.5 bg-[#8f644b] text-white font-bold border border-slate-400">
+                                    Time
+                                  </th>
+                                  <td className="px-2 py-1.5 bg-[#8f644b] text-white font-bold border border-slate-400">
+                                    {summary.fullDateText}
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td className="px-2 py-1.5 bg-[#fff2cc] text-slate-950 font-semibold border border-slate-400">
+                                    {summary.slotText}
+                                  </td>
+                                  <td className="px-2 py-1.5 bg-[#fff2cc] text-slate-950 font-semibold border border-slate-400">
+                                    {summary.slotText}
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <th className="px-2 py-1.5 bg-white text-slate-950 font-semibold text-left border border-slate-400">
+                                    Project
+                                  </th>
+                                  <td className="px-2 py-1.5 bg-[#c6ff8c] text-slate-950 font-semibold border border-slate-400">
+                                    {summary.projectDisplay}
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <th className="px-2 py-1.5 bg-white text-slate-950 font-semibold text-left border border-slate-400">
+                                    Team
+                                  </th>
+                                  <td className="px-2 py-1.5 bg-[#c6ff8c] text-slate-950 font-semibold border border-slate-400">
+                                    {summary.teamDisplay}
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <th className="px-2 py-1.5 bg-white text-slate-950 font-semibold text-left border border-slate-400">
+                                    Room No.
+                                  </th>
+                                  <td className="px-2 py-1.5 bg-[#c6ff8c] text-slate-950 font-semibold border border-slate-400">
+                                    {summary.roomDisplay}
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <th className="px-2 py-1.5 bg-white text-slate-950 font-semibold text-left border border-slate-400">
+                                    Lessee / Lessor
+                                  </th>
+                                  <td className="px-2 py-1.5 bg-[#c6ff8c] text-slate-950 font-semibold border border-slate-400">
+                                    {summary.lesseeLessorDisplay}
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <th className="px-2 py-1.5 bg-white text-slate-950 font-semibold text-left border border-slate-400">
+                                    AGENT Name
+                                  </th>
+                                  <td className="px-2 py-1.5 bg-[#c6ff8c] text-slate-950 font-semibold border border-slate-400">
+                                    {summary.agentDisplay}
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <th className="px-2 py-1.5 bg-white text-slate-950 font-semibold text-left border border-slate-400">
+                                    ผู้รับผิดชอบ
+                                  </th>
+                                  <td className="px-2 py-1.5 bg-[#fff2cc] text-slate-950 font-semibold border border-slate-400">
+                                    {summary.hasDocLocNote ? (
+                                      <span>
+                                        {item.field_officer || 'รอรับงาน'}{' '}
+                                        <span className="text-red-600 font-bold">
+                                          {extractNoteTag(notesOrFallback(item.notes), 'จุดรับเอกสาร') ||
+                                            extractNoteTag(notesOrFallback(item.notes), 'รับเอกสารที่') ||
+                                            extractNoteTag(notesOrFallback(item.notes), 'จุดปริ้นสัญญา')}
+                                        </span>
+                                      </span>
+                                    ) : (
+                                      summary.responsibleDisplay
+                                    )}
+                                  </td>
+                                </tr>
+                              </tbody>
+                            </table>
                           </div>
 
                           <div className="grid grid-cols-1 gap-2 pt-1">
@@ -932,4 +1060,8 @@ export default function CalendarPage() {
       </div>
     </div>
   );
+}
+
+function notesOrFallback(raw?: string | null): string {
+  return raw || '';
 }
