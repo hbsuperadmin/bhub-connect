@@ -97,6 +97,15 @@ function extractNoteTag(rawNotes: string | null | undefined, labels: string[]): 
   return '';
 }
 
+function cleanFieldOfficerName(rawOfficer?: string | null): string {
+  const base = String(rawOfficer || '').trim();
+  if (!base) return 'รอภาคสนามรับงาน';
+  const stripped = base
+    .split(/\s+(?:รับเอกสารที่|จุดรับเอกสาร|สถานที่รับเอกสาร|จุดรับ|จุดปริ้นสัญญา)/i)[0]
+    .trim();
+  return stripped || base;
+}
+
 function getFieldReportedPickupLocation(item: Appointment): string {
   const directField =
     item.pickup_location ||
@@ -110,7 +119,7 @@ function getFieldReportedPickupLocation(item: Appointment): string {
     return String(directField).trim();
   }
 
-  return extractNoteTag(item.notes, [
+  const fromNote = extractNoteTag(item.notes, [
     'รับเอกสารที่ไหน',
     'รับเอกสารที่',
     'จุดรับเอกสาร',
@@ -118,6 +127,13 @@ function getFieldReportedPickupLocation(item: Appointment): string {
     'จุดรับ',
     'จุดปริ้นสัญญา',
   ]);
+  if (fromNote) return fromNote;
+
+  const officerStr = String(item.field_officer || '');
+  const fromOfficerMatch = officerStr.match(
+    /(?:รับเอกสารที่|จุดรับเอกสาร|สถานที่รับเอกสาร|จุดรับ|จุดปริ้นสัญญา)\s*:?\s*(.+)$/i
+  );
+  return fromOfficerMatch ? fromOfficerMatch[1].trim() : '';
 }
 
 function formatFullThaiDate(dateStr?: string | null): string {
@@ -196,7 +212,7 @@ function buildSummaryCardData(item: Appointment, todayIso: string) {
   const lesseeLessorDisplay = meetingFromNote || partyPair || '-';
 
   const pickupLocationText = getFieldReportedPickupLocation(item);
-  const assigneeBase = item.field_officer || 'รอภาคสนามรับงาน';
+  const assigneeBase = cleanFieldOfficerName(item.field_officer);
   const signingStatusDisplay = resolveSigningStatus(item, todayIso);
 
   return {
