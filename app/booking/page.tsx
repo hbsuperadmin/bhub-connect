@@ -335,10 +335,11 @@ export default function BookingPage() {
   const [contractStartDate, setContractStartDate] = useState<string>('');
   const [contractEndDate, setContractEndDate] = useState<string>('');
 
-  // การส่งไปรษณีย์ (Tracking Number) & ไฟล์ตรวจห้อง
+  // การส่งไปรษณีย์ (Tracking Number), ไฟล์ตรวจห้อง และลิงก์ใบจอง
   const [trackingCarrier, setTrackingCarrier] = useState<string>('ไปรษณีย์ไทย (EMS)');
   const [trackingNumber, setTrackingNumber] = useState<string>('');
   const [inspectionFileUrl, setInspectionFileUrl] = useState<string>('');
+  const [bookingSlipUrl, setBookingSlipUrl] = useState<string>('');
 
   // อัตราค่าเช่า & เงื่อนไขการชำระเงิน
   const [rentPricePerMonth, setRentPricePerMonth] = useState<string>('');
@@ -510,6 +511,9 @@ export default function BookingPage() {
         `ชำระเงิน ณ วันทำสัญญาคงเหลือ: ${resolvedContractRemainingAmount.toLocaleString('en-US')} บาท${customTag}`
       );
     }
+    if (bookingSlipUrl.trim()) {
+      parts.push(`ลิงก์ใบจอง: ${bookingSlipUrl.trim()}`);
+    }
     if (rentPaymentNote.trim()) {
       parts.push(`หมายเหตุการชำระเงิน: ${rentPaymentNote.trim()}`);
     }
@@ -523,6 +527,7 @@ export default function BookingPage() {
     numericDepositAmount,
     resolvedContractRemainingAmount,
     isCustomContractPayment,
+    bookingSlipUrl,
     rentPaymentNote,
   ]);
 
@@ -671,7 +676,6 @@ export default function BookingPage() {
       return false;
     });
 
-    // กรองชื่อเจ้าหน้าที่ไม่ให้ซ้ำกันในวันและรอบเดียวกัน
     const seen = new Set<string>();
     return matched.filter((item) => {
       const nameKey = (item.officer_name || item.user_name || item.name || item.id).trim();
@@ -868,6 +872,7 @@ export default function BookingPage() {
     setTrackingCarrier('ไปรษณีย์ไทย (EMS)');
     setTrackingNumber('');
     setInspectionFileUrl('');
+    setBookingSlipUrl('');
     setRentPricePerMonth('');
     setCommonFeeMode('included');
     setParkingFeeMode('included');
@@ -942,7 +947,7 @@ export default function BookingPage() {
         .filter(Boolean)
         .join('\n');
 
-      const payload = {
+      const basePayload = {
         project_id: selectedProject?.id || null,
         project_name: resolvedProjectNameEn,
         room_no: roomNo.trim(),
@@ -970,12 +975,30 @@ export default function BookingPage() {
         status: 'รอดำเนินการ',
       };
 
-      const { data: createdAppt, error } = await supabase
+      const fullPayload = {
+        ...basePayload,
+        booking_slip_url: hasContractAdminStep ? bookingSlipUrl.trim() || null : null,
+      };
+
+      let createdAppt: { id: string } | null = null;
+      const firstInsert = await supabase
         .from('appointments')
-        .insert([payload])
+        .insert([fullPayload])
         .select('id')
         .single();
-      if (error) throw error;
+
+      if (firstInsert.error) {
+        // Fallback กรณีฐานข้อมูลยังไม่มีคอลัมน์ booking_slip_url
+        const fallbackInsert = await supabase
+          .from('appointments')
+          .insert([basePayload])
+          .select('id')
+          .single();
+        if (fallbackInsert.error) throw fallbackInsert.error;
+        createdAppt = fallbackInsert.data;
+      } else {
+        createdAppt = firstInsert.data;
+      }
 
       // สร้างคิวงานธุรการ (task_queue) เฉพาะ 2 ประเภท: ทำสัญญาเช่าใหม่ และ ต่อสัญญาเช่ารายปี
       if (hasContractAdminStep) {
@@ -1025,7 +1048,8 @@ export default function BookingPage() {
               : null,
             tracking_summary: formattedTrackingSummary || null,
             inspection_file_url: inspectionFileUrl.trim() || null,
-            ...payload,
+            booking_slip_url: bookingSlipUrl.trim() || null,
+            ...fullPayload,
           }),
         });
       } catch {
@@ -1435,7 +1459,7 @@ export default function BookingPage() {
                       2. ข้อมูลสำหรับ Admin ฝ่ายออกสัญญา &amp; การส่งเอกสาร
                     </h2>
                     <p className="text-xs text-slate-600 mt-0.5">
-                      ระบุรายละเอียดสัญญา เลขพัสดุไปรษณีย์ (ถ้ามี) และลิงก์ไฟล์ตรวจรับห้องเพื่อใช้ร่วมกันทั้งทีม
+                      ระบุรายละเอียดสัญญา แนบลิงก์ใบจอง เลขพัสดุ และลิงก์ไฟล์ตรวจรับห้องเพื่อใช้ร่วมกันทั้งทีม
                     </p>
                   </div>
                   <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/40 w-fit">
@@ -1816,6 +1840,25 @@ export default function BookingPage() {
                         </div>
                       )}
                     </div>
+                  </div>
+
+                  {/* ช่องแนบลิงก์ใบจองส่งให้แอดมิน/ธุรการ */}
+                  <div className="p-3.5 rounded-xl bg-amber-50/70 border border-[#E89D25] space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <label className="text-xs font-bold text-[#0B2545]">
+                        🧾 ลิงก์ใบจอง (แนบให้ Admin ฝ่ายออกสัญญาตรวจสอบ)
+                      </label>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-amber-900 border border-amber-300">
+                        แสดงในหน้าธุรการทันที
+                      </span>
+                    </div>
+                    <input
+                      type="url"
+                      value={bookingSlipUrl}
+                      onChange={(e) => setBookingSlipUrl(e.target.value)}
+                      placeholder="วางลิงก์ใบจอง (Google Drive / รูปสลิปใบจอง) เช่น https://drive.google.com/..."
+                      className={INPUT_CLASS}
+                    />
                   </div>
 
                   <div>
