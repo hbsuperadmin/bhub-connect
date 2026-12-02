@@ -34,6 +34,7 @@ interface Appointment {
   tracking_carrier?: string | null;
   tracking_number?: string | null;
   inspection_file_url?: string | null;
+  lease_contract_url?: string | null;
 }
 
 interface FieldAvailability {
@@ -106,6 +107,12 @@ function extractTrackingFromNotes(rawNotes?: string | null): string {
 function extractInspectionUrlFromNotes(rawNotes?: string | null): string {
   if (!rawNotes) return '';
   const match = rawNotes.match(/ไฟล์ตรวจห้อง:\s*([^\]|]+)/);
+  return match ? match[1].trim() : '';
+}
+
+function extractLeaseContractUrlFromNotes(rawNotes?: string | null): string {
+  if (!rawNotes) return '';
+  const match = rawNotes.match(/ไฟล์สัญญาเช่า:\s*([^\]|\n]+)/);
   return match ? match[1].trim() : '';
 }
 
@@ -1084,6 +1091,8 @@ export default function AgentDashboardPage() {
                 item.tracking_number || extractTrackingFromNotes(item.notes);
               const inspectionUrl =
                 item.inspection_file_url || extractInspectionUrlFromNotes(item.notes);
+              const leaseContractUrl =
+                item.lease_contract_url || extractLeaseContractUrlFromNotes(item.notes);
 
               return (
                 <div
@@ -1139,20 +1148,42 @@ export default function AgentDashboardPage() {
                         </span>
                       </div>
 
-                      {inspectionUrl && (
-                        <div className="text-xs pt-0.5">
-                          <span className="font-semibold text-slate-700">📄 ไฟล์ตรวจห้อง: </span>
-                          {inspectionUrl.startsWith('http') ? (
-                            <a
-                              href={inspectionUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-blue-600 hover:underline font-semibold break-all"
-                            >
-                              เปิดดูไฟล์ตรวจรับห้อง ↗
-                            </a>
-                          ) : (
-                            <span className="text-slate-600">{inspectionUrl}</span>
+                      {(leaseContractUrl || inspectionUrl) && (
+                        <div className="flex flex-wrap items-center gap-3 text-xs pt-0.5">
+                          {leaseContractUrl && (
+                            <div>
+                              <span className="font-semibold text-slate-700">📑 ไฟล์สัญญาเช่า: </span>
+                              {leaseContractUrl.startsWith('http') ? (
+                                <a
+                                  href={leaseContractUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B2545] hover:bg-[#143968] text-white font-bold transition"
+                                >
+                                  เปิดไฟล์ PDF สัญญาเช่า ↗
+                                </a>
+                              ) : (
+                                <span className="text-slate-700 font-semibold">{leaseContractUrl}</span>
+                              )}
+                            </div>
+                          )}
+
+                          {inspectionUrl && (
+                            <div>
+                              <span className="font-semibold text-slate-700">📄 ไฟล์ตรวจห้อง: </span>
+                              {inspectionUrl.startsWith('http') ? (
+                                <a
+                                  href={inspectionUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-blue-600 hover:underline font-semibold break-all"
+                                >
+                                  เปิดดูไฟล์ตรวจรับห้อง ↗
+                                </a>
+                              ) : (
+                                <span className="text-slate-600">{inspectionUrl}</span>
+                              )}
+                            </div>
                           )}
                         </div>
                       )}
