@@ -76,6 +76,14 @@ const ROLE_LABELS: Record<string, string> = {
   agent: 'Agent',
 };
 
+function getLocalTodayIso(): string {
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 function extractNoteTag(rawNotes: string | null | undefined, labels: string[]): string {
   if (!rawNotes) return '';
   for (const label of labels) {
@@ -130,7 +138,37 @@ function formatThaiWeekday(dateStr?: string | null): string {
   return THAI_WEEKDAYS[dt.getDay()] || '-';
 }
 
-function buildSummaryCardData(item: Appointment) {
+function resolveSigningStatus(item: Appointment, todayIso: string): string {
+  const rawDoc = String(item.doc_status || '').trim();
+  const rawMain = String(item.status || '').trim().toLowerCase();
+  const apptDate = String(item.date || '').trim();
+
+  const isFutureDate = Boolean(apptDate && todayIso && apptDate > todayIso);
+  const explicitlyCompleted =
+    rawDoc.includes('เรียบร้อย') ||
+    rawDoc.includes('เสร็จสิ้น') ||
+    rawMain === 'completed';
+
+  if (rawDoc.includes('ยกเลิก') || rawMain === 'cancelled') {
+    return 'ยกเลิก';
+  }
+
+  if (explicitlyCompleted && !isFutureDate) {
+    return rawDoc || 'ทำสัญญาเรียบร้อย';
+  }
+
+  if (isFutureDate) {
+    return `รอทำสัญญาตามวันนัด (${formatFullThaiDate(apptDate)})`;
+  }
+
+  if (rawDoc && !explicitlyCompleted) {
+    return rawDoc;
+  }
+
+  return 'รอดำเนินการ / รออัปเดตจากภาคสนาม';
+}
+
+function buildSummaryCardData(item: Appointment, todayIso: string) {
   const notes = item.notes || '';
   const slotText =
     item.time_slot || (item.time ? item.time.slice(0, 5) : '-');
@@ -159,15 +197,7 @@ function buildSummaryCardData(item: Appointment) {
 
   const pickupLocationText = getFieldReportedPickupLocation(item);
   const assigneeBase = item.field_officer || 'รอภาคสนามรับงาน';
-  const responsibleDisplay = pickupLocationText
-    ? `${assigneeBase} รับเอกสารที่ ${pickupLocationText}`
-    : assigneeBase;
-
-  const signingStatusDisplay =
-    item.doc_status ||
-    (item.status === 'completed'
-      ? 'เซ็นสัญญาแล้ว / เสร็จสิ้น'
-      : 'รออัปเดตจากภาคสนาม');
+  const signingStatusDisplay = resolveSigningStatus(item, todayIso);
 
   return {
     weekdayText: formatThaiWeekday(item.date),
@@ -180,7 +210,6 @@ function buildSummaryCardData(item: Appointment) {
     agentDisplay: item.agent_name || '-',
     assigneeBase,
     pickupLocationText,
-    responsibleDisplay,
     signingStatusDisplay,
   };
 }
@@ -236,15 +265,14 @@ export default function CalendarPage() {
 
   const [todayStr, setTodayStr] = useState('');
   const [currentYear, setCurrentYear] = useState(2026);
-  const [currentMonth, setCurrentMonth] = useState(10);
+  const [currentMonth, setCurrentMonth] = useState(11);
   const [selectedDate, setSelectedDate] = useState('');
 
   useEffect(() => {
     const now = new Date();
     const yyyy = now.getFullYear();
     const mm = now.getMonth();
-    const dd = String(now.getDate()).padStart(2, '0');
-    const formattedToday = `${yyyy}-${String(mm + 1).padStart(2, '0')}-${dd}`;
+    const formattedToday = getLocalTodayIso();
 
     setTodayStr(formattedToday);
     setCurrentYear(yyyy);
@@ -332,8 +360,7 @@ export default function CalendarPage() {
     const now = new Date();
     const yyyy = now.getFullYear();
     const mm = now.getMonth();
-    const dd = String(now.getDate()).padStart(2, '0');
-    const formattedToday = `${yyyy}-${String(mm + 1).padStart(2, '0')}-${dd}`;
+    const formattedToday = getLocalTodayIso();
     setCurrentYear(yyyy);
     setCurrentMonth(mm);
     setSelectedDate(formattedToday);
@@ -381,6 +408,7 @@ export default function CalendarPage() {
     currentUser.role === 'superadmin' || currentUser.role === 'admin';
   const userInitial = (currentUser.name || 'Y').charAt(0).toUpperCase();
   const displayRole = ROLE_LABELS[currentUser.role] || currentUser.role;
+  const activeTodayIso = todayStr || getLocalTodayIso();
 
   return (
     <div
@@ -725,7 +753,7 @@ export default function CalendarPage() {
                     const dayOfficers = availabilities.filter(
                       (av) => av.available_date === cell.dateStr
                     );
-                    const isToday = cell.dateStr === todayStr;
+                    const isToday = cell.dateStr === activeTodayIso;
                     const isSelected = cell.dateStr === selectedDate;
 
                     return (
@@ -865,7 +893,7 @@ export default function CalendarPage() {
                       const isCancelled =
                         item.doc_status === 'ยกเลิก' ||
                         item.status === 'cancelled';
-                      const summary = buildSummaryCardData(item);
+                      const summary = buildSummaryCardData(item, activeTodayIso);
 
                       return (
                         <div
@@ -949,16 +977,7 @@ export default function CalendarPage() {
                                     ผู้รับผิดชอบ
                                   </th>
                                   <td className="px-2 py-1.5 bg-[#fff2cc] text-slate-950 font-semibold border border-slate-400">
-                                    {summary.pickupLocationText ? (
-                                      <span>
-                                        {summary.assigneeBase}{' '}
-                                        <span className="text-red-600 font-bold">
-                                          รับเอกสารที่ {summary.pickupLocationText}
-                                        </span>
-                                      </span>
-                                    ) : (
-                                      summary.assigneeBase
-                                    )}
+                                    {summary.assigneeBase}
                                   </td>
                                 </tr>
                               </tbody>
@@ -974,7 +993,7 @@ export default function CalendarPage() {
                               <span
                                 className={`font-bold ${
                                   summary.pickupLocationText
-                                    ? 'text-red-600'
+                                    ? 'text-[#041f33]'
                                     : 'text-slate-400'
                                 }`}
                               >
