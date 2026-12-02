@@ -17,6 +17,12 @@ interface Task {
   completed_at?: string | null;
   ag_pc?: string | null;
   ag_fo?: string | null;
+  field_officer?: string | null;
+  contract_location?: string | null;
+  need_postal_delivery?: boolean | null;
+  appt_notes?: string | null;
+  inspection_file_url?: string | null;
+  tracking_number?: string | null;
 }
 
 const ADMIN_DASHBOARD_ROLES = new Set([
@@ -120,44 +126,27 @@ function formatThaiMonthLabel(monthIso: string): string {
 
 function extractFieldFromNotes(notes: string, label: string): string | null {
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const regex = new RegExp(`${escaped}:\\s*([^|•\\]\\)]+)`, 'i');
+  const regex = new RegExp(`${escaped}:\\s*([^|•\\]\\)\\n]+)`, 'i');
   const match = notes.match(regex);
   return match ? match[1].trim() : null;
 }
 
 function parseTaskOwnerInfo(task: Task) {
-  const notes = task.notes;
-  if (!notes) {
-    const dbPc = task.ag_pc && task.ag_pc !== 'ไม่มี' ? task.ag_pc.trim() : null;
-    const dbFo = task.ag_fo && task.ag_fo !== 'ไม่มี' ? task.ag_fo.trim() : null;
-    return {
-      pc: dbPc,
-      fo: dbFo,
-      bookedBy: null,
-      tracking: null,
-      inspectionUrl: null,
-      contractKindLabel: 'ออกสัญญาเช่า',
-      docIssuer: null,
-      signingRule: null,
-      tm30Summary: null,
-      docHolder: null,
-      issueNote: null,
-      cleanNotes: '',
-    };
-  }
+  const notes = task.notes || '';
+  const combinedSource = `${notes}\n${task.appt_notes || ''}`.trim();
 
-  const parenMatch = notes.match(/\(PC:\s*([^|)]+)\s*\|\s*FO:\s*([^)]+)\)/i);
+  const parenMatch = combinedSource.match(/\(PC:\s*([^|)]+)\s*\|\s*FO:\s*([^)]+)\)/i);
   const notePc =
     (parenMatch ? parenMatch[1].trim() : '') ||
-    extractFieldFromNotes(notes, 'AG(PC)') ||
-    extractFieldFromNotes(notes, 'PC') ||
+    extractFieldFromNotes(combinedSource, 'AG(PC)') ||
+    extractFieldFromNotes(combinedSource, 'PC') ||
     '';
   const noteFo =
     (parenMatch ? parenMatch[2].trim() : '') ||
-    extractFieldFromNotes(notes, 'AG(FO)') ||
-    extractFieldFromNotes(notes, 'FO') ||
+    extractFieldFromNotes(combinedSource, 'AG(FO)') ||
+    extractFieldFromNotes(combinedSource, 'FO') ||
     '';
-  const bookedMatch = notes.match(/AG:\s*([^|(•\]]+)/i);
+  const bookedMatch = combinedSource.match(/AG:\s*([^|(•\]]+)/i);
   const rawBooked = bookedMatch ? bookedMatch[1].trim() : '';
 
   const dbPc = task.ag_pc && task.ag_pc !== 'ไม่มี' ? task.ag_pc.trim() : '';
@@ -170,16 +159,41 @@ function parseTaskOwnerInfo(task: Task) {
   const fo = resolvedFo || null;
   const bookedBy = rawBooked || null;
 
-  const tracking = extractFieldFromNotes(notes, 'เลขพัสดุไปรษณีย์');
-  const inspectionUrl = extractFieldFromNotes(notes, 'ไฟล์ตรวจห้อง');
-  const docIssuer = extractFieldFromNotes(notes, 'เอกสารที่ออก');
-  const signingRule = extractFieldFromNotes(notes, 'การลงนาม/สั่งปริ้น');
-  const tm30Summary = extractFieldFromNotes(notes, 'TM30');
-  const docHolder = extractFieldFromNotes(notes, 'ตำแหน่งเอกสาร');
-  const issueNote = extractFieldFromNotes(notes, 'แจ้งปัญหา');
+  // ข้อมูลจากทีมภาคสนาม (ชื่อผู้รับงาน + ตำแหน่งสัญญาฉบับจริง + การส่งไปรษณีย์)
+  const rawFieldOfficer = (task.field_officer || '').trim();
+  const fieldOfficer =
+    rawFieldOfficer && rawFieldOfficer !== 'ไม่ลงภาคสนาม' ? rawFieldOfficer : null;
+  const isNoFieldNeeded = rawFieldOfficer === 'ไม่ลงภาคสนาม';
+
+  const contractLocation =
+    (task.contract_location || '').trim() ||
+    extractFieldFromNotes(combinedSource, 'สัญญาฉบับจริง') ||
+    null;
+
+  const postalFlagFromNotes = extractFieldFromNotes(
+    combinedSource,
+    'ส่งไปรษณีย์ให้เจ้าของ'
+  );
+  const needPostalDelivery =
+    typeof task.need_postal_delivery === 'boolean'
+      ? task.need_postal_delivery
+      : postalFlagFromNotes === 'ต้องส่ง';
+
+  const tracking =
+    (task.tracking_number || '').trim() ||
+    extractFieldFromNotes(combinedSource, 'เลขพัสดุไปรษณีย์');
+  const inspectionUrl =
+    (task.inspection_file_url || '').trim() ||
+    extractFieldFromNotes(combinedSource, 'ไฟล์ตรวจห้อง');
+  const docIssuer = extractFieldFromNotes(combinedSource, 'เอกสารที่ออก');
+  const signingRule = extractFieldFromNotes(combinedSource, 'การลงนาม/สั่งปริ้น');
+  const tm30Summary = extractFieldFromNotes(combinedSource, 'TM30');
+  const docHolder = extractFieldFromNotes(combinedSource, 'ตำแหน่งเอกสาร');
+  const issueNote = extractFieldFromNotes(combinedSource, 'แจ้งปัญหา');
 
   const isRenewal =
-    notes.includes('ต่อสัญญาเช่ารายปี') || notes.includes('ต่อสัญญาเช่า');
+    combinedSource.includes('ต่อสัญญาเช่ารายปี') ||
+    combinedSource.includes('ต่อสัญญาเช่า');
   const contractKindLabel = isRenewal
     ? 'ต่อสัญญาเช่ารายปี'
     : 'ทำสัญญาเช่าใหม่';
@@ -194,6 +208,10 @@ function parseTaskOwnerInfo(task: Task) {
     pc,
     fo,
     bookedBy,
+    fieldOfficer,
+    isNoFieldNeeded,
+    contractLocation,
+    needPostalDelivery,
     tracking,
     inspectionUrl,
     contractKindLabel,
@@ -297,15 +315,15 @@ export default function QueuePage() {
         new Set(rawTasks.map((t) => t.appointment_id).filter(Boolean))
       ) as string[];
 
-      let apptMap: Record<string, { ag_pc?: string | null; ag_fo?: string | null }> = {};
+      let apptMap: Record<string, any> = {};
       if (apptIds.length > 0) {
         const { data: apptsData } = await supabase
           .from('appointments')
-          .select('id, ag_pc, ag_fo')
+          .select('*')
           .in('id', apptIds);
 
         (apptsData || []).forEach((a: any) => {
-          apptMap[a.id] = { ag_pc: a.ag_pc, ag_fo: a.ag_fo };
+          apptMap[a.id] = a;
         });
       }
 
@@ -315,6 +333,12 @@ export default function QueuePage() {
           ...t,
           ag_pc: linked?.ag_pc ?? t.ag_pc ?? null,
           ag_fo: linked?.ag_fo ?? t.ag_fo ?? null,
+          field_officer: linked?.field_officer ?? null,
+          contract_location: linked?.contract_location ?? null,
+          need_postal_delivery: linked?.need_postal_delivery ?? null,
+          appt_notes: linked?.notes ?? null,
+          inspection_file_url: linked?.inspection_file_url ?? null,
+          tracking_number: linked?.tracking_number ?? null,
         };
       });
 
@@ -365,14 +389,20 @@ export default function QueuePage() {
       .filter((t) => {
         if (!q) return true;
         const noteText = (t.notes || '').toLowerCase();
+        const apptNoteText = (t.appt_notes || '').toLowerCase();
         const typeText = (TASK_LABEL[t.task_type] || t.task_type).toLowerCase();
         const pcText = (t.ag_pc || '').toLowerCase();
         const foText = (t.ag_fo || '').toLowerCase();
+        const fieldText = (t.field_officer || '').toLowerCase();
+        const locText = (t.contract_location || '').toLowerCase();
         return (
           noteText.includes(q) ||
+          apptNoteText.includes(q) ||
           typeText.includes(q) ||
           pcText.includes(q) ||
-          foText.includes(q)
+          foText.includes(q) ||
+          fieldText.includes(q) ||
+          locText.includes(q)
         );
       })
       .sort((a, b) => {
@@ -761,15 +791,15 @@ export default function QueuePage() {
             )}
           </div>
 
-          <div className="w-full sm:w-72">
+          <div className="w-full sm:w-80">
             <label className="block text-xs font-bold text-[#0B2545] mb-1">
-              ค้นหาโครงการ / ห้อง / AG (PC)
+              ค้นหาโครงการ / ห้อง / AG / ภาคสนาม / ตำแหน่งสัญญา
             </label>
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="พิมพ์ชื่อโครงการ, เลขห้อง, ชื่อ AG..."
+              placeholder="พิมพ์ชื่อโครงการ, เลขห้อง, ชื่อ AG, ภาคสนาม..."
               className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-950 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
             />
           </div>
@@ -986,8 +1016,34 @@ export default function QueuePage() {
                         )}
                       </div>
 
-                      {/* แถบแสดงตำแหน่งเอกสารปัจจุบัน */}
+                      {/* แถบแสดงข้อมูลจากภาคสนาม + ตำแหน่งสัญญาฉบับจริง + สถานะเอกสาร */}
                       <div className="flex flex-wrap items-center gap-2 text-xs">
+                        {ownerInfo.isNoFieldNeeded ? (
+                          <span className="px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 font-semibold">
+                            🛠️ ภาคสนาม: ไม่ลงภาคสนาม
+                          </span>
+                        ) : ownerInfo.fieldOfficer ? (
+                          <span className="px-2.5 py-0.5 rounded-md bg-sky-100 text-[#0B2545] border border-[#2596BE]/40 font-bold">
+                            🛠️ ภาคสนาม: {ownerInfo.fieldOfficer}
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                            ⏳ ภาคสนาม: รอรับงาน
+                          </span>
+                        )}
+
+                        {ownerInfo.contractLocation && (
+                          <span className="px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-300 font-bold">
+                            📍 สัญญาฉบับจริง: {ownerInfo.contractLocation}
+                          </span>
+                        )}
+
+                        {ownerInfo.needPostalDelivery && (
+                          <span className="px-2.5 py-0.5 rounded-md bg-orange-50 text-orange-900 border border-orange-300 font-bold">
+                            📮 ต้องส่งไปรษณีย์ให้เจ้าของ
+                          </span>
+                        )}
+
                         <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-900 border border-indigo-200 font-semibold">
                           📦 สถานะเอกสาร: {ownerInfo.docHolder || 'อยู่กับธุรการ (รอจัดทำ)'}
                         </span>
