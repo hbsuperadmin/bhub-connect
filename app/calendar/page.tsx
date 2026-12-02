@@ -25,6 +25,11 @@ interface Appointment {
   doc_status?: string | null;
   status?: string | null;
   notes?: string | null;
+  pickup_location?: string | null;
+  doc_pickup_location?: string | null;
+  document_location?: string | null;
+  pickup_point?: string | null;
+  doc_location?: string | null;
 }
 
 interface OfficerAvailability {
@@ -62,15 +67,6 @@ const THAI_WEEKDAYS = [
 
 const WEEKDAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
 
-const DOC_STATUS_OPTIONS = [
-  'ส่งเอกสาร',
-  'กำลังดำเนินการ',
-  'นัดเซ็นสัญญาแล้ว',
-  'ตรวจห้องแล้ว',
-  'เสร็จสิ้น',
-  'ยกเลิก',
-];
-
 const ROLE_LABELS: Record<string, string> = {
   superadmin: 'Superadmin',
   admin: 'Superadmin',
@@ -80,12 +76,40 @@ const ROLE_LABELS: Record<string, string> = {
   agent: 'Agent',
 };
 
-function extractNoteTag(rawNotes: string | null | undefined, label: string): string {
+function extractNoteTag(rawNotes: string | null | undefined, labels: string[]): string {
   if (!rawNotes) return '';
-  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const regex = new RegExp(`${escaped}:\\s*([^|•\\]\\n]+)`, 'i');
-  const match = rawNotes.match(regex);
-  return match ? match[1].trim() : '';
+  for (const label of labels) {
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`${escaped}\\s*:?\\s*([^|•\\]\\n]+)`, 'i');
+    const match = rawNotes.match(regex);
+    if (match && match[1].trim()) {
+      return match[1].trim();
+    }
+  }
+  return '';
+}
+
+function getFieldReportedPickupLocation(item: Appointment): string {
+  const directField =
+    item.pickup_location ||
+    item.doc_pickup_location ||
+    item.document_location ||
+    item.pickup_point ||
+    item.doc_location ||
+    '';
+
+  if (String(directField).trim()) {
+    return String(directField).trim();
+  }
+
+  return extractNoteTag(item.notes, [
+    'รับเอกสารที่ไหน',
+    'รับเอกสารที่',
+    'จุดรับเอกสาร',
+    'สถานที่รับเอกสาร',
+    'จุดรับ',
+    'จุดปริ้นสัญญา',
+  ]);
 }
 
 function formatFullThaiDate(dateStr?: string | null): string {
@@ -120,7 +144,7 @@ function buildSummaryCardData(item: Appointment) {
       : '-');
 
   const roomDetailFromNote =
-    extractNoteTag(notes, 'ห้อง') ||
+    extractNoteTag(notes, ['ห้อง']) ||
     (notes.split('\n')[0] || '').replace(/\[[^\]]+\]/g, '').trim();
   const roomParts = [
     item.room_no ? `ห้อง ${item.room_no}` : '',
@@ -129,18 +153,21 @@ function buildSummaryCardData(item: Appointment) {
   ].filter(Boolean);
   const roomDisplay = roomParts.join(' ') || '-';
 
-  const meetingFromNote = extractNoteTag(notes, 'พบ');
+  const meetingFromNote = extractNoteTag(notes, ['พบ']);
   const partyPair = [item.tenant_name, item.owner_name].filter(Boolean).join(' + ');
   const lesseeLessorDisplay = meetingFromNote || partyPair || '-';
 
-  const docLocNote =
-    extractNoteTag(notes, 'จุดรับเอกสาร') ||
-    extractNoteTag(notes, 'รับเอกสารที่') ||
-    extractNoteTag(notes, 'จุดปริ้นสัญญา');
-  const assigneeBase = item.field_officer || 'รอรับงาน';
-  const responsibleDisplay = docLocNote
-    ? `${assigneeBase} (${docLocNote})`
+  const pickupLocationText = getFieldReportedPickupLocation(item);
+  const assigneeBase = item.field_officer || 'รอภาคสนามรับงาน';
+  const responsibleDisplay = pickupLocationText
+    ? `${assigneeBase} รับเอกสารที่ ${pickupLocationText}`
     : assigneeBase;
+
+  const signingStatusDisplay =
+    item.doc_status ||
+    (item.status === 'completed'
+      ? 'เซ็นสัญญาแล้ว / เสร็จสิ้น'
+      : 'รออัปเดตจากภาคสนาม');
 
   return {
     weekdayText: formatThaiWeekday(item.date),
@@ -151,8 +178,10 @@ function buildSummaryCardData(item: Appointment) {
     roomDisplay,
     lesseeLessorDisplay,
     agentDisplay: item.agent_name || '-',
+    assigneeBase,
+    pickupLocationText,
     responsibleDisplay,
-    hasDocLocNote: Boolean(docLocNote),
+    signingStatusDisplay,
   };
 }
 
@@ -205,10 +234,9 @@ export default function CalendarPage() {
   const [loading, setLoading] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Calendar navigation state
   const [todayStr, setTodayStr] = useState('');
   const [currentYear, setCurrentYear] = useState(2026);
-  const [currentMonth, setCurrentMonth] = useState(10); // 0-indexed (10 = พฤศจิกายน)
+  const [currentMonth, setCurrentMonth] = useState(10);
   const [selectedDate, setSelectedDate] = useState('');
 
   useEffect(() => {
@@ -277,55 +305,6 @@ export default function CalendarPage() {
     }
   }
 
-  async function handleAssignOfficer(appointmentId: string, officerName: string) {
-    const newStatus = officerName ? 'confirmed' : 'pending';
-
-    setAppointments((prev) =>
-      prev.map((item) =>
-        item.id === appointmentId
-          ? { ...item, field_officer: officerName, status: newStatus }
-          : item
-      )
-    );
-
-    const { error } = await supabase
-      .from('appointments')
-      .update({ field_officer: officerName, status: newStatus })
-      .eq('id', appointmentId);
-
-    if (error) {
-      alert('ไม่สามารถอัปเดตผู้รับเคสได้: ' + error.message);
-      loadCalendarData();
-    }
-  }
-
-  async function handleUpdateDocStatus(appointmentId: string, newDocStatus: string) {
-    const mappedMainStatus =
-      newDocStatus === 'เสร็จสิ้น'
-        ? 'completed'
-        : newDocStatus === 'ยกเลิก'
-        ? 'cancelled'
-        : 'confirmed';
-
-    setAppointments((prev) =>
-      prev.map((item) =>
-        item.id === appointmentId
-          ? { ...item, doc_status: newDocStatus, status: mappedMainStatus }
-          : item
-      )
-    );
-
-    const { error } = await supabase
-      .from('appointments')
-      .update({ doc_status: newDocStatus, status: mappedMainStatus })
-      .eq('id', appointmentId);
-
-    if (error) {
-      alert('ไม่สามารถอัปเดตสถานะเอกสารได้: ' + error.message);
-      loadCalendarData();
-    }
-  }
-
   async function handleLogout() {
     await supabase.auth.signOut();
     window.location.href = '/login';
@@ -367,7 +346,6 @@ export default function CalendarPage() {
     return `${parts[2]}/${parts[1]}/${Number(parts[0]) + 543}`;
   }
 
-  // สร้างช่องวันที่ในเดือนปัจจุบัน
   const firstDayOfMonth = new Date(currentYear, currentMonth, 1).getDay();
   const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
 
@@ -636,7 +614,7 @@ export default function CalendarPage() {
                   ปฏิทินคิวออกทำสัญญาและตารางคนว่าง BHub
                 </h1>
                 <p className="text-xs sm:text-sm text-sky-100/85 mt-1">
-                  คลิกเลือกวันที่ในปฏิทินเพื่อตรวจสอบคิวงาน รายชื่อ AG (PC/FO) และจ่ายงานทีมภาคสนามได้ทันที
+                  รับทราบจุดรับเอกสารและสถานะการเซ็นสัญญาที่เจ้าหน้าที่ภาคสนามแจ้งอัปเดต เพื่อให้ Center และ AG ติดตามงานได้ตรงกัน
                 </p>
               </div>
 
@@ -661,7 +639,6 @@ export default function CalendarPage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Left: Calendar Grid (8 cols) */}
             <div className="lg:col-span-8 bg-white rounded-2xl border border-sky-900/10 shadow-xs overflow-hidden">
-              {/* Calendar Toolbar */}
               <div className="px-5 py-4 bg-[#f3f8fc] border-b border-sky-900/10 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <button
@@ -709,7 +686,6 @@ export default function CalendarPage() {
                 </div>
               </div>
 
-              {/* Weekday Headers */}
               <div className="grid grid-cols-7 border-b border-slate-100 bg-slate-50/70">
                 {WEEKDAYS.map((dayName, idx) => (
                   <div
@@ -727,7 +703,6 @@ export default function CalendarPage() {
                 ))}
               </div>
 
-              {/* Calendar Days */}
               {loading ? (
                 <div className="py-20 text-center text-xs text-slate-400">
                   กำลังโหลดข้อมูลปฏิทินนัดหมาย...
@@ -974,17 +949,15 @@ export default function CalendarPage() {
                                     ผู้รับผิดชอบ
                                   </th>
                                   <td className="px-2 py-1.5 bg-[#fff2cc] text-slate-950 font-semibold border border-slate-400">
-                                    {summary.hasDocLocNote ? (
+                                    {summary.pickupLocationText ? (
                                       <span>
-                                        {item.field_officer || 'รอรับงาน'}{' '}
+                                        {summary.assigneeBase}{' '}
                                         <span className="text-red-600 font-bold">
-                                          {extractNoteTag(notesOrFallback(item.notes), 'จุดรับเอกสาร') ||
-                                            extractNoteTag(notesOrFallback(item.notes), 'รับเอกสารที่') ||
-                                            extractNoteTag(notesOrFallback(item.notes), 'จุดปริ้นสัญญา')}
+                                          รับเอกสารที่ {summary.pickupLocationText}
                                         </span>
                                       </span>
                                     ) : (
-                                      summary.responsibleDisplay
+                                      summary.assigneeBase
                                     )}
                                   </td>
                                 </tr>
@@ -992,60 +965,30 @@ export default function CalendarPage() {
                             </table>
                           </div>
 
-                          <div className="grid grid-cols-1 gap-2 pt-1">
-                            <div>
-                              <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                                ผู้รับเคส BHub:
-                              </label>
-                              <select
-                                disabled={isCancelled}
-                                value={item.field_officer || ''}
-                                onChange={(e) =>
-                                  handleAssignOfficer(item.id, e.target.value)
-                                }
-                                className={`w-full px-3 py-1.5 rounded-lg text-xs font-bold border outline-none cursor-pointer ${
-                                  item.field_officer
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                    : 'bg-amber-50 text-amber-800 border-amber-300'
+                          {/* แถบรับทราบข้อมูลที่ภาคสนามแจ้ง */}
+                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-500">
+                                รับเอกสารที่ไหน (ภาคสนามแจ้ง):
+                              </span>
+                              <span
+                                className={`font-bold ${
+                                  summary.pickupLocationText
+                                    ? 'text-red-600'
+                                    : 'text-slate-400'
                                 }`}
                               >
-                                <option value="">
-                                  -- เลือกคนว่าง ({selectedDayOfficers.length} คน) --
-                                </option>
-                                {item.field_officer &&
-                                  !selectedDayOfficers.some(
-                                    (av) =>
-                                      av.officer_name === item.field_officer
-                                  ) && (
-                                    <option value={item.field_officer}>
-                                      {item.field_officer} (มอบหมายแล้ว)
-                                    </option>
-                                  )}
-                                {selectedDayOfficers.map((av) => (
-                                  <option key={av.id} value={av.officer_name}>
-                                    {av.officer_name}
-                                  </option>
-                                ))}
-                              </select>
+                                {summary.pickupLocationText || 'รอภาคสนามแจ้ง'}
+                              </span>
                             </div>
 
-                            <div>
-                              <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                                สถานะเอกสาร:
-                              </label>
-                              <select
-                                value={item.doc_status || 'ส่งเอกสาร'}
-                                onChange={(e) =>
-                                  handleUpdateDocStatus(item.id, e.target.value)
-                                }
-                                className="w-full px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-700 outline-none cursor-pointer"
-                              >
-                                {DOC_STATUS_OPTIONS.map((st) => (
-                                  <option key={st} value={st}>
-                                    {st}
-                                  </option>
-                                ))}
-                              </select>
+                            <div className="flex items-center justify-between gap-2 border-t border-slate-200/80 pt-2">
+                              <span className="font-semibold text-slate-500">
+                                สถานะเซ็นสัญญา (แจ้ง Center / AG):
+                              </span>
+                              <span className="font-bold text-[#041f33]">
+                                {summary.signingStatusDisplay}
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -1060,8 +1003,4 @@ export default function CalendarPage() {
       </div>
     </div>
   );
-}
-
-function notesOrFallback(raw?: string | null): string {
-  return raw || '';
 }
