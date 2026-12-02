@@ -25,6 +25,8 @@ interface Appointment {
   contract_location?: string | null;
   need_postal_delivery?: boolean | null;
   postal_recipient_note?: string | null;
+  lat?: number | null;
+  lng?: number | null;
 }
 
 interface OfficerAvailability {
@@ -46,6 +48,29 @@ interface UserProfile {
   name: string;
   full_name?: string | null;
   role: string;
+}
+
+interface ScheduleSlotCandidate {
+  id?: string;
+  date: string;
+  startMinutes: number;
+  endMinutes: number;
+  project_name?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+}
+
+interface SlotAvailabilityResult {
+  allowed: boolean;
+  reasonType:
+    | 'available'
+    | 'same_project'
+    | 'within_5km'
+    | 'overlap'
+    | 'too_close_or_far';
+  badgeText: string;
+  detailText: string;
+  distanceKm: number | null;
 }
 
 const ADMIN_DASHBOARD_ROLES = new Set([
@@ -118,6 +143,206 @@ const THAI_MONTHS = [
 ];
 
 const WEEK_DAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+
+function parseTimeToMinutes(
+  rawTime?: string | null,
+  fallbackDurationMins = 90
+): { startMinutes: number; endMinutes: number } | null {
+  if (!rawTime) return null;
+  const trimmed = rawTime.trim();
+
+  const rangeMatch = trimmed.match(
+    /(\d{1,2}):(\d{2})\s*[-–~ถึง]+\s*(\d{1,2}):(\d{2})/
+  );
+  if (rangeMatch) {
+    const startMinutes = Number(rangeMatch[1]) * 60 + Number(rangeMatch[2]);
+    const endMinutes = Number(rangeMatch[3]) * 60 + Number(rangeMatch[4]);
+    return {
+      startMinutes,
+      endMinutes:
+        endMinutes > startMinutes
+          ? endMinutes
+          : startMinutes + fallbackDurationMins,
+    };
+  }
+
+  const singleMatch = trimmed.match(/(\d{1,2}):(\d{2})/);
+  if (singleMatch) {
+    const startMinutes = Number(singleMatch[1]) * 60 + Number(singleMatch[2]);
+    return {
+      startMinutes,
+      endMinutes: startMinutes + fallbackDurationMins,
+    };
+  }
+
+  return null;
+}
+
+function calculateDistanceKm(
+  lat1?: number | null,
+  lng1?: number | null,
+  lat2?: number | null,
+  lng2?: number | null
+): number | null {
+  if (
+    typeof lat1 !== 'number' ||
+    typeof lng1 !== 'number' ||
+    typeof lat2 !== 'number' ||
+    typeof lng2 !== 'number' ||
+    Number.isNaN(lat1) ||
+    Number.isNaN(lng1) ||
+    Number.isNaN(lat2) ||
+    Number.isNaN(lng2)
+  ) {
+    return null;
+  }
+
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const earthRadiusKm = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Number((earthRadiusKm * c).toFixed(2));
+}
+
+function normalizeProjectName(name?: string | null): string {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function appointmentToCandidate(item: Appointment): ScheduleSlotCandidate | null {
+  const timeRange = parseTimeToMinutes(item.time_slot || item.time);
+  if (!timeRange) return null;
+  return {
+    id: item.id,
+    date: item.date,
+    startMinutes: timeRange.startMinutes,
+    endMinutes: timeRange.endMinutes,
+    project_name: item.project_name,
+    lat: item.lat,
+    lng: item.lng,
+  };
+}
+
+function evaluateJobForOfficer(
+  job: Appointment,
+  bookedJobsSameDay: Appointment[]
+): SlotAvailabilityResult {
+  const candidate = appointmentToCandidate(job);
+  if (!candidate) {
+    return {
+      allowed: true,
+      reasonType: 'available',
+      badgeText: 'ว่างรับได้',
+      detailText: 'พร้อมรับงาน',
+      distanceKm: null,
+    };
+  }
+
+  let exceptionType: 'same_project' | 'within_5km' | null = null;
+  let nearestDistanceKm: number | null = null;
+
+  for (const bookedJob of bookedJobsSameDay) {
+    if (bookedJob.id === job.id || bookedJob.status === 'ยกเลิก') continue;
+    const booked = appointmentToCandidate(bookedJob);
+    if (!booked || booked.date !== candidate.date) continue;
+
+    const isOverlapping =
+      candidate.startMinutes < booked.endMinutes &&
+      candidate.endMinutes > booked.startMinutes;
+
+    if (isOverlapping) {
+      return {
+        allowed: false,
+        reasonType: 'overlap',
+        badgeText: 'คิวชน',
+        detailText: `เวลาชนกับคิว ${bookedJob.project_name || 'ที่รับไว้แล้ว'}`,
+        distanceKm: null,
+      };
+    }
+
+    const gapMins = Math.max(
+      candidate.startMinutes - booked.endMinutes,
+      booked.startMinutes - candidate.endMinutes
+    );
+
+    const projA = normalizeProjectName(candidate.project_name);
+    const projB = normalizeProjectName(booked.project_name);
+    const isSameProject = Boolean(projA && projB && projA === projB);
+
+    const distKm = calculateDistanceKm(
+      candidate.lat,
+      candidate.lng,
+      booked.lat,
+      booked.lng
+    );
+    if (distKm !== null) {
+      nearestDistanceKm =
+        nearestDistanceKm === null ? distKm : Math.min(nearestDistanceKm, distKm);
+    }
+
+    if (isSameProject && gapMins >= 60) {
+      exceptionType = exceptionType || 'same_project';
+      continue;
+    }
+
+    if (distKm !== null && distKm <= 5 && gapMins >= 75) {
+      exceptionType = exceptionType || 'within_5km';
+      continue;
+    }
+
+    if (gapMins < 120) {
+      return {
+        allowed: false,
+        reasonType: 'too_close_or_far',
+        badgeText: 'เวลาใกล้คิวเดิมเกินไป',
+        detailText:
+          distKm !== null
+            ? `ห่าง ${distKm} กม. แต่เวลาห่างกัน ${gapMins} นาที`
+            : `เวลาห่างจากคิวเดิม ${gapMins} นาที`,
+        distanceKm: distKm,
+      };
+    }
+  }
+
+  if (exceptionType === 'same_project') {
+    return {
+      allowed: true,
+      reasonType: 'same_project',
+      badgeText: 'คอนโดเดียวกัน',
+      detailText: 'รับงานต่อเนื่องในโครงการเดียวกันได้',
+      distanceKm: nearestDistanceKm ?? 0,
+    };
+  }
+
+  if (exceptionType === 'within_5km') {
+    return {
+      allowed: true,
+      reasonType: 'within_5km',
+      badgeText: `≤ 5 กม. (${nearestDistanceKm} กม.)`,
+      detailText: 'ระยะห่างไม่เกิน 5 กม. และมีเวลาเผื่อเดินทาง',
+      distanceKm: nearestDistanceKm,
+    };
+  }
+
+  return {
+    allowed: true,
+    reasonType: 'available',
+    badgeText: 'ว่างรับได้',
+    detailText: 'ไม่มีคิวชนและมีเวลาเผื่อเพียงพอ',
+    distanceKm: nearestDistanceKm,
+  };
+}
 
 function extractAdminAssignee(rawNotes?: string | null): string {
   if (!rawNotes) return '';
@@ -317,24 +542,6 @@ export default function FieldOfficerDashboardPage() {
     return candidates.some((c) => c.length > 0 && (fo === c || fo.includes(c)));
   }
 
-  const openJobs = useMemo(() => {
-    return appointments.filter((item) => {
-      if (item.status === 'ยกเลิก') return false;
-      const hasFO = Boolean(item.field_officer && item.field_officer.trim());
-      if (hasFO) return false;
-
-      if (searchTerm.trim()) {
-        const q = searchTerm.toLowerCase();
-        return (
-          (item.project_name || '').toLowerCase().includes(q) ||
-          (item.room_no || '').toLowerCase().includes(q) ||
-          (item.agent_name || '').toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [appointments, searchTerm]);
-
   const myJobs = useMemo(() => {
     return appointments.filter((item) => {
       if (!isMyAssignedJob(item)) return false;
@@ -350,6 +557,33 @@ export default function FieldOfficerDashboardPage() {
       return true;
     });
   }, [appointments, currentUser, searchTerm]);
+
+  const openJobs = useMemo(() => {
+    return appointments
+      .filter((item) => {
+        if (item.status === 'ยกเลิก') return false;
+        const hasFO = Boolean(item.field_officer && item.field_officer.trim());
+        if (hasFO) return false;
+
+        if (searchTerm.trim()) {
+          const q = searchTerm.toLowerCase();
+          return (
+            (item.project_name || '').toLowerCase().includes(q) ||
+            (item.room_no || '').toLowerCase().includes(q) ||
+            (item.agent_name || '').toLowerCase().includes(q)
+          );
+        }
+        return true;
+      })
+      .map((job) => {
+        const sameDayBooked = myJobs.filter(
+          (m) => m.date === job.date && m.status !== 'ยกเลิก'
+        );
+        const slotEval = evaluateJobForOfficer(job, sameDayBooked);
+        return { job, slotEval };
+      })
+      .filter(({ slotEval }) => slotEval.allowed);
+  }, [appointments, myJobs, searchTerm]);
 
   const myAvailabilities = useMemo(() => {
     const candidates = [currentUser?.name, currentUser?.full_name]
@@ -510,6 +744,16 @@ export default function FieldOfficerDashboardPage() {
 
   async function handleClaimJob(job: Appointment) {
     if (!displayName) return;
+
+    const sameDayBooked = myJobs.filter(
+      (m) => m.date === job.date && m.status !== 'ยกเลิก'
+    );
+    const slotEval = evaluateJobForOfficer(job, sameDayBooked);
+    if (!slotEval.allowed) {
+      showToast('error', `ไม่สามารถรับงานนี้ได้: ${slotEval.detailText}`);
+      return;
+    }
+
     setBusyId(job.id);
     try {
       const { error } = await supabase
@@ -630,7 +874,7 @@ export default function FieldOfficerDashboardPage() {
         postalNote ? `หมายเหตุไปรษณีย์: ${postalNote}` : '',
         `จุดปริ้นสัญญา: ${printBranch}`,
         fileLink ? `ไฟล์ตรวจห้อง: ${fileLink}` : '',
-        !hasAdmin && needsAdmin ? 'สถานะธุรการ: รอธุการรับงานและปิดสัญญา' : '',
+        !hasAdmin && needsAdmin ? 'สถานะธุรการ: รอธุรการรับงานและปิดสัญญา' : '',
       ].filter(Boolean);
 
       const updatedNotes = `${cleanedBase}\n[ภาคสนามส่งงาน: ${handoverParts.join(' | ')}]`.trim();
@@ -638,7 +882,7 @@ export default function FieldOfficerDashboardPage() {
       const nextDocStatus = markCompleted
         ? 'ทำสัญญาเรียบร้อย'
         : needsAdmin && !hasAdmin
-        ? 'ภาคสนามส่งงานแล้ว / รอธุการรับงาน'
+        ? 'ภาคสนามส่งงานแล้ว / รอธุรการรับงาน'
         : fileLink
         ? 'ส่งใบตรวจห้องแล้ว'
         : job.doc_status || 'ภาคสนามส่งงานแล้ว';
@@ -646,7 +890,7 @@ export default function FieldOfficerDashboardPage() {
       const nextStatus = markCompleted
         ? 'เสร็จสิ้น'
         : needsAdmin && !hasAdmin
-        ? 'รอธุการรับงาน'
+        ? 'รอธุรการรับงาน'
         : job.status || 'ดำเนินการแล้ว';
 
       const payload: Record<string, any> = {
@@ -699,7 +943,7 @@ export default function FieldOfficerDashboardPage() {
         markCompleted
           ? `🎉 ปิดจ๊อบ ${job.project_name} ห้อง ${job.room_no} เรียบร้อยแล้ว`
           : needsAdmin && !hasAdmin
-          ? `ส่งงานภาคสนามแล้ว (${contractLoc} • ${needPostal ? 'ต้องส่งไปรษณีย์' : 'ไม่ส่งไปรษณีย์'}) — รอธุการรับงานต่อ`
+          ? `ส่งงานภาคสนามแล้ว (${contractLoc} • ${needPostal ? 'ต้องส่งไปรษณีย์' : 'ไม่ส่งไปรษณีย์'}) — รอธุรการรับงานต่อ`
           : `บันทึกข้อมูลส่งงานภาคสนามเรียบร้อยแล้ว`
       );
     } catch (err: any) {
@@ -944,7 +1188,7 @@ export default function FieldOfficerDashboardPage() {
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-[#0B2545]">
-                1. ปฏิทินลงวันว่างเจ้าหน้าที่ BHub (เลือก Slot เวลา &amp; โซน แล้วคลิกวันที่)
+1. ปฏิทินลงวันว่างเจ้าหน้าที่ BHub (เลือก Slot เวลา &amp; โซน แล้วคลิกวันที่)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 ข้อมูลวันว่างและช่วงเวลาจะไปแสดงให้ AG เห็นตอนลงคิวทำสัญญาในหน้า /booking
@@ -1116,7 +1360,7 @@ export default function FieldOfficerDashboardPage() {
         {/* Section 2: งานที่ฉันรับผิดชอบอยู่ */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
           <h2 className="text-base font-bold text-[#0B2545]">
-            2. งานที่ฉันรับผิดชอบอยู่ ({myJobs.length})
+2. งานที่ฉันรับผิดชอบอยู่ ({myJobs.length})
           </h2>
 
           {myJobs.length === 0 ? (
@@ -1238,7 +1482,7 @@ export default function FieldOfficerDashboardPage() {
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                            1. สัญญาฉบับจริงอยู่ที่ไหน
+1. สัญญาฉบับจริงอยู่ที่ไหน
                           </label>
                           <select
                             value={
@@ -1263,7 +1507,7 @@ export default function FieldOfficerDashboardPage() {
 
                         <div>
                           <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                            2. การส่งไปรษณีย์ให้เจ้าของ
+2. การส่งไปรษณีย์ให้เจ้าของ
                           </label>
                           <div className="flex items-center gap-2 pt-1">
                             <button
@@ -1289,7 +1533,7 @@ export default function FieldOfficerDashboardPage() {
 
                         <div>
                           <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                            3. ลิงก์ / ไฟล์ใบตรวจห้อง
+3. ลิงก์ / ไฟล์ใบตรวจห้อง
                           </label>
                           <input
                             type="text"
@@ -1383,16 +1627,16 @@ export default function FieldOfficerDashboardPage() {
         {/* Section 3: คิวเปิดให้กดรับงาน */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
           <h2 className="text-base font-bold text-[#0B2545]">
-            3. คิวที่เปิดให้กดรับงาน ({openJobs.length})
+3. คิวที่เปิดให้กดรับงาน ({openJobs.length})
           </h2>
 
           {openJobs.length === 0 ? (
             <div className="py-8 text-center text-xs text-slate-400">
-              ไม่มีคิวว่างที่รอรับงานในขณะนี้
+              ไม่มีคิวว่างที่รอรับงานในขณะนี้ (คิวที่เวลาชนหรือไกลเกิน 5 กม. จะถูกคัดออกอัตโนมัติ)
             </div>
           ) : (
             <div className="space-y-3">
-              {openJobs.map((job) => (
+              {openJobs.map(({ job, slotEval }) => (
                 <div
                   key={job.id}
                   className="p-4 rounded-2xl border border-slate-200 hover:border-[#2596BE]/50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition"
@@ -1405,6 +1649,16 @@ export default function FieldOfficerDashboardPage() {
                       <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#F4F8FC] text-[#0B2545]">
                         {job.case_type}
                       </span>
+                      {slotEval.reasonType === 'same_project' && (
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                          🏢 {slotEval.badgeText}
+                        </span>
+                      )}
+                      {slotEval.reasonType === 'within_5km' && (
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-100 text-[#0B2545] border border-sky-300">
+                          📍 {slotEval.badgeText}
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs text-slate-600">
                       📅 {formatDisplayDate(job.date)} • ⏰{' '}
