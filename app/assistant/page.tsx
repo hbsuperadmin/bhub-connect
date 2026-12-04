@@ -142,18 +142,34 @@ function formatMoney(val?: number | null): string {
   return `${Number(val).toLocaleString('th-TH')} ฿`;
 }
 
+// แยกสีสถานะพอร์ทให้ชัดเจนทั้งป้ายและช่องเลือก
 function getStatusBadgeStyle(status: string): string {
   switch (status) {
     case 'เช่าปกติ':
-      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+      return 'bg-emerald-100/90 text-emerald-800 border-emerald-300';
     case 'ครบกำหนดแล้วย้ายออก':
-      return 'bg-slate-100 text-slate-700 border-slate-200';
+      return 'bg-slate-200/80 text-slate-800 border-slate-300';
     case 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)':
-      return 'bg-amber-50 text-amber-700 border-amber-200';
+      return 'bg-amber-100 text-amber-900 border-amber-300';
     case 'หลุดจากสต็อก':
-      return 'bg-rose-50 text-rose-700 border-rose-200';
+      return 'bg-rose-100 text-rose-800 border-rose-300';
     default:
       return 'bg-slate-100 text-slate-700 border-slate-200';
+  }
+}
+
+function getStatusSelectStyle(status: string): string {
+  switch (status) {
+    case 'เช่าปกติ':
+      return 'bg-emerald-50 text-emerald-900 border-emerald-300 font-bold';
+    case 'ครบกำหนดแล้วย้ายออก':
+      return 'bg-slate-100 text-slate-800 border-slate-300 font-bold';
+    case 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)':
+      return 'bg-amber-50 text-amber-900 border-amber-300 font-bold';
+    case 'หลุดจากสต็อก':
+      return 'bg-rose-50 text-rose-900 border-rose-300 font-bold';
+    default:
+      return 'bg-slate-50 text-slate-800 border-slate-200 font-semibold';
   }
 }
 
@@ -179,6 +195,7 @@ function isInvoiceForUnit(inv: SalesInvoiceRow, unit: BHubUnit): boolean {
 
 export default function BHubAssistantPage() {
   const [units, setUnits] = useState<BHubUnit[]>([]);
+  const [resignedNamesSet, setResignedNamesSet] = useState<Set<string>>(new Set());
   const [leaseHistory, setLeaseHistory] = useState<LeaseHistoryRow[]>([]);
   const [careLogs, setCareLogs] = useState<UnitCareLogRow[]>([]);
   const [salesInvoices, setSalesInvoices] = useState<SalesInvoiceRow[]>([]);
@@ -248,25 +265,51 @@ export default function BHubAssistantPage() {
   async function loadAllTables() {
     setLoading(true);
     try {
-      const [{ data: unitRows, error: unitErr }, { data: leaseRows }, { data: careRows }, { data: invRows }] =
-        await Promise.all([
-          supabase.from('bhub_units').select('*').order('bhub_code', { ascending: true }),
-          supabase
-            .from('bhub_lease_history')
-            .select('*')
-            .order('lease_start_date', { ascending: false }),
-          supabase
-            .from('bhub_unit_care_logs')
-            .select('*')
-            .order('event_date', { ascending: false }),
-          supabase
-            .from('bhub_sales_invoices')
-            .select('*')
-            .order('invoice_date', { ascending: false }),
-        ]);
+      const [
+        { data: unitRows, error: unitErr },
+        { data: leaseRows },
+        { data: careRows },
+        { data: invRows },
+        { data: empRows },
+      ] = await Promise.all([
+        supabase.from('bhub_units').select('*').order('bhub_code', { ascending: true }),
+        supabase
+          .from('bhub_lease_history')
+          .select('*')
+          .order('lease_start_date', { ascending: false }),
+        supabase
+          .from('bhub_unit_care_logs')
+          .select('*')
+          .order('event_date', { ascending: false }),
+        supabase
+          .from('bhub_sales_invoices')
+          .select('*')
+          .order('invoice_date', { ascending: false }),
+        supabase.from('bhub_employees').select('display_name, thai_nickname, aliases, employment_status'),
+      ]);
+
+      // รวบรวมรายชื่อพนักงานที่ลาออกจาก bhub_employees เพื่อเปลี่ยนสถานะอัตโนมัติจุดเดียว
+      const resignedSet = new Set<string>();
+      (empRows || []).forEach((emp: any) => {
+        if (emp.employment_status === 'ลาออก') {
+          if (emp.display_name) resignedSet.add(String(emp.display_name).trim().toLowerCase());
+          if (emp.thai_nickname) resignedSet.add(String(emp.thai_nickname).trim().toLowerCase());
+          (emp.aliases || []).forEach((al: string) => {
+            if (al) resignedSet.add(String(al).trim().toLowerCase());
+          });
+        }
+      });
+      setResignedNamesSet(resignedSet);
 
       if (!unitErr && unitRows) {
-        const list = unitRows as BHubUnit[];
+        const list = (unitRows as BHubUnit[]).map((u) => {
+          const agKey = (u.ag_pc || '').trim().toLowerCase();
+          const isResigned = u.pc_status === 'ลาออก (ส่งคลังกลาง)' || (agKey && resignedSet.has(agKey));
+          return {
+            ...u,
+            pc_status: isResigned ? 'ลาออก (ส่งคลังกลาง)' : u.pc_status || 'ยังทำงานอยู่',
+          };
+        });
         setUnits(list);
         if (list.length > 0) {
           setSelectedUnitId((prev) => prev || list[0].id);
@@ -279,6 +322,89 @@ export default function BHubAssistantPage() {
       setLoading(false);
     }
   }
+
+  // คำนวณผู้รับช่วงต่อที่เหมาะสมและเหตุผล เพื่อให้ทีมแอดมินตัดสินใจโยกบัญชีได้ทันที
+  const handoverRecommendation = useMemo(() => {
+    if (!activeUnit) return null;
+
+    const agKey = (activeUnit.ag_pc || '').trim().toLowerCase();
+    const isResigned =
+      pcStatus === 'ลาออก (ส่งคลังกลาง)' || (agKey && resignedNamesSet.has(agKey));
+
+    if (!isResigned) return null;
+
+    // หา AG ที่ยังทำงานอยู่และมีพอร์ทในโครงการ/โซนเดียวกันมากที่สุด
+    const activeAgCountMap = new Map<string, number>();
+    units.forEach((u) => {
+      const candidate = (u.ag_pc || '').trim();
+      const cKey = candidate.toLowerCase();
+      if (!candidate || resignedNamesSet.has(cKey)) return;
+      if (u.portfolio_status === 'เช่าปกติ') {
+        const sameProjOrZone =
+          u.project_name === activeUnit.project_name ||
+          (activeUnit.zone_location && u.zone_location === activeUnit.zone_location);
+        if (sameProjOrZone) {
+          activeAgCountMap.set(candidate, (activeAgCountMap.get(candidate) || 0) + 1);
+        }
+      }
+    });
+
+    const topActiveAg =
+      Array.from(activeAgCountMap.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ||
+      'Center (ทีมดูแลกลาง)';
+
+    const reasons: string[] = [];
+    if (activeUnit.ag_pc) {
+      reasons.push(`ผู้ดูแลเดิม (${activeUnit.ag_pc}) อยู่ในสถานะลาออก/พ้นหน้าที่`);
+    } else {
+      reasons.push('ห้องยังไม่มีผู้ดูแลหลักในระบบ');
+    }
+
+    if (portfolioStatus === 'เช่าปกติ') {
+      reasons.push('ห้องยังอยู่ในสถานะเช่าปกติ มีฐานค่าเช่าและต้องดูแลต่อเนื่อง');
+    } else if (portfolioStatus === 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)') {
+      reasons.push('เป็นเคสยกเลิก/มีปัญหาที่กำลังหาลูกค้าใหม่ ต้องเร่งประสานต่อทันที');
+    } else if (portfolioStatus === 'ครบกำหนดแล้วย้ายออก') {
+      reasons.push('ครบกำหนดย้ายออกแล้ว ต้องติดตามตรวจรับห้อง คืนเงินประกัน และหาผู้เช่ารอบใหม่');
+    }
+
+    const daysLeft = calculateDaysUntil(latestLeaseEnd || activeUnit.latest_lease_end, todayStr);
+    if (daysLeft !== null && daysLeft >= 0 && daysLeft <= 60) {
+      reasons.push(`สัญญาจะครบกำหนดในอีก ${daysLeft} วัน`);
+    }
+
+    const notes: string[] = [];
+    if (
+      (currentTenantName || '').includes(',') ||
+      (currentTenantName || '').includes('และ') ||
+      (currentTenantName || '').includes('คุณ') && (currentTenantName || '').split('คุณ').length > 2
+    ) {
+      notes.push('ช่องผู้เช่าปัจจุบันมีหลายชื่อ — ควรแยกชื่อผู้เช่าหลักและผู้ร่วมเช่าให้ชัดเจนก่อนส่งต่อ');
+    }
+    if (!currentOwnerPhone) {
+      notes.push('ยังไม่พบเบอร์ติดต่อเจ้าของในแฟ้ม — ควรตรวจเบอร์เจ้าของจากสัญญาหรือใบแจ้งหนี้ก่อนโทร');
+    }
+    if (!tm30Ref || tm30Ref.includes('ยังไม่ได้')) {
+      notes.push('ข้อมูล TM30 / รหัสผ่านยังไม่ได้บันทึกหรือยังไม่สมบูรณ์');
+    }
+
+    return {
+      suggestedAssignee: topActiveAg,
+      reasons,
+      notes,
+    };
+  }, [
+    activeUnit,
+    pcStatus,
+    resignedNamesSet,
+    units,
+    portfolioStatus,
+    latestLeaseEnd,
+    todayStr,
+    currentTenantName,
+    currentOwnerPhone,
+    tm30Ref,
+  ]);
 
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
@@ -346,7 +472,11 @@ export default function BHubAssistantPage() {
         : ''
     );
     setLatestLeaseEnd(activeUnit.latest_lease_end || '');
-    setPcStatus(activeUnit.pc_status || PC_STATUS_OPTIONS[0]);
+
+    const agKey = (activeUnit.ag_pc || '').trim().toLowerCase();
+    const isResigned =
+      activeUnit.pc_status === 'ลาออก (ส่งคลังกลาง)' || (agKey && resignedNamesSet.has(agKey));
+    setPcStatus(isResigned ? 'ลาออก (ส่งคลังกลาง)' : 'ยังทำงานอยู่');
     setCenterAssignee(activeUnit.center_assignee || '');
     setTm30Ref(activeUnit.tm30_ref || '');
 
@@ -368,9 +498,16 @@ export default function BHubAssistantPage() {
     setPhotoAfter('');
     setShowAddLeaseForm(false);
     setShowAddCareForm(false);
-  }, [activeUnit?.id]);
+  }, [activeUnit?.id, resignedNamesSet]);
 
-  // ผสานประวัติรอบสัญญาจาก bhub_lease_history และใบแจ้งหนี้ที่เก็บเงินแล้วใน bhub_sales_invoices
+  // จุดเดียว: เมื่อเปลี่ยนสถานะ AG(PC) เป็นลาออก และช่องผู้รับช่วงต่อยังว่าง ให้เติมผู้รับช่วงต่อแนะนำให้อัตโนมัติ
+  function handlePcStatusChange(nextStatus: string) {
+    setPcStatus(nextStatus);
+    if (nextStatus === 'ลาออก (ส่งคลังกลาง)' && !centerAssignee.trim() && handoverRecommendation) {
+      setCenterAssignee(handoverRecommendation.suggestedAssignee);
+    }
+  }
+
   const activeUnitLeases = useMemo(() => {
     if (!activeUnit) return [];
     const directRows = leaseHistory
@@ -417,7 +554,6 @@ export default function BHubAssistantPage() {
     return [...directRows, ...invoiceLeaseRows];
   }, [leaseHistory, salesInvoices, activeUnit]);
 
-  // ผสานประวัติการดูแลหน้างานจาก bhub_unit_care_logs และหมายเหตุ/ค่าใช้จ่าย/โอนตรงจากใบแจ้งหนี้
   const activeUnitCareLogs = useMemo(() => {
     if (!activeUnit) return [];
     const directCare = careLogs
@@ -548,6 +684,11 @@ export default function BHubAssistantPage() {
 
     try {
       const rentNumber = currentRent.trim() === '' ? null : Number(currentRent);
+      const effectiveAssignee =
+        pcStatus === 'ลาออก (ส่งคลังกลาง)'
+          ? centerAssignee.trim() || handoverRecommendation?.suggestedAssignee || 'Center (ทีมดูแลกลาง)'
+          : centerAssignee.trim() || null;
+
       const payload = {
         portfolio_status: portfolioStatus,
         owner_mode: ownerMode,
@@ -558,7 +699,7 @@ export default function BHubAssistantPage() {
         current_rent: rentNumber,
         latest_lease_end: latestLeaseEnd || null,
         pc_status: pcStatus,
-        center_assignee: centerAssignee.trim() || null,
+        center_assignee: effectiveAssignee,
         tm30_ref: tm30Ref.trim() || null,
         updated_at: new Date().toISOString(),
       };
@@ -572,6 +713,7 @@ export default function BHubAssistantPage() {
 
       if (error) throw error;
       if (data) {
+        setCenterAssignee(effectiveAssignee || '');
         setUnits((prev) => prev.map((u) => (u.id === activeUnit.id ? (data as BHubUnit) : u)));
       }
       setStatusMessage('บันทึกการอัปเดตสถานะห้องเรียบร้อยแล้ว');
@@ -751,6 +893,13 @@ export default function BHubAssistantPage() {
             </button>
 
             <Link
+              href="/employees"
+              className="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold transition"
+            >
+              👥 พนักงาน & สถานะ
+            </Link>
+
+            <Link
               href="/executive"
               className="px-3.5 py-2 rounded-xl bg-sky-50 border border-sky-200 hover:bg-sky-100 text-sky-900 text-xs font-semibold transition"
             >
@@ -788,7 +937,7 @@ export default function BHubAssistantPage() {
               className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                 statusFilter === st
                   ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  : `${getStatusBadgeStyle(st)} hover:opacity-90`
               }`}
             >
               {st} ({summaryCounts[st] ?? 0})
@@ -1003,16 +1152,16 @@ export default function BHubAssistantPage() {
                         <span>ค่าเช่า {formatMoney(u.current_rent)}</span>
                         <span>PC: {u.ag_pc || '-'}</span>
                       </div>
-                      <div className="mt-1.5 flex items-center justify-between">
+                      <div className="mt-1.5 flex items-center justify-between gap-2">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-medium border ${getStatusBadgeStyle(
+                          className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${getStatusBadgeStyle(
                             u.portfolio_status
                           )}`}
                         >
                           {u.portfolio_status}
                         </span>
                         {u.latest_lease_end && (
-                          <span className="text-[11px] text-slate-400">
+                          <span className="text-[11px] text-slate-400 shrink-0">
                             หมด {u.latest_lease_end}
                           </span>
                         )}
@@ -1064,6 +1213,44 @@ export default function BHubAssistantPage() {
                       </button>
                     </div>
                   </div>
+
+                  {/* แสดงคำแนะนำการโยกผู้ดูแล เหตุผล และจุดสังเกตให้ทีมแอดมินเห็นทันทีเมื่อ AG ลาออก */}
+                  {handoverRecommendation && (
+                    <div className="p-4 rounded-xl bg-rose-50/70 border border-rose-200 text-xs space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-bold text-rose-900">
+                          ⚠️ บัญชีนี้ต้องโยกผู้ดูแล — แนะนำให้ส่งต่อ: {handoverRecommendation.suggestedAssignee}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setCenterAssignee(handoverRecommendation.suggestedAssignee)}
+                          className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          ใช้ชื่อที่แนะนำ
+                        </button>
+                      </div>
+
+                      <div className="text-rose-800 space-y-1">
+                        <div className="font-semibold">เหตุผลที่ต้องโยก:</div>
+                        <ul className="list-disc list-inside space-y-0.5 text-rose-900/90">
+                          {handoverRecommendation.reasons.map((r, idx) => (
+                            <li key={idx}>{r}</li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      {handoverRecommendation.notes.length > 0 && (
+                        <div className="pt-1.5 border-t border-rose-200/80 text-amber-950 bg-amber-50/90 p-2.5 rounded-lg">
+                          <div className="font-bold text-amber-900 mb-1">จุดสังเกตก่อนส่งต่อ:</div>
+                          <ul className="list-disc list-inside space-y-0.5">
+                            {handoverRecommendation.notes.map((n, idx) => (
+                              <li key={idx}>{n}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
                     <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
@@ -1142,7 +1329,9 @@ export default function BHubAssistantPage() {
                         <select
                           value={portfolioStatus}
                           onChange={(e) => setPortfolioStatus(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
+                          className={`w-full px-3.5 py-2.5 rounded-xl border focus:outline-none focus:border-[#2596BE] ${getStatusSelectStyle(
+                            portfolioStatus
+                          )}`}
                         >
                           {PORTFOLIO_STATUS_OPTIONS.map((opt) => (
                             <option key={opt} value={opt}>
@@ -1175,8 +1364,12 @@ export default function BHubAssistantPage() {
                         </label>
                         <select
                           value={pcStatus}
-                          onChange={(e) => setPcStatus(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
+                          onChange={(e) => handlePcStatusChange(e.target.value)}
+                          className={`w-full px-3.5 py-2.5 rounded-xl border focus:outline-none focus:border-[#2596BE] ${
+                            pcStatus === 'ลาออก (ส่งคลังกลาง)'
+                              ? 'bg-rose-50 text-rose-900 border-rose-300 font-bold'
+                              : 'bg-emerald-50 text-emerald-900 border-emerald-300 font-semibold'
+                          }`}
                         >
                           {PC_STATUS_OPTIONS.map((opt) => (
                             <option key={opt} value={opt}>
@@ -1265,7 +1458,11 @@ export default function BHubAssistantPage() {
                           type="text"
                           value={centerAssignee}
                           onChange={(e) => setCenterAssignee(e.target.value)}
-                          placeholder="กรอกเมื่อ AG(PC) ลาออก"
+                          placeholder={
+                            handoverRecommendation
+                              ? `แนะนำ: ${handoverRecommendation.suggestedAssignee}`
+                              : 'กรอกเมื่อ AG(PC) ลาออก'
+                          }
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
                         />
                       </div>
