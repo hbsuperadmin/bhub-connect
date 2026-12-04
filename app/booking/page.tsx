@@ -191,9 +191,25 @@ function getHomeRouteByRole(role?: string | null): string {
   if (ADMIN_DASHBOARD_ROLES.has(r)) {
     return '/';
   }
+  if (
+    r === 'bhub_contract' ||
+    r === 'contract_admin' ||
+    r === 'admin_staff' ||
+    r === 'staff'
+  ) {
+    return '/queue';
+  }
   if (r === 'bhubfo' || r === 'bhubfield') return '/field';
   if (r === 'agent' || r === 'ag') return '/my-work';
   return '/my-work';
+}
+
+function extractStartTimeForDb(slotText: string, hasFieldSlot: boolean): string | null {
+  if (!hasFieldSlot || !slotText) return null;
+  const match = slotText.match(/(\d{1,2}:\d{2})/);
+  if (!match) return null;
+  const [hh, mm] = match[1].split(':');
+  return `${hh.padStart(2, '0')}:${mm.padStart(2, '0')}:00`;
 }
 
 function formatThaiDateFromIso(isoStr?: string): string {
@@ -561,7 +577,14 @@ export default function BookingPage() {
   );
 
   const canBackToMainDashboard = useMemo(() => {
-    return ADMIN_DASHBOARD_ROLES.has(String(userRole || '').trim().toLowerCase());
+    const r = String(userRole || '').trim().toLowerCase();
+    return (
+      ADMIN_DASHBOARD_ROLES.has(r) ||
+      r === 'bhub_contract' ||
+      r === 'contract_admin' ||
+      r === 'admin_staff' ||
+      r === 'staff'
+    );
   }, [userRole]);
 
   async function loadInitialData() {
@@ -937,6 +960,8 @@ export default function BookingPage() {
     setSubmitting(true);
     try {
       const resolvedSlotText = needsFieldOfficer ? selectedSlot : 'ไม่ลงคิวภาคสนาม';
+      // ดึงเฉพาะเวลาเริ่มต้น (เช่น "15:30:00") เพื่อบันทึกเข้าคอลัมน์ time ชนิด time ใน Postgres ไม่ให้เกิด Error โซนเวลา
+      const dbStartTime = extractStartTimeForDb(selectedSlot, needsFieldOfficer);
 
       const tagText = !hasContractAdminStep
         ? `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | เฉพาะภาคสนาม (ไม่มีงานธุรการ) | ส่งงาน: เจ้าหน้าที่ BHub ภาคสนาม]`
@@ -963,7 +988,7 @@ export default function BookingPage() {
         requires_tm30: hasContractAdminStep ? isForeignTenant : false,
         termination_reason: isMoveOutCase ? terminationReason : null,
         date,
-        time: resolvedSlotText,
+        time: dbStartTime,
         time_slot: resolvedSlotText,
         agent_name: agentName.trim() || 'Agent',
         ag_pc: resolvedAgPc,
@@ -1100,7 +1125,7 @@ export default function BookingPage() {
                 className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-[#2596BE]/25 hover:bg-[#2596BE]/40 text-white border border-[#2596BE]/50 text-xs sm:text-sm font-bold whitespace-nowrap transition cursor-pointer"
               >
                 <span>←</span>
-                <span>Dashboard</span>
+                <span>กลับหน้าหลัก</span>
               </button>
             )}
             <button
@@ -1134,7 +1159,7 @@ export default function BookingPage() {
             <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h2 className="text-lg font-extrabold text-[#0B2545]">
-                  1. ข้อมูลห้องและประเภทเคส
+1. ข้อมูลห้องและประเภทเคส
                 </h2>
                 <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#0B2545] text-[#F5B041] border border-[#E89D25]">
                   BHub Connect • AG
@@ -1450,7 +1475,7 @@ export default function BookingPage() {
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
                   <div>
                     <h2 className="text-lg font-extrabold text-[#0B2545]">
-                      2. ข้อมูลสำหรับ Admin ฝ่ายออกสัญญา &amp; การส่งเอกสาร
+2. ข้อมูลสำหรับ Admin ฝ่ายออกสัญญา &amp; การส่งเอกสาร
                     </h2>
                     <p className="text-sm text-slate-700 mt-0.5">
                       ระบุรายละเอียดสัญญาและแนบลิงก์ใบจองเพื่อให้แอดมินออกสัญญาได้ถูกต้อง
@@ -2424,7 +2449,7 @@ export default function BookingPage() {
                               key={item.id}
                               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold border ${badgeColorClass}`}
                             >
-                              • {officer} ({slotText}) • โซน: {zoneText}
+- {officer} ({slotText}) • โซน: {zoneText}
                             </span>
                           );
                         })}
@@ -2503,7 +2528,7 @@ export default function BookingPage() {
                 onClick={handleBackToDashboard}
                 className="flex-1 py-2.5 px-4 rounded-xl bg-[#0B2545] hover:bg-[#133866] text-white text-sm font-bold transition cursor-pointer"
               >
-                กลับหน้า Dashboard ของฉัน
+                กลับหน้าหลักของฉัน
               </button>
               <button
                 type="button"
