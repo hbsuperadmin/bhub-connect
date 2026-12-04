@@ -88,6 +88,14 @@ function normalizeSystemRole(rawRole?: string | null): NormalizedRole {
   return 'agent';
 }
 
+function getRedirectRouteByRole(role: NormalizedRole): string | null {
+  if (role === 'bhub_contract') return '/queue';
+  if (role === 'bhubfo') return '/field';
+  if (role === 'agent') return '/my-work';
+  if (!DASHBOARD_ALLOWED_ROLES.has(role)) return '/my-work';
+  return null;
+}
+
 function extractAdminAssigneeFromNotes(notes?: string | null): string {
   if (!notes) return '';
   const match = notes.match(/\[ธุรการรับงาน:\s*([^\]]+)\]/);
@@ -123,6 +131,7 @@ export default function DashboardPage() {
   const [officers, setOfficers] = useState<UserProfile[]>([]);
   const [adminStaff, setAdminStaff] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isRedirecting, setIsRedirecting] = useState(false);
   const [todayStr, setTodayStr] = useState('');
 
   // โหมดปลดล็อกแก้ไขแยกตามแถว (ป้องกันแอดมินเผลอเปลี่ยนสถานะโดยไม่ตั้งใจ)
@@ -205,7 +214,21 @@ export default function DashboardPage() {
       } = await supabase.auth.getUser();
 
       if (!user) {
+        setIsRedirecting(true);
         router.replace('/login');
+        return;
+      }
+
+      // เช็ก Role จาก metadata ก่อนเพื่อเปลี่ยนเส้นทางทันทีโดยไม่หน่วงหน้า Dashboard
+      const metaRole = normalizeSystemRole(user.user_metadata?.role);
+      const immediateRedirect = getRedirectRouteByRole(metaRole);
+      if (
+        immediateRedirect &&
+        user.user_metadata?.role !== undefined &&
+        user.user_metadata?.role !== null
+      ) {
+        setIsRedirecting(true);
+        router.replace(immediateRedirect);
         return;
       }
 
@@ -219,29 +242,15 @@ export default function DashboardPage() {
         id: user.id,
         name: user.email?.split('@')[0] || 'ผู้ใช้งาน',
         email: user.email,
-        role: 'agent',
+        role: user.user_metadata?.role || 'agent',
       };
 
       const normalizedRole = normalizeSystemRole(resolvedProfile.role);
+      const targetRoute = getRedirectRouteByRole(normalizedRole);
 
-      // ล็อกไม่ให้ Role อื่นเข้าหน้า Dashboard หลัก (/)
-      if (normalizedRole === 'bhub_contract') {
-        router.replace('/queue');
-        return;
-      }
-
-      if (normalizedRole === 'bhubfo') {
-        router.replace('/field');
-        return;
-      }
-
-      if (normalizedRole === 'agent') {
-        router.replace('/my-work');
-        return;
-      }
-
-      if (!DASHBOARD_ALLOWED_ROLES.has(normalizedRole)) {
-        router.replace('/my-work');
+      if (targetRoute) {
+        setIsRedirecting(true);
+        router.replace(targetRoute);
         return;
       }
 
@@ -744,12 +753,20 @@ export default function DashboardPage() {
     });
   }, [appointments, queueTasks, adminStaff, officers, statusFilter, dateFilter, searchQuery]);
 
+  if (isRedirecting) {
+    return null;
+  }
+
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F4F8FC] text-[#0B2545] text-sm font-semibold">
-        กำลังโหลดข้อมูลระบบ BHub Connect...
+        กำลังตรวจสอบสิทธิ์และโหลดระบบ...
       </div>
     );
+  }
+
+  if (!currentUser || !DASHBOARD_ALLOWED_ROLES.has(normalizeSystemRole(currentUser.role))) {
+    return null;
   }
 
   return (
