@@ -107,6 +107,12 @@ function formatDisplayDate(dateStr?: string | null) {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+function formatAgDisplayName(rawName: string): string {
+  const trimmed = String(rawName || '').trim();
+  if (!trimmed || trimmed === 'ไม่ระบุ AG') return 'ไม่ระบุ AG';
+  return trimmed.replace(/^(ag\s*)+/i, 'AG ');
+}
+
 function extractFieldFromNotes(notes: string, label: string): string | null {
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const regex = new RegExp(`${escaped}:\\s*([^|•\\]\\)\\n]+)`, 'i');
@@ -301,6 +307,7 @@ export default function QueueSummaryPage() {
     monthFiltered.forEach((task) => {
       const meta = parseTaskMeta(task);
       const isNew = !meta.isRenewal;
+      const normalizedAg = formatAgDisplayName(meta.primaryAgName);
 
       if (meta.progressState === 'ยกเลิก') {
         totalCancelled += 1;
@@ -321,10 +328,9 @@ export default function QueueSummaryPage() {
         if (isNew) totalNewCounted += 1;
         else totalRenewalCounted += 1;
 
-        const agKey = meta.primaryAgName || 'ไม่ระบุ AG';
-        if (!agMap.has(agKey)) {
-          agMap.set(agKey, {
-            agName: agKey,
+        if (!agMap.has(normalizedAg)) {
+          agMap.set(normalizedAg, {
+            agName: normalizedAg,
             newCount: 0,
             renewalCount: 0,
             issuedOnlyCount: 0,
@@ -332,7 +338,7 @@ export default function QueueSummaryPage() {
             totalCases: 0,
           });
         }
-        const row = agMap.get(agKey)!;
+        const row = agMap.get(normalizedAg)!;
         if (isNew) row.newCount += 1;
         else row.renewalCount += 1;
 
@@ -345,7 +351,7 @@ export default function QueueSummaryPage() {
       allItems.push({
         id: task.id,
         projectRoom: meta.headerLine,
-        agName: meta.primaryAgName,
+        agName: normalizedAg,
         fieldOfficer: meta.fieldOfficer,
         contractKind: isNew ? 'สัญญาใหม่' : 'ต่อสัญญา',
         progressState: meta.progressState,
