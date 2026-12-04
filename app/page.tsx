@@ -930,7 +930,7 @@ export default function DashboardPage() {
 
             <div className="space-y-1 pt-2 border-t border-white/10">
               <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-sky-300/75">
-                3. ธุรการ &amp; รายงานฝ่ายบริหาร
+                3. ธุรการ &amp; เชื่อมโยงข้อมูล
               </div>
               <Link
                 href="/queue"
@@ -942,6 +942,18 @@ export default function DashboardPage() {
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-xs font-extrabold bg-[#E89D25] text-[#0B2545]">
                   {stats.adminQueueCount}
+                </span>
+              </Link>
+              <Link
+                href="/assistant"
+                className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-amber-400/20 text-[#F5B041] hover:bg-amber-400/30 border border-amber-300/30 font-extrabold transition"
+              >
+                <span className="flex items-center gap-2.5">
+                  <span>🤖</span>
+                  <span>BHub Assistant</span>
+                </span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#2596BE] text-white">
+                  เชื่อมข้อมูล
                 </span>
               </Link>
               {canViewExecReports && (
@@ -1031,6 +1043,12 @@ export default function DashboardPage() {
               className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#0B2545] text-white border-b-2 border-[#E89D25] text-xs sm:text-sm font-bold hover:bg-[#143968] transition whitespace-nowrap"
             >
               + ลงคิวทำสัญญาใหม่
+            </Link>
+            <Link
+              href="/assistant"
+              className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-amber-400 text-[#0B2545] text-xs sm:text-sm font-extrabold hover:bg-amber-500 transition whitespace-nowrap"
+            >
+              🤖 BHub Assistant
             </Link>
             <Link
               href="/field"
