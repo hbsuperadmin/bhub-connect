@@ -31,26 +31,16 @@ interface CountedCaseDetail {
   id: string;
   projectRoom: string;
   agName: string;
-  assetGroup: 'ทรัพย์ Shop' | 'ทรัพย์นอก Shop';
   contractKind: 'สัญญาใหม่' | 'ต่อสัญญา';
-  isCarryOver: boolean;
   docIssuer: string;
   dueDate: string;
-  rate: number;
 }
 
 interface AgSummaryRow {
   agName: string;
-  shopNew: number;
-  shopRenewal: number;
-  nonShopNew: number;
-  nonShopRenewal: number;
-  carryOverPrevMonth: number;
-  totalNew: number;
-  totalRenewal: number;
+  newCount: number;
+  renewalCount: number;
   totalCases: number;
-  estimatedPay: number;
-  remarks: string[];
 }
 
 const ALLOWED_ROLES = new Set([
@@ -148,9 +138,6 @@ function parseTaskMeta(task: Task) {
 
   const adminAssignee = extractFieldFromNotes(combined, 'ธุรการรับงาน') || '';
   const docIssuer = extractFieldFromNotes(combined, 'เอกสารที่ออก') || '-';
-  const assetGroupTag = extractFieldFromNotes(combined, 'กลุ่มทรัพย์');
-  const isShopAsset = assetGroupTag === 'ทรัพย์ Shop';
-  const isCarryOver = combined.includes('[ตกเบิกเดือนก่อน]');
   const isRenewal =
     combined.includes('ต่อสัญญาเช่ารายปี') || combined.includes('ต่อสัญญาเช่า');
 
@@ -158,16 +145,12 @@ function parseTaskMeta(task: Task) {
     headerLine,
     primaryAgName,
     adminAssignee,
-    pc,
-    fo,
     docIssuer,
-    isShopAsset,
-    isCarryOver,
     isRenewal,
   };
 }
 
-export default function QueueCompensationSummaryPage() {
+export default function QueueSummaryPage() {
   const router = useRouter();
 
   const [allTasks, setAllTasks] = useState<Task[]>([]);
@@ -176,53 +159,6 @@ export default function QueueCompensationSummaryPage() {
   const [selectedAgFilter, setSelectedAgFilter] = useState<string>('ALL');
   const [userName, setUserName] = useState<string>('ธุรการ');
   const [loading, setLoading] = useState<boolean>(true);
-  const [showRateEditor, setShowRateEditor] = useState<boolean>(false);
-
-  const [rateShopNew, setRateShopNew] = useState<number>(0);
-  const [rateShopRenewal, setRateShopRenewal] = useState<number>(0);
-  const [rateNonShopNew, setRateNonShopNew] = useState<number>(0);
-  const [rateNonShopRenewal, setRateNonShopRenewal] = useState<number>(0);
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const savedRates = localStorage.getItem('bhub_admin_comp_rates');
-        if (savedRates) {
-          const parsed = JSON.parse(savedRates);
-          if (typeof parsed.shopNew === 'number') setRateShopNew(parsed.shopNew);
-          if (typeof parsed.shopRenewal === 'number') setRateShopRenewal(parsed.shopRenewal);
-          if (typeof parsed.nonShopNew === 'number') setRateNonShopNew(parsed.nonShopNew);
-          if (typeof parsed.nonShopRenewal === 'number') setRateNonShopRenewal(parsed.nonShopRenewal);
-        }
-      } catch {
-        // ignore
-      }
-    }
-  }, []);
-
-  function updateCompRate(
-    field: 'shopNew' | 'shopRenewal' | 'nonShopNew' | 'nonShopRenewal',
-    val: number
-  ) {
-    const cleanVal = Number.isFinite(val) && val >= 0 ? val : 0;
-    const nextRates = {
-      shopNew: field === 'shopNew' ? cleanVal : rateShopNew,
-      shopRenewal: field === 'shopRenewal' ? cleanVal : rateShopRenewal,
-      nonShopNew: field === 'nonShopNew' ? cleanVal : rateNonShopNew,
-      nonShopRenewal: field === 'nonShopRenewal' ? cleanVal : rateNonShopRenewal,
-    };
-    setRateShopNew(nextRates.shopNew);
-    setRateShopRenewal(nextRates.shopRenewal);
-    setRateNonShopNew(nextRates.nonShopNew);
-    setRateNonShopRenewal(nextRates.nonShopRenewal);
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem('bhub_admin_comp_rates', JSON.stringify(nextRates));
-      } catch {
-        // ignore
-      }
-    }
-  }
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -300,7 +236,7 @@ export default function QueueCompensationSummaryPage() {
 
       setAllTasks(enriched);
     } catch (err) {
-      console.error('Error loading compensation summary:', err);
+      console.error('Error loading summary:', err);
     } finally {
       setLoading(false);
     }
@@ -321,28 +257,18 @@ export default function QueueCompensationSummaryPage() {
 
     let totalNewAll = 0;
     let totalRenewalAll = 0;
-    let totalShopNewAll = 0;
-    let totalShopRenewalAll = 0;
-    let totalNonShopNewAll = 0;
-    let totalNonShopRenewalAll = 0;
-    let totalCarryOverAll = 0;
-    let totalEstimatedPayAll = 0;
     let excludedSelfAgentCount = 0;
-    let excludedUnfinishedCount = 0;
 
     monthFiltered.forEach((task) => {
       const isCancelled =
         task.status === 'cancelled' || task.appt_status === 'ยกเลิก';
       if (isCancelled) return;
 
-      // เงื่อนไข 1: จ่ายต่อเมื่อทำสัญญาเรียบร้อยแล้วเท่านั้น
+      // นับเฉพาะเคสที่ทำสัญญาเรียบร้อยแล้วเท่านั้น
       const isCompleted =
         task.status === 'completed' ||
         task.appt_doc_status === 'ทำสัญญาเรียบร้อย';
-      if (!isCompleted) {
-        excludedUnfinishedCount += 1;
-        return;
-      }
+      if (!isCompleted) return;
 
       const meta = parseTaskMeta(task);
       const adminNameLower = (meta.adminAssignee || userName || '')
@@ -359,7 +285,7 @@ export default function QueueCompensationSummaryPage() {
         .map((s) => String(s).trim().toLowerCase())
         .filter((s) => s && s !== 'ไม่มี' && s !== 'ไม่ระบุ ag');
 
-      // เงื่อนไข 2: กรณีที่เป็นแอดมินรับงานเอเจ้นท์เอง ไม่นำมาคำนวณ
+      // ตัดเคสที่แอดมินรับงานเอเจ้นท์เองออก
       const isAdminSelfAgent =
         adminNameLower.length > 0 &&
         candidateAgLower.some(
@@ -375,85 +301,31 @@ export default function QueueCompensationSummaryPage() {
       if (!agMap.has(agKey)) {
         agMap.set(agKey, {
           agName: agKey,
-          shopNew: 0,
-          shopRenewal: 0,
-          nonShopNew: 0,
-          nonShopRenewal: 0,
-          carryOverPrevMonth: 0,
-          totalNew: 0,
-          totalRenewal: 0,
+          newCount: 0,
+          renewalCount: 0,
           totalCases: 0,
-          estimatedPay: 0,
-          remarks: [],
         });
       }
 
       const row = agMap.get(agKey)!;
 
-      const apptMonth = (task.appt_date || task.due_date || '').slice(0, 7);
-      const compMonth = (task.completed_at || '').slice(0, 7);
-      const autoCarryOver =
-        Boolean(selectedMonth) &&
-        Boolean(apptMonth) &&
-        apptMonth < selectedMonth &&
-        compMonth === selectedMonth;
-      const isCarryOver = meta.isCarryOver || autoCarryOver;
-
-      if (isCarryOver) {
-        row.carryOverPrevMonth += 1;
-        totalCarryOverAll += 1;
-        row.remarks.push(`ตกเบิก: ${meta.headerLine}`);
-      }
-
-      let caseRate = 0;
-      if (meta.isShopAsset) {
-        if (meta.isRenewal) {
-          row.shopRenewal += 1;
-          totalShopRenewalAll += 1;
-          caseRate = rateShopRenewal;
-        } else {
-          row.shopNew += 1;
-          totalShopNewAll += 1;
-          caseRate = rateShopNew;
-        }
-      } else {
-        if (meta.isRenewal) {
-          row.nonShopRenewal += 1;
-          totalNonShopRenewalAll += 1;
-          caseRate = rateNonShopRenewal;
-        } else {
-          row.nonShopNew += 1;
-          totalNonShopNewAll += 1;
-          caseRate = rateNonShopNew;
-        }
-      }
-
       if (meta.isRenewal) {
-        row.totalRenewal += 1;
+        row.renewalCount += 1;
         totalRenewalAll += 1;
       } else {
-        row.totalNew += 1;
+        row.newCount += 1;
         totalNewAll += 1;
       }
 
-      if (meta.docIssuer === 'สัญญาเจ้าของ') {
-        row.remarks.push(`สัญญาเจ้าของ (${meta.headerLine})`);
-      }
-
       row.totalCases += 1;
-      row.estimatedPay += caseRate;
-      totalEstimatedPayAll += caseRate;
 
       countedCases.push({
         id: task.id,
         projectRoom: meta.headerLine,
         agName: agKey,
-        assetGroup: meta.isShopAsset ? 'ทรัพย์ Shop' : 'ทรัพย์นอก Shop',
         contractKind: meta.isRenewal ? 'ต่อสัญญา' : 'สัญญาใหม่',
-        isCarryOver,
         docIssuer: meta.docIssuer,
         dueDate: task.due_date || task.appt_date || '',
-        rate: caseRate,
       });
     });
 
@@ -464,7 +336,11 @@ export default function QueueCompensationSummaryPage() {
 
     const visibleCases = countedCases.filter((c) => {
       if (selectedAgFilter !== 'ALL' && c.agName !== selectedAgFilter) return false;
-      if (q && !c.agName.toLowerCase().includes(q) && !c.projectRoom.toLowerCase().includes(q)) {
+      if (
+        q &&
+        !c.agName.toLowerCase().includes(q) &&
+        !c.projectRoom.toLowerCase().includes(q)
+      ) {
         return false;
       }
       return true;
@@ -475,42 +351,18 @@ export default function QueueCompensationSummaryPage() {
       visibleCases,
       totalNewAll,
       totalRenewalAll,
-      totalShopNewAll,
-      totalShopRenewalAll,
-      totalNonShopNewAll,
-      totalNonShopRenewalAll,
-      totalCarryOverAll,
       totalCasesAll: totalNewAll + totalRenewalAll,
-      totalEstimatedPayAll,
       excludedSelfAgentCount,
-      excludedUnfinishedCount,
     };
-  }, [
-    allTasks,
-    selectedMonth,
-    searchAg,
-    selectedAgFilter,
-    userName,
-    rateShopNew,
-    rateShopRenewal,
-    rateNonShopNew,
-    rateNonShopRenewal,
-  ]);
+  }, [allTasks, selectedMonth, searchAg, selectedAgFilter, userName]);
 
   function handleExportCsv() {
     const headers = [
       'ลำดับ',
-      'พนักงาน (AG)',
-      'ทรัพย์ Shop (สัญญาใหม่)',
-      'ทรัพย์ Shop (ต่อสัญญา)',
-      'ทรัพย์นอก Shop (สัญญาใหม่)',
-      'ทรัพย์นอก Shop (ต่อสัญญา)',
-      'ตกเบิกเดือนก่อน',
-      'รวมสัญญาใหม่',
-      'รวมต่อสัญญา',
-      'รวมทั้งหมด',
-      'ค่าตอบแทน (บาท)',
-      'หมายเหตุ',
+      'ชื่อเอเจ้นท์ (AG)',
+      'สัญญาใหม่ (ฉบับ)',
+      'ต่อสัญญา (ฉบับ)',
+      'รวมทั้งหมด (ฉบับ)',
     ];
 
     const csvLines = [
@@ -519,16 +371,9 @@ export default function QueueCompensationSummaryPage() {
         [
           i + 1,
           `"${r.agName.replace(/"/g, '""')}"`,
-          r.shopNew,
-          r.shopRenewal,
-          r.nonShopNew,
-          r.nonShopRenewal,
-          r.carryOverPrevMonth,
-          r.totalNew,
-          r.totalRenewal,
+          r.newCount,
+          r.renewalCount,
           r.totalCases,
-          r.estimatedPay,
-          `"${r.remarks.join('; ').replace(/"/g, '""')}"`,
         ].join(',')
       ),
     ];
@@ -539,7 +384,7 @@ export default function QueueCompensationSummaryPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `สรุปสัญญาเช่า_ธุรการ_${selectedMonth || 'ทั้งหมด'}.csv`;
+    a.download = `สรุปยอดออกสัญญา_${selectedMonth || 'ทั้งหมด'}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -548,24 +393,17 @@ export default function QueueCompensationSummaryPage() {
     <div className="min-h-screen bg-[#F4F8FC] text-slate-900">
       {/* Header */}
       <header className="bg-[#0B2545] text-white border-b-4 border-[#E89D25] px-4 sm:px-6 py-4 shadow-xs">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-xs font-bold text-[#F5B041]">
-              BHub Connect • รายงานฝ่ายออกสัญญา &amp; ค่าตอบแทนธุรการ
+              BHub Connect • รายงานฝ่ายออกสัญญา
             </div>
             <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
-              สรุปยอดออกสัญญา &amp; คำนวณค่าตอบแทนรายเดือน
+              สรุปจำนวนออกสัญญา &amp; ยอดใช้บริการแยกตาม AG
             </h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowRateEditor((prev) => !prev)}
-              className="px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/20 text-xs sm:text-sm font-bold transition cursor-pointer"
-            >
-              {showRateEditor ? 'ซ่อนตั้งค่าเรทราคา' : '⚙️ ตั้งค่าเรทค่าตอบแทน'}
-            </button>
             <button
               type="button"
               onClick={handleExportCsv}
@@ -583,7 +421,7 @@ export default function QueueCompensationSummaryPage() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto p-4 sm:p-6 space-y-5">
+      <main className="max-w-6xl mx-auto p-4 sm:p-6 space-y-5">
         {/* แถบตัวกรองเดือน & ค้นหา AG */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div className="flex flex-wrap items-end gap-3">
@@ -632,111 +470,43 @@ export default function QueueCompensationSummaryPage() {
           </div>
         </div>
 
-        {/* เงื่อนไขการคิดค่าตอบแทน */}
-        <div className="bg-amber-50/80 border border-[#E89D25] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-[#0B2545]">
-          <div>
-            <strong>กติกาการคำนวณ:</strong> 1) นับเฉพาะเคสที่ <strong>ทำสัญญาเรียบร้อยแล้ว</strong> เท่านั้น (ไม่รวมยกเลิก/งานค้าง) • 2) ตัดเคสที่ <strong>แอดมินรับงานเอเจ้นท์เอง</strong> ออกจากการคำนวณ
+        {/* การ์ดสรุปตัวเลขหลัก 3 ใบ */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+            <div className="text-sm font-bold text-slate-600">1. สัญญาใหม่ (ทำสัญญาเรียบร้อย)</div>
+            <div className="text-3xl sm:text-4xl font-extrabold text-[#2596BE] mt-2">
+              {report.totalNewAll}{' '}
+              <span className="text-sm font-semibold text-slate-500">ฉบับ</span>
+            </div>
           </div>
-          <div className="font-bold text-amber-900">
-            ตัดเคสแอดมินรับเองออก {report.excludedSelfAgentCount} เคส
+
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+            <div className="text-sm font-bold text-slate-600">2. ต่อสัญญา (ทำสัญญาเรียบร้อย)</div>
+            <div className="text-3xl sm:text-4xl font-extrabold text-[#D48817] mt-2">
+              {report.totalRenewalAll}{' '}
+              <span className="text-sm font-semibold text-slate-500">ฉบับ</span>
+            </div>
+          </div>
+
+          <div className="bg-[#0B2545] text-white p-5 rounded-2xl border-b-4 border-[#E89D25] shadow-2xs">
+            <div className="text-sm font-bold text-[#F5B041]">รวมทั้งหมด</div>
+            <div className="text-3xl sm:text-4xl font-extrabold text-white mt-2">
+              {report.totalCasesAll}{' '}
+              <span className="text-sm font-semibold text-sky-200">ฉบับ</span>
+            </div>
+            {report.excludedSelfAgentCount > 0 && (
+              <div className="text-[11px] text-sky-200/80 mt-1">
+                * ไม่รวมเคสที่แอดมินรับงานเอเจ้นท์เอง {report.excludedSelfAgentCount} ฉบับ
+              </div>
+            )}
           </div>
         </div>
 
-        {/* กล่องตั้งค่าเรทค่าตอบแทน (เปิด/ปิดได้) */}
-        {showRateEditor && (
-          <div className="bg-white rounded-2xl border border-[#2596BE]/40 p-4 shadow-2xs grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                เรททรัพย์ Shop • สัญญาใหม่ (บาท)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={rateShopNew || ''}
-                onChange={(e) => updateCompRate('shopNew', Number(e.target.value))}
-                placeholder="0"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-[#0B2545]"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                เรททรัพย์ Shop • ต่อสัญญา (บาท)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={rateShopRenewal || ''}
-                onChange={(e) => updateCompRate('shopRenewal', Number(e.target.value))}
-                placeholder="0"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-[#0B2545]"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                เรทนอก Shop • สัญญาใหม่ (บาท)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={rateNonShopNew || ''}
-                onChange={(e) => updateCompRate('nonShopNew', Number(e.target.value))}
-                placeholder="0"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-[#0B2545]"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                เรทนอก Shop • ต่อสัญญา (บาท)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={rateNonShopRenewal || ''}
-                onChange={(e) => updateCompRate('nonShopRenewal', Number(e.target.value))}
-                placeholder="0"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-[#0B2545]"
-              />
-            </div>
-          </div>
-        )}
-
-        {/* การ์ดสรุปตัวเลขหลัก 4 ใบ */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-            <div className="text-xs font-bold text-slate-600">จำนวนทำสัญญาใหม่ (สำเร็จ)</div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-[#2596BE] mt-1">
-              {report.totalNewAll} <span className="text-xs font-semibold text-slate-500">เคส</span>
-            </div>
-          </div>
-
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-            <div className="text-xs font-bold text-slate-600">จำนวนต่อสัญญา (สำเร็จ)</div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-[#D48817] mt-1">
-              {report.totalRenewalAll} <span className="text-xs font-semibold text-slate-500">เคส</span>
-            </div>
-          </div>
-
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-            <div className="text-xs font-bold text-slate-600">รวมออกสัญญาคิดผลงาน</div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-emerald-700 mt-1">
-              {report.totalCasesAll} <span className="text-xs font-semibold text-slate-500">เคส</span>
-            </div>
-          </div>
-
-          <div className="bg-[#0B2545] text-white p-4 rounded-2xl border-b-4 border-[#E89D25] shadow-2xs">
-            <div className="text-xs font-bold text-[#F5B041]">รวมค่าตอบแทนออกสัญญา</div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
-              {report.totalEstimatedPayAll.toLocaleString('en-US')}{' '}
-              <span className="text-xs font-semibold text-sky-200">บาท</span>
-            </div>
-          </div>
-        </div>
-
-        {/* ตารางหลักแยกตามรายชื่อพนักงาน (AG) ตรงตามโครงสร้าง Google Sheet */}
+        {/* ตารางสรุปแยกตามรายชื่อ AG */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-extrabold text-[#0B2545]">
-              ตารางสรุปจำนวนสัญญาแยกตามพนักงาน (AG)
+              สรุปจำนวนใช้บริการแยกตามรายชื่อ AG ({report.rows.length} ท่าน)
             </h2>
             {selectedAgFilter !== 'ALL' && (
               <button
@@ -753,46 +523,23 @@ export default function QueueCompensationSummaryPage() {
             <div className="p-8 text-center text-sm text-slate-500">กำลังโหลดข้อมูลสรุป...</div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+              <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="bg-[#0B2545] text-white border-b-2 border-[#E89D25]">
-                    <th className="py-3 px-3 font-bold text-center whitespace-nowrap">ลำดับ</th>
-                    <th className="py-3 px-4 font-bold whitespace-nowrap">พนักงาน (AG)</th>
-                    <th className="py-3 px-3 font-bold text-center bg-sky-900/60 whitespace-nowrap">
-                      Shop สัญญาใหม่
+                    <th className="py-3.5 px-4 font-bold text-center w-16">ลำดับ</th>
+                    <th className="py-3.5 px-4 font-bold">ชื่อเอเจ้นท์ (AG)</th>
+                    <th className="py-3.5 px-4 font-bold text-center">สัญญาใหม่ (ฉบับ)</th>
+                    <th className="py-3.5 px-4 font-bold text-center">ต่อสัญญา (ฉบับ)</th>
+                    <th className="py-3.5 px-4 font-bold text-center bg-[#E89D25] text-[#0B2545]">
+                      รวมทั้งหมด (ฉบับ)
                     </th>
-                    <th className="py-3 px-3 font-bold text-center bg-sky-900/60 whitespace-nowrap">
-                      Shop ต่อสัญญา
-                    </th>
-                    <th className="py-3 px-3 font-bold text-center whitespace-nowrap">
-                      นอก Shop สัญญาใหม่
-                    </th>
-                    <th className="py-3 px-3 font-bold text-center whitespace-nowrap">
-                      นอก Shop ต่อสัญญา
-                    </th>
-                    <th className="py-3 px-3 font-bold text-center whitespace-nowrap">
-                      ตกเบิกเดือนก่อน
-                    </th>
-                    <th className="py-3 px-3 font-bold text-center whitespace-nowrap">
-                      รวมสัญญาใหม่
-                    </th>
-                    <th className="py-3 px-3 font-bold text-center whitespace-nowrap">
-                      รวมต่อสัญญา
-                    </th>
-                    <th className="py-3 px-3 font-bold text-center bg-[#E89D25] text-[#0B2545] whitespace-nowrap">
-                      รวมทั้งหมด
-                    </th>
-                    <th className="py-3 px-4 font-bold text-right whitespace-nowrap">
-                      ค่าตอบแทน (บาท)
-                    </th>
-                    <th className="py-3 px-4 font-bold whitespace-nowrap">หมายเหตุ</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {report.rows.length === 0 ? (
                     <tr>
-                      <td colSpan={12} className="py-8 text-center text-slate-500">
-                        ไม่พบรายการที่ &quot;ทำสัญญาเรียบร้อย&quot; ตามเงื่อนไขที่เลือก
+                      <td colSpan={5} className="py-8 text-center text-slate-500">
+                        ไม่พบรายการที่ &quot;ทำสัญญาเรียบร้อย&quot; ในเงื่อนไขที่เลือก
                       </td>
                     </tr>
                   ) : (
@@ -808,41 +555,20 @@ export default function QueueCompensationSummaryPage() {
                             isSelected ? 'bg-amber-50' : 'hover:bg-sky-50/50'
                           }`}
                         >
-                          <td className="py-3 px-3 text-center text-slate-500 font-semibold">
+                          <td className="py-3.5 px-4 text-center text-slate-500 font-semibold">
                             {idx + 1}
                           </td>
-                          <td className="py-3 px-4 font-bold text-[#0B2545]">
+                          <td className="py-3.5 px-4 font-bold text-[#0B2545]">
                             {row.agName}
                           </td>
-                          <td className="py-3 px-3 text-center font-semibold">
-                            {row.shopNew || '-'}
+                          <td className="py-3.5 px-4 text-center font-bold text-[#2596BE]">
+                            {row.newCount}
                           </td>
-                          <td className="py-3 px-3 text-center font-semibold">
-                            {row.shopRenewal || '-'}
+                          <td className="py-3.5 px-4 text-center font-bold text-[#D48817]">
+                            {row.renewalCount}
                           </td>
-                          <td className="py-3 px-3 text-center font-semibold">
-                            {row.nonShopNew || '-'}
-                          </td>
-                          <td className="py-3 px-3 text-center font-semibold">
-                            {row.nonShopRenewal || '-'}
-                          </td>
-                          <td className="py-3 px-3 text-center font-semibold text-amber-800">
-                            {row.carryOverPrevMonth || '-'}
-                          </td>
-                          <td className="py-3 px-3 text-center font-bold text-[#2596BE]">
-                            {row.totalNew}
-                          </td>
-                          <td className="py-3 px-3 text-center font-bold text-[#D48817]">
-                            {row.totalRenewal}
-                          </td>
-                          <td className="py-3 px-3 text-center font-extrabold text-[#0B2545] bg-amber-50/70">
+                          <td className="py-3.5 px-4 text-center font-extrabold text-[#0B2545] bg-amber-50/70">
                             {row.totalCases}
-                          </td>
-                          <td className="py-3 px-4 text-right font-extrabold text-emerald-700">
-                            {row.estimatedPay.toLocaleString('en-US')}
-                          </td>
-                          <td className="py-3 px-4 text-xs text-slate-600">
-                            {row.remarks.length > 0 ? row.remarks.join(', ') : '-'}
                           </td>
                         </tr>
                       );
@@ -852,27 +578,18 @@ export default function QueueCompensationSummaryPage() {
                 {report.rows.length > 0 && (
                   <tfoot>
                     <tr className="bg-slate-100 font-extrabold text-[#0B2545] border-t-2 border-slate-300">
-                      <td colSpan={2} className="py-3 px-4 text-right">
+                      <td colSpan={2} className="py-3.5 px-4 text-right">
                         รวมทั้งหมด
                       </td>
-                      <td className="py-3 px-3 text-center">{report.totalShopNewAll}</td>
-                      <td className="py-3 px-3 text-center">{report.totalShopRenewalAll}</td>
-                      <td className="py-3 px-3 text-center">{report.totalNonShopNewAll}</td>
-                      <td className="py-3 px-3 text-center">{report.totalNonShopRenewalAll}</td>
-                      <td className="py-3 px-3 text-center">{report.totalCarryOverAll}</td>
-                      <td className="py-3 px-3 text-center text-[#2596BE]">
+                      <td className="py-3.5 px-4 text-center text-[#2596BE]">
                         {report.totalNewAll}
                       </td>
-                      <td className="py-3 px-3 text-center text-[#D48817]">
+                      <td className="py-3.5 px-4 text-center text-[#D48817]">
                         {report.totalRenewalAll}
                       </td>
-                      <td className="py-3 px-3 text-center bg-[#E89D25]/30">
+                      <td className="py-3.5 px-4 text-center bg-[#E89D25]/30">
                         {report.totalCasesAll}
                       </td>
-                      <td className="py-3 px-4 text-right text-emerald-700">
-                        {report.totalEstimatedPayAll.toLocaleString('en-US')}
-                      </td>
-                      <td className="py-3 px-4"></td>
                     </tr>
                   </tfoot>
                 )}
@@ -881,14 +598,14 @@ export default function QueueCompensationSummaryPage() {
           )}
         </div>
 
-        {/* รายชื่อเคสย่อยที่นำมาคำนวณ (เพื่อให้ธุรการตรวจสอบรายห้องได้สะดวก) */}
+        {/* รายชื่อห้องย่อยที่นำมาคิดยอด */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
             <h2 className="text-base font-extrabold text-[#0B2545]">
-              รายการห้องที่นำมาคิดยอด ({report.visibleCases.length} เคส)
+              รายการห้องที่ทำสัญญาเรียบร้อย ({report.visibleCases.length} ฉบับ)
             </h2>
             <span className="text-xs text-slate-500">
-              คลิกชื่อพนักงานในตารางด้านบนเพื่อกรองดูเฉพาะรายคนได้
+              คลิกชื่อ AG ในตารางด้านบนเพื่อกรองดูเฉพาะรายคนได้
             </span>
           </div>
 
@@ -896,41 +613,40 @@ export default function QueueCompensationSummaryPage() {
             <table className="w-full text-left border-collapse text-xs sm:text-sm">
               <thead>
                 <tr className="bg-slate-100 text-[#0B2545] border-b border-slate-200">
-                  <th className="py-2.5 px-4 font-bold">โครงการ / ห้อง</th>
-                  <th className="py-2.5 px-4 font-bold">พนักงาน (AG)</th>
-                  <th className="py-2.5 px-4 font-bold">กลุ่มทรัพย์</th>
-                  <th className="py-2.5 px-4 font-bold">ประเภทสัญญา</th>
-                  <th className="py-2.5 px-4 font-bold">เอกสารที่ออก</th>
-                  <th className="py-2.5 px-4 font-bold">วันที่นัด</th>
-                  <th className="py-2.5 px-4 font-bold text-right">ค่าตอบแทน (บาท)</th>
+                  <th className="py-3 px-4 font-bold">โครงการ / ห้อง</th>
+                  <th className="py-3 px-4 font-bold">ชื่อเอเจ้นท์ (AG)</th>
+                  <th className="py-3 px-4 font-bold">ประเภท</th>
+                  <th className="py-3 px-4 font-bold">เอกสารที่ออก</th>
+                  <th className="py-3 px-4 font-bold">วันที่นัด</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {report.visibleCases.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-6 text-center text-slate-500">
+                    <td colSpan={5} className="py-6 text-center text-slate-500">
                       ไม่มีรายการห้องในเงื่อนไขที่เลือก
                     </td>
                   </tr>
                 ) : (
                   report.visibleCases.map((c) => (
                     <tr key={c.id} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-4 font-bold text-[#0B2545]">
+                      <td className="py-3 px-4 font-bold text-[#0B2545]">
                         {c.projectRoom}
-                        {c.isCarryOver && (
-                          <span className="ml-2 px-2 py-0.5 rounded-full text-[11px] bg-amber-100 text-amber-900 font-bold">
-                            ตกเบิกเดือนก่อน
-                          </span>
-                        )}
                       </td>
-                      <td className="py-2.5 px-4 font-semibold">{c.agName}</td>
-                      <td className="py-2.5 px-4">{c.assetGroup}</td>
-                      <td className="py-2.5 px-4">{c.contractKind}</td>
-                      <td className="py-2.5 px-4">{c.docIssuer}</td>
-                      <td className="py-2.5 px-4">{formatDisplayDate(c.dueDate)}</td>
-                      <td className="py-2.5 px-4 text-right font-bold text-emerald-700">
-                        {c.rate.toLocaleString('en-US')}
+                      <td className="py-3 px-4 font-semibold">{c.agName}</td>
+                      <td className="py-3 px-4">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                            c.contractKind === 'สัญญาใหม่'
+                              ? 'bg-sky-100 text-[#0B2545]'
+                              : 'bg-amber-100 text-amber-900'
+                          }`}
+                        >
+                          {c.contractKind}
+                        </span>
                       </td>
+                      <td className="py-3 px-4">{c.docIssuer}</td>
+                      <td className="py-3 px-4">{formatDisplayDate(c.dueDate)}</td>
                     </tr>
                   ))
                 )}
