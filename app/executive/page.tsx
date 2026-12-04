@@ -56,9 +56,8 @@ export default function BHubExecutivePage() {
   const [loading, setLoading] = useState(true);
   const [todayStr, setTodayStr] = useState('');
 
-  // ตัวแปรจำลองความคุ้มค่าสาขา / โซน (ปรับตัวเลขได้สดบนหน้าจอ)
-  const [serviceFeePct, setServiceFeePct] = useState<number>(8.33); // เช่น ค่าบริหาร/ค่าคอมเฉลี่ยต่อเดือน ~1 เดือน/ปี (8.33%)
-  const [monthlyShopCost, setMonthlyShopCost] = useState<number>(45000); // ต้นทุนคงที่ต่อสาขา (ค่าเช่า+คน+น้ำไฟ)
+  const [serviceFeePct, setServiceFeePct] = useState<number>(8.33);
+  const [monthlyShopCost, setMonthlyShopCost] = useState<number>(45000);
   const [selectedZone, setSelectedZone] = useState<string>('ALL');
 
   useEffect(() => {
@@ -86,7 +85,9 @@ export default function BHubExecutivePage() {
     }
   }
 
-  // 1. สรุปตัวเลขภาพรวมระดับบริษัท (Executive KPIs)
+  const currentYear = todayStr ? Number(todayStr.slice(0, 4)) : 2026;
+  const lastYear = currentYear - 1;
+
   const kpi = useMemo(() => {
     const totalRooms = units.length;
     const activeUnits = units.filter((u) => u.portfolio_status === 'เช่าปกติ');
@@ -99,13 +100,8 @@ export default function BHubExecutivePage() {
     const activeMonthlyRent = activeUnits.reduce((sum, u) => sum + Number(u.current_rent || 0), 0);
     const avgRentPerRoom = activeUnits.length > 0 ? activeMonthlyRent / activeUnits.length : 0;
 
-    // อัตราการรักษาพอร์ท (ห้องเช่าปกติ / ห้องทั้งหมดที่ไม่หลุดถาวร)
     const retentionRate =
       totalRooms > 0 ? Math.round((activeUnits.length / totalRooms) * 1000) / 10 : 0;
-
-    // การเติบโตรายปี (YoY) จากปีที่เข้าสู่ระบบ
-    const currentYear = todayStr ? Number(todayStr.slice(0, 4)) : new Date().getFullYear();
-    const lastYear = currentYear - 1;
 
     const roomsThisYear = units.filter((u) => {
       const d = u.system_entry_date || u.latest_lease_end;
@@ -122,32 +118,31 @@ export default function BHubExecutivePage() {
         ? Math.round(((roomsThisYear - roomsLastYear) / roomsLastYear) * 1000) / 10
         : null;
 
-    // รายได้ค่าเช่าที่กำลังจะครบกำหนดใน 30 / 60 / 90 วัน (Revenue at Risk)
     let expiring30Rent = 0;
     let expiring30Count = 0;
     let expiring90Rent = 0;
     let expiring90Count = 0;
 
-    activeUnits.forEach((u) => {
-      const days = calculateDaysUntil(u.latest_lease_end, todayStr);
-      if (days !== null && days >= 0) {
-        if (days <= 30) {
-          expiring30Rent += Number(u.current_rent || 0);
-          expiring30Count += 1;
+    if (todayStr) {
+      activeUnits.forEach((u) => {
+        const days = calculateDaysUntil(u.latest_lease_end, todayStr);
+        if (days !== null && days >= 0) {
+          if (days <= 30) {
+            expiring30Rent += Number(u.current_rent || 0);
+            expiring30Count += 1;
+          }
+          if (days <= 90) {
+            expiring90Rent += Number(u.current_rent || 0);
+            expiring90Count += 1;
+          }
         }
-        if (days <= 90) {
-          expiring90Rent += Number(u.current_rent || 0);
-          expiring90Count += 1;
-        }
-      }
-    });
+      });
+    }
 
-    // ความเสี่ยงจาก AG(PC) ลาออกแต่ยังไม่ส่งมอบผู้ดูแลต่อ
     const unassignedResigned = units.filter(
       (u) => u.pc_status === 'ลาออก (ส่งคลังกลาง)' && !u.center_assignee
     );
 
-    // ส่วนต่างค่าเช่าสะสมจากการต่อสัญญา
     const renewalLeases = leases.filter((l) => (l.lease_type || '').includes('ต่อสัญญา'));
     const netRentDiff = leases.reduce((sum, l) => sum + Number(l.rent_diff_amount || 0), 0);
 
@@ -173,9 +168,8 @@ export default function BHubExecutivePage() {
       renewalCyclesCount: renewalLeases.length,
       netRentDiff,
     };
-  }, [units, leases, todayStr]);
+  }, [units, leases, todayStr, currentYear, lastYear]);
 
-  // 2. สรุปแยกตามสาขา / โซนพื้นที่ (Zone & Branch Viability)
   const zoneSummary = useMemo(() => {
     const map = new Map<
       string,
@@ -202,9 +196,6 @@ export default function BHubExecutivePage() {
       }
       careByCode.set(c.bhub_code, cur);
     });
-
-    const currentYear = todayStr ? Number(todayStr.slice(0, 4)) : new Date().getFullYear();
-    const lastYear = currentYear - 1;
 
     units.forEach((u) => {
       const z = u.zone_location || 'ไม่ระบุโซน';
@@ -264,9 +255,8 @@ export default function BHubExecutivePage() {
         };
       })
       .sort((a, b) => b.activeRent - a.activeRent);
-  }, [units, careLogs, todayStr, serviceFeePct, monthlyShopCost]);
+  }, [units, careLogs, currentYear, lastYear, serviceFeePct, monthlyShopCost]);
 
-  // 3. สรุปรายโครงการจริง (1 ห้อง = 1 รายการ ไม่นับซ้ำ)
   const projectSummary = useMemo(() => {
     const map = new Map<
       string,
@@ -336,7 +326,6 @@ export default function BHubExecutivePage() {
     return Array.from(map.values()).sort((a, b) => b.totalRooms - a.totalRooms);
   }, [units, careLogs, selectedZone]);
 
-  // 4. สัดส่วนการกระจายพอร์ทตาม AG(PC) (ตรวจความเสี่ยงพึ่งพาบุคคล)
   const agConcentration = useMemo(() => {
     const map = new Map<string, { name: string; activeRooms: number; activeRent: number }>();
     units
@@ -353,7 +342,6 @@ export default function BHubExecutivePage() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-800 antialiased">
-      {/* แถบหัวข้อสำหรับทีมบริหาร */}
       <header className="bg-white border-b border-slate-200/80 sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -399,7 +387,6 @@ export default function BHubExecutivePage() {
           </div>
         ) : (
           <>
-            {/* แถวที่ 1: 4 ตัวชี้วัดหลักระดับผู้บริหาร */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
                 <div className="text-xs font-medium text-slate-500">ลูกค้า / ห้องในมือทั้งหมด</div>
@@ -449,7 +436,6 @@ export default function BHubExecutivePage() {
               </div>
             </div>
 
-            {/* แถวที่ 2: เครื่องมือจำลองความคุ้มค่าของการมีช้อป / สาขา */}
             <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
                 <div>
@@ -564,9 +550,7 @@ export default function BHubExecutivePage() {
               </div>
             </div>
 
-            {/* แถวที่ 3: จำนวนลูกค้าในมือจริงรายโครงการ + ความเสี่ยงรายบุคคล AG(PC) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* ซ้าย (8 ส่วน): ตารางจำนวนห้องจริงแต่ละโครงการ */}
               <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -631,7 +615,6 @@ export default function BHubExecutivePage() {
                 </div>
               </div>
 
-              {/* ขวา (4 ส่วน): สุขภาพพอร์ทและการกระจายตัวของทีม AG(PC) */}
               <div className="lg:col-span-4 space-y-5">
                 <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-3">
                   <h3 className="text-sm font-bold text-slate-900">
