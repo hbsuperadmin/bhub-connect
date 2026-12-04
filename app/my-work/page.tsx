@@ -119,7 +119,6 @@ function extractFieldFromNotes(notes: string, label: string): string | null {
   return match ? match[1].trim() : null;
 }
 
-// สูตรคำนวณค่าออกสัญญาแบบขั้นบันได (=IFS(...))
 function calculateTieredContractFee(totalContracts: number): {
   totalFee: number;
   breakdown: string;
@@ -589,7 +588,7 @@ export default function QueueSummaryPage() {
           </label>
         </div>
 
-        {/* การ์ดสรุป 4 ใบ: สัญญาใหม่ / ต่อสัญญา / ออกสัญญาแล้ว / ยอดคำนวณค่าออกสัญญา */}
+        {/* การ์ดสรุป 4 ใบ: สัญญาใหม่ / ต่อสัญญา / จำนวนสัญญาที่ออกสัญญาแล้ว / ยอดคำนวณค่าออกสัญญา */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
             <div className="text-xs sm:text-sm font-bold text-slate-600">
