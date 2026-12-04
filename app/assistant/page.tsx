@@ -73,15 +73,8 @@ const PORTFOLIO_STATUS_OPTIONS = [
   'หลุดจากสต็อก',
 ] as const;
 
-const PC_STATUS_OPTIONS = [
-  'ยังทำงานอยู่',
-  'ลาออก (ส่งคลังกลาง)',
-] as const;
-
-const OWNER_MODE_OPTIONS = [
-  'เจ้าของคนเดียว',
-  'เปลี่ยนมือเจ้าของ',
-] as const;
+const PC_STATUS_OPTIONS = ['ยังทำงานอยู่', 'ลาออก (ส่งคลังกลาง)'] as const;
+const OWNER_MODE_OPTIONS = ['เจ้าของคนเดียว', 'เปลี่ยนมือเจ้าของ'] as const;
 
 const LEASE_TYPE_OPTIONS = [
   'สัญญาปีที่ 1',
@@ -126,7 +119,22 @@ function calculateYearsInSystem(startIsoDate?: string | null, referenceIsoDate?:
 
 function formatMoney(val?: number | null): string {
   if (val === null || val === undefined || Number.isNaN(Number(val))) return '-';
-  return `${Number(val).toLocaleString('th-TH')} บาท`;
+  return `${Number(val).toLocaleString('th-TH')} ฿`;
+}
+
+function getStatusBadgeStyle(status: string): string {
+  switch (status) {
+    case 'เช่าปกติ':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    case 'ครบกำหนดแล้วย้ายออก':
+      return 'bg-slate-100 text-slate-700 border-slate-200';
+    case 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)':
+      return 'bg-amber-50 text-amber-700 border-amber-200';
+    case 'หลุดจากสต็อก':
+      return 'bg-rose-50 text-rose-700 border-rose-200';
+    default:
+      return 'bg-slate-100 text-slate-700 border-slate-200';
+  }
 }
 
 export default function BHubAssistantPage() {
@@ -139,7 +147,13 @@ export default function BHubAssistantPage() {
   const [selectedUnitId, setSelectedUnitId] = useState<string>('');
   const [todayStr, setTodayStr] = useState('');
 
-  // ฟอร์มอัปเดตสถานะห้องและสิทธิ์ AG/Center (bhub_units)
+  // การควบคุม UI แบบไม่รกสายตา
+  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'LEASES' | 'CARE'>('OVERVIEW');
+  const [showAlertsDrawer, setShowAlertsDrawer] = useState(false);
+  const [showAddLeaseForm, setShowAddLeaseForm] = useState(false);
+  const [showAddCareForm, setShowAddCareForm] = useState(false);
+
+  // ฟอร์มอัปเดตสถานะห้องและสิทธิ์ AG/Center
   const [portfolioStatus, setPortfolioStatus] = useState<string>(PORTFOLIO_STATUS_OPTIONS[0]);
   const [ownerMode, setOwnerMode] = useState<string>(OWNER_MODE_OPTIONS[0]);
   const [currentOwnerName, setCurrentOwnerName] = useState('');
@@ -153,7 +167,7 @@ export default function BHubAssistantPage() {
   const [tm30Ref, setTm30Ref] = useState('');
   const [savingUnit, setSavingUnit] = useState(false);
 
-  // ฟอร์มเพิ่มประวัติรอบสัญญา / เปลี่ยนเจ้าของหรือผู้เช่า (bhub_lease_history)
+  // ฟอร์มเพิ่มประวัติรอบสัญญา
   const [leaseType, setLeaseType] = useState<string>(LEASE_TYPE_OPTIONS[0]);
   const [contractDate, setContractDate] = useState('');
   const [leaseStartDate, setLeaseStartDate] = useState('');
@@ -166,7 +180,7 @@ export default function BHubAssistantPage() {
   const [leaseRemarks, setLeaseRemarks] = useState('');
   const [savingLease, setSavingLease] = useState(false);
 
-  // ฟอร์มเพิ่มประวัติการดูแล / ส่งมอบ / ซ่อม / ใบเตือน / TM30 (bhub_unit_care_logs)
+  // ฟอร์มเพิ่มประวัติการดูแล
   const [eventDate, setEventDate] = useState('');
   const [careCategory, setCareCategory] = useState<string>(CARE_CATEGORY_OPTIONS[0]);
   const [inspectorOrStaff, setInspectorOrStaff] = useState('');
@@ -201,7 +215,7 @@ export default function BHubAssistantPage() {
           supabase
             .from('bhub_lease_history')
             .select('*')
-            .order('created_at', { ascending: false }),
+            .order('lease_start_date', { ascending: false }),
           supabase
             .from('bhub_unit_care_logs')
             .select('*')
@@ -235,8 +249,7 @@ export default function BHubAssistantPage() {
           (u.current_owner_name || '').toLowerCase().includes(q) ||
           (u.current_tenant_name || '').toLowerCase().includes(q) ||
           (u.ag_pc || '').toLowerCase().includes(q) ||
-          (u.ag_fo || '').toLowerCase().includes(q) ||
-          (u.field_inspector || '').toLowerCase().includes(q)
+          (u.ag_fo || '').toLowerCase().includes(q)
         );
       }
       return true;
@@ -286,6 +299,8 @@ export default function BHubAssistantPage() {
     setReturnDate('');
     setPhotoBefore('');
     setPhotoAfter('');
+    setShowAddLeaseForm(false);
+    setShowAddCareForm(false);
   }, [activeUnit?.id]);
 
   const activeUnitLeases = useMemo(() => {
@@ -338,26 +353,25 @@ export default function BHubAssistantPage() {
     const daysLeft = calculateDaysUntil(activeUnit.latest_lease_end, todayStr);
     const recentCare = activeUnitCareLogs
       .slice(0, 3)
-      .map((c) => `- [${c.event_date}] ${c.category}: ${c.detail_summary || '-'} (${c.inspector_or_staff || '-'})`)
+      .map((c) => `- [${c.event_date}] ${c.category}: ${c.detail_summary || '-'}`)
       .join('\n');
 
     return [
       `[BHub Assistant • แฟ้มประวัติห้อง & ส่งกลับ AG เจ้าของเคส]`,
-      `รหัส BHub: ${activeUnit.bhub_code} | ${activeUnit.project_name} ห้อง ${activeUnit.room_no}${
+      `โครงการ: ${activeUnit.project_name} | ห้อง ${activeUnit.room_no}${
         activeUnit.floor_no ? ` ชั้น ${activeUnit.floor_no}` : ''
       }`,
-      `โซน/ทำเล: ${activeUnit.zone_location || '-'} | อยู่ในระบบ: ${yearsStr}`,
-      `สถานะห้อง: ${portfolioStatus} | ค่าเช่าปัจจุบัน: ${formatMoney(Number(currentRent || 0))}`,
+      `โซน: ${activeUnit.zone_location || '-'} | อยู่ในระบบ: ${yearsStr}`,
+      `สถานะ: ${portfolioStatus} | ค่าเช่าปัจจุบัน: ${formatMoney(Number(currentRent || 0))}`,
       `เจ้าของ: ${currentOwnerName || '-'} (${currentOwnerPhone || '-'}) • ${ownerMode}`,
       `ผู้เช่า: ${currentTenantName || '-'} (${currentTenantPhone || '-'})`,
-      `AG(PC): ${activeUnit.ag_pc || '-'} (สถานะ: ${pcStatus})${
+      `AG(PC): ${activeUnit.ag_pc || '-'} (${pcStatus})${
         centerAssignee.trim() ? ` -> Center จัดสรร: ${centerAssignee.trim()}` : ''
-      } | AG(FO): ${activeUnit.ag_fo || '-'} | ผู้ตรวจห้อง: ${activeUnit.field_inspector || '-'}`,
+      }`,
       latestLeaseEnd
         ? `วันสิ้นสุดสัญญา: ${latestLeaseEnd}${daysLeft !== null ? ` (เหลืออีก ${daysLeft} วัน)` : ''}`
         : '',
-      tm30Ref.trim() ? `TM30 / รหัสอ้างอิง: ${tm30Ref.trim()}` : '',
-      recentCare ? `ประวัติการดูแลล่าสุดโดย BHub Assistant:\n${recentCare}` : '',
+      recentCare ? `ประวัติการดูแลล่าสุดโดย BHub:\n${recentCare}` : '',
     ]
       .filter(Boolean)
       .join('\n');
@@ -375,7 +389,6 @@ export default function BHubAssistantPage() {
     pcStatus,
     centerAssignee,
     latestLeaseEnd,
-    tm30Ref,
   ]);
 
   async function handleSaveUnitSnapshot(e: React.FormEvent) {
@@ -412,7 +425,7 @@ export default function BHubAssistantPage() {
       if (data) {
         setUnits((prev) => prev.map((u) => (u.id === activeUnit.id ? (data as BHubUnit) : u)));
       }
-      setStatusMessage('อัปเดตทะเบียนห้องและสถานะปัจจุบันเรียบร้อยแล้ว');
+      setStatusMessage('บันทึกการอัปเดตสถานะห้องเรียบร้อยแล้ว');
     } catch (err: any) {
       setStatusMessage(err?.message || 'อัปเดตข้อมูลห้องไม่สำเร็จ');
     } finally {
@@ -461,7 +474,6 @@ export default function BHubAssistantPage() {
         setLeaseHistory((prev) => [data as LeaseHistoryRow, ...prev]);
       }
 
-      // อัปเดตค่าเช่าล่าสุดและวันสิ้นสุดสัญญาในทะเบียนห้องอัตโนมัติ
       const unitUpdate: Record<string, any> = {
         current_rent: newNum,
         updated_at: new Date().toISOString(),
@@ -485,7 +497,8 @@ export default function BHubAssistantPage() {
       }
 
       setLeaseRemarks('');
-      setStatusMessage('บันทึกรอบสัญญาและประวัติการเปลี่ยนมือลงตารางประวัติเรียบร้อยแล้ว');
+      setShowAddLeaseForm(false);
+      setStatusMessage('เพิ่มประวัติรอบสัญญาใหม่เรียบร้อยแล้ว');
     } catch (err: any) {
       setStatusMessage(err?.message || 'บันทึกประวัติรอบสัญญาไม่สำเร็จ');
     } finally {
@@ -528,7 +541,8 @@ export default function BHubAssistantPage() {
       }
 
       setDetailSummary('');
-      setStatusMessage('บันทึกประวัติการดูแล / ส่งมอบ / ซ่อม / TM30 เรียบร้อยแล้ว');
+      setShowAddCareForm(false);
+      setStatusMessage('เพิ่มบันทึกการดูแลเรียบร้อยแล้ว');
     } catch (err: any) {
       setStatusMessage(err?.message || 'บันทึกประวัติการดูแลไม่สำเร็จ');
     } finally {
@@ -545,173 +559,227 @@ export default function BHubAssistantPage() {
     }
   }
 
+  const totalAlerts = alert30List.length + alert45List.length;
+
   return (
-    <div className="min-h-screen bg-[#F4F8FC] text-slate-900 p-4 sm:p-8">
-      <div className="max-w-7xl mx-auto space-y-6">
-        {/* ส่วนหัว */}
-        <div className="bg-[#0B2545] text-white p-6 rounded-2xl border-b-4 border-[#E89D25] flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <div className="text-xs font-bold text-[#F5B041]">
-              BHub Assistant • แฟ้มประวัติห้อง (เชื่อมต่อ Supabase 3 ตาราง)
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-800 antialiased">
+      {/* แถบหัวข้อด้านบนแบบเรียบ สบายตา */}
+      <header className="bg-white border-b border-slate-200/80 sticky top-0 z-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-2.5 h-8 rounded-full bg-[#0B2545]" />
+            <div>
+              <h1 className="text-lg sm:text-xl font-bold text-[#0B2545] tracking-tight">
+                แฟ้มประวัติห้อง (BHub Assistant)
+              </h1>
+              <p className="text-xs text-slate-500">
+                ฐานข้อมูลพอร์ทห้องเช่า • ประวัติสัญญา • บันทึกการดูแลหลังการเช่า
+              </p>
             </div>
-            <h1 className="text-xl sm:text-2xl font-extrabold mt-1">
-              แฟ้มประวัติห้อง (BHub Assistant)
-            </h1>
-            <p className="text-xs text-sky-100/85 mt-1">
-              เชื่อม bhub_units, bhub_lease_history และ bhub_unit_care_logs • เตือนต่อสัญญา 45/30 วัน • กติกา AG(PC) อยู่ vs ลาออกส่งคลังกลางให้ Center
-            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href="/"
-              className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-white/15"
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setShowAlertsDrawer((prev) => !prev)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer flex items-center gap-2 ${
+                totalAlerts > 0
+                  ? 'bg-amber-50/90 border-amber-200 text-amber-900 hover:bg-amber-100/80'
+                  : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+              }`}
             >
-              ← กลับหน้า Dashboard
-            </Link>
+              <span>🔔 เคสใกล้หมดสัญญา 45/30 วัน</span>
+              <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[11px] font-bold">
+                {totalAlerts}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={loadAllTables}
-              className="px-4 py-2 rounded-xl bg-[#2596BE] hover:bg-[#1E7FA2] text-white text-xs font-bold cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-semibold transition cursor-pointer"
             >
-              รีเฟรชข้อมูล
+              รีเฟรช
             </button>
+
+            <Link
+              href="/"
+              className="px-3.5 py-2 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white text-xs font-semibold transition"
+            >
+              ← Dashboard
+            </Link>
           </div>
         </div>
+      </header>
 
-        {/* สรุปสถานะพอร์ท 4 กลุ่ม */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <main className="max-w-7xl mx-auto px-4 sm:px-8 py-6 space-y-5">
+        {/* แถบตัวกรองสถานะพอร์ทแบบกระชับ 1 แถว */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setStatusFilter('ALL')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+              statusFilter === 'ALL'
+                ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            ทั้งหมด ({units.length})
+          </button>
           {PORTFOLIO_STATUS_OPTIONS.map((st) => (
             <button
               key={st}
               type="button"
               onClick={() => setStatusFilter(statusFilter === st ? 'ALL' : st)}
-              className={`text-left p-4 rounded-2xl bg-white border transition cursor-pointer ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                 statusFilter === st
-                  ? 'border-[#0B2545] ring-2 ring-[#2596BE]/30'
-                  : 'border-slate-200 hover:border-slate-300'
+                  ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
               }`}
             >
-              <div className="text-xs font-semibold text-slate-600 truncate">{st}</div>
-              <div className="text-2xl font-extrabold text-[#0B2545] mt-1">
-                {summaryCounts[st] ?? 0}
-              </div>
+              {st} ({summaryCounts[st] ?? 0})
             </button>
           ))}
         </div>
 
-        {/* แจ้งเตือนต่อสัญญา 45 วัน และ 30 วัน ส่งกลับให้ AG เจ้าของเคส */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-          <div className="text-sm font-extrabold text-[#0B2545]">
-            เคสต่อสัญญาเช่าที่ต้องติดต่อล่วงหน้า 45 วัน และ 30 วัน (ส่งกลับให้ AG เจ้าของเคส)
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-200 space-y-2">
-              <div className="font-bold text-[#0B2545]">
-                ล่วงหน้า 45 วัน ({alert45List.length} เคส)
+        {/* ลิ้นชักแจ้งเตือนต่อสัญญา 45/30 วัน (กางออกเฉพาะตอนกดปุ่มด้านบน ไม่รกสายตา) */}
+        {showAlertsDrawer && (
+          <div className="bg-white rounded-2xl border border-amber-200/80 p-5 shadow-sm space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-bold text-slate-800">
+                รายการห้องใกล้ครบสัญญา (คลิก "เปิดแฟ้ม" เพื่อส่งข้อมูลต่อให้ AG เจ้าของเคส)
               </div>
-              {alert45List.length === 0 ? (
-                <div className="text-slate-500">ไม่มีเคสในระยะ 31–45 วัน</div>
-              ) : (
-                alert45List.map(({ unit, daysLeft }) => (
-                  <div
-                    key={unit.id}
-                    className="p-2.5 rounded-lg bg-white border border-sky-200 flex items-center justify-between gap-2"
-                  >
-                    <div>
-                      <div className="font-bold text-[#0B2545]">
-                        [{unit.bhub_code}] {unit.project_name} ห้อง {unit.room_no}
-                      </div>
-                      <div className="text-[11px] text-slate-600">
-                        AG(PC): {unit.ag_pc || '-'} ({unit.pc_status}) • เหลืออีก {daysLeft} วัน
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedUnitId(unit.id)}
-                      className="px-2.5 py-1 rounded bg-sky-100 hover:bg-sky-200 text-[#0B2545] font-bold cursor-pointer"
-                    >
-                      เปิดแฟ้ม
-                    </button>
-                  </div>
-                ))
-              )}
+              <button
+                type="button"
+                onClick={() => setShowAlertsDrawer(false)}
+                className="text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                ปิดหน้าต่างนี้ ✕
+              </button>
             </div>
-
-            <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-300 space-y-2">
-              <div className="font-bold text-amber-950">
-                ล่วงหน้า 30 วัน ({alert30List.length} เคส)
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div className="p-4 rounded-xl bg-amber-50/40 border border-amber-200/70 space-y-2.5">
+                <div className="font-bold text-amber-900">
+                  เร่งด่วน: เหลือไม่เกิน 30 วัน ({alert30List.length} เคส)
+                </div>
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  {alert30List.length === 0 ? (
+                    <div className="text-slate-400">ไม่มีเคสในระยะนี้</div>
+                  ) : (
+                    alert30List.map(({ unit, daysLeft }) => (
+                      <div
+                        key={unit.id}
+                        className="p-2.5 rounded-lg bg-white border border-amber-100 flex items-center justify-between gap-2"
+                      >
+                        <div>
+                          <div className="font-semibold text-slate-800">
+                            {unit.project_name} • ห้อง {unit.room_no}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            PC: {unit.ag_pc || '-'} • เหลืออีก <strong className="text-amber-700">{daysLeft} วัน</strong>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedUnitId(unit.id);
+                            setShowAlertsDrawer(false);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 font-semibold cursor-pointer"
+                        >
+                          เปิดแฟ้ม
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
-              {alert30List.length === 0 ? (
-                <div className="text-slate-500">ไม่มีเคสในระยะไม่เกิน 30 วัน</div>
-              ) : (
-                alert30List.map(({ unit, daysLeft }) => (
-                  <div
-                    key={unit.id}
-                    className="p-2.5 rounded-lg bg-white border border-amber-300 flex items-center justify-between gap-2"
-                  >
-                    <div>
-                      <div className="font-bold text-[#0B2545]">
-                        [{unit.bhub_code}] {unit.project_name} ห้อง {unit.room_no}
+
+              <div className="p-4 rounded-xl bg-sky-50/40 border border-sky-200/70 space-y-2.5">
+                <div className="font-bold text-sky-900">
+                  เตรียมติดตาม: ล่วงหน้า 31–45 วัน ({alert45List.length} เคส)
+                </div>
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  {alert45List.length === 0 ? (
+                    <div className="text-slate-400">ไม่มีเคสในระยะนี้</div>
+                  ) : (
+                    alert45List.map(({ unit, daysLeft }) => (
+                      <div
+                        key={unit.id}
+                        className="p-2.5 rounded-lg bg-white border border-sky-100 flex items-center justify-between gap-2"
+                      >
+                        <div>
+                          <div className="font-semibold text-slate-800">
+                            {unit.project_name} • ห้อง {unit.room_no}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            PC: {unit.ag_pc || '-'} • เหลืออีก <strong className="text-sky-700">{daysLeft} วัน</strong>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedUnitId(unit.id);
+                            setShowAlertsDrawer(false);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-950 font-semibold cursor-pointer"
+                        >
+                          เปิดแฟ้ม
+                        </button>
                       </div>
-                      <div className="text-[11px] text-slate-600">
-                        AG(PC): {unit.ag_pc || '-'} ({unit.pc_status}) • เหลืออีก {daysLeft} วัน
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedUnitId(unit.id)}
-                      className="px-2.5 py-1 rounded bg-amber-200 hover:bg-amber-300 text-[#0B2545] font-bold cursor-pointer"
-                    >
-                      เปิดแฟ้ม
-                    </button>
-                  </div>
-                ))
-              )}
+                    ))
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-
-        {/* ค้นหาและกรองสถานะ */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 flex flex-col sm:flex-row gap-3">
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="ค้นหารหัส BHub (เช่น 973/031, 973/283), โครงการ, โซน, เลขห้อง, เจ้าของ, ผู้เช่า, AG..."
-            className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm"
-          />
-          {statusFilter !== 'ALL' && (
-            <button
-              type="button"
-              onClick={() => setStatusFilter('ALL')}
-              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-[#0B2545] cursor-pointer"
-            >
-              แสดงทุกสถานะ
-            </button>
-          )}
-        </div>
-
-        {statusMessage && (
-          <div className="px-4 py-3 rounded-xl bg-sky-50 border border-sky-200 text-xs font-bold text-[#0B2545]">
-            {statusMessage}
           </div>
         )}
 
+        {statusMessage && (
+          <div className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-center justify-between">
+            <span>✓ {statusMessage}</span>
+            <button
+              type="button"
+              onClick={() => setStatusMessage(null)}
+              className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* พื้นที่ทำงาน 2 คอลัมน์: ซ้ายสารบัญห้อง (4 ส่วน) / ขวาแฟ้มรายละเอียด (8 ส่วน) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* สารบัญแฟ้มห้อง */}
-          <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200 overflow-hidden">
-            <div className="px-4 py-3 bg-[#0B2545] text-white text-xs font-bold">
-              สารบัญแฟ้มห้อง ({filteredUnits.length})
-            </div>
-            {loading ? (
-              <div className="p-8 text-center text-xs text-slate-500">กำลังโหลดข้อมูล...</div>
-            ) : filteredUnits.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">
-                ยังไม่มีข้อมูลในตาราง bhub_units หรือไม่พบรายการที่ค้นหา
+          {/* คอลัมน์ซ้าย: ช่องค้นหา + สารบัญแฟ้มห้อง */}
+          <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div className="p-3.5 border-b border-slate-100 bg-slate-50/70 space-y-2.5">
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="ค้นหาเลขห้อง, โครงการ, เจ้าของ, ผู้เช่า, AG..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#2596BE]"
+              />
+              <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+                <span>พบทั้งหมด {filteredUnits.length} ห้อง</span>
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    className="text-[#2596BE] hover:underline cursor-pointer"
+                  >
+                    ล้างคำค้นหา
+                  </button>
+                )}
               </div>
+            </div>
+
+            {loading ? (
+              <div className="p-10 text-center text-xs text-slate-400">กำลังโหลดข้อมูล...</div>
+            ) : filteredUnits.length === 0 ? (
+              <div className="p-10 text-center text-xs text-slate-400">ไม่พบรายการที่ค้นหา</div>
             ) : (
-              <div className="divide-y divide-slate-100 max-h-[80vh] overflow-y-auto">
+              <div className="divide-y divide-slate-100 max-h-[75vh] overflow-y-auto">
                 {filteredUnits.map((u) => {
                   const isSel = activeUnit?.id === u.id;
                   return (
@@ -719,18 +787,37 @@ export default function BHubAssistantPage() {
                       key={u.id}
                       type="button"
                       onClick={() => setSelectedUnitId(u.id)}
-                      className={`w-full text-left p-3.5 transition cursor-pointer ${
-                        isSel ? 'bg-sky-50 border-l-4 border-l-[#2596BE]' : 'hover:bg-slate-50'
+                      className={`w-full text-left px-4 py-3.5 transition cursor-pointer ${
+                        isSel
+                          ? 'bg-sky-50/70 border-l-4 border-l-[#0B2545]'
+                          : 'hover:bg-slate-50/80 border-l-4 border-l-transparent'
                       }`}
                     >
-                      <div className="font-bold text-sm text-[#0B2545]">
-                        [{u.bhub_code}] {u.project_name} • ห้อง {u.room_no}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="font-bold text-sm text-slate-800 leading-snug">
+                          {u.project_name}
+                        </div>
+                        <span className="text-xs font-bold text-[#0B2545] bg-slate-100 px-2 py-0.5 rounded-md shrink-0">
+                          ห้อง {u.room_no}
+                        </span>
                       </div>
-                      <div className="text-xs text-slate-600 mt-0.5">
-                        สถานะ: <strong>{u.portfolio_status}</strong> • ค่าเช่า {formatMoney(u.current_rent)}
+                      <div className="flex items-center justify-between text-xs text-slate-500 mt-1.5">
+                        <span>ค่าเช่า {formatMoney(u.current_rent)}</span>
+                        <span>PC: {u.ag_pc || '-'}</span>
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5 truncate">
-                        PC: {u.ag_pc || '-'} ({u.pc_status}) • โซน: {u.zone_location || '-'}
+                      <div className="mt-1.5 flex items-center justify-between">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-medium border ${getStatusBadgeStyle(
+                            u.portfolio_status
+                          )}`}
+                        >
+                          {u.portfolio_status}
+                        </span>
+                        {u.latest_lease_end && (
+                          <span className="text-[11px] text-slate-400">
+                            หมด {u.latest_lease_end}
+                          </span>
+                        )}
                       </div>
                     </button>
                   );
@@ -739,505 +826,672 @@ export default function BHubAssistantPage() {
             )}
           </div>
 
-          {/* เนื้อหาแฟ้มประวัติห้อง */}
-          <div className="lg:col-span-8 space-y-6">
+          {/* คอลัมน์ขวา: แฟ้มข้อมูลห้องแบบแบ่งแท็บสะอาดตา */}
+          <div className="lg:col-span-8 space-y-5">
             {!activeUnit ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-xs text-slate-500">
-                เลือกแฟ้มห้องทางซ้ายเพื่อดูและบันทึกข้อมูล
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-16 text-center text-sm text-slate-400">
+                เลือกห้องจากรายการด้านซ้ายเพื่อดูข้อมูลและประวัติทั้งหมด
               </div>
             ) : (
               <>
-                {/* 1. สถานะปัจจุบัน & กติกา AG(PC) / คลังกลาง */}
-                <form
-                  onSubmit={handleSaveUnitSnapshot}
-                  className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4 text-xs"
-                >
-                  <div className="border-b border-slate-200 pb-3 flex flex-wrap items-start justify-between gap-2">
+                {/* การ์ดหัวแฟ้มห้อง (สรุปข้อมูลสำคัญอ่านจบใน 3 วินาที) */}
+                <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <div className="text-xs font-bold text-[#2596BE]">
-                        รหัส {activeUnit.bhub_code} • โซน/ทำเล: {activeUnit.zone_location || '-'} • อยู่ในระบบ: {calculateYearsInSystem(activeUnit.system_entry_date, todayStr)}
+                      <div className="text-xs font-medium text-slate-400">
+                        {activeUnit.zone_location || 'กรุงเทพฯ และปริมณฑล'} • อยู่ในระบบ{' '}
+                        {calculateYearsInSystem(activeUnit.system_entry_date, todayStr)}
                       </div>
-                      <h2 className="text-lg font-extrabold text-[#0B2545] mt-0.5">
-                        {activeUnit.project_name} (ห้อง {activeUnit.room_no}
-                        {activeUnit.floor_no ? ` ชั้น ${activeUnit.floor_no}` : ''})
+                      <h2 className="text-xl font-bold text-slate-900 mt-1">
+                        {activeUnit.project_name}{' '}
+                        <span className="text-[#0B2545]">
+                          • ห้อง {activeUnit.room_no}
+                          {activeUnit.floor_no ? ` (ชั้น ${activeUnit.floor_no})` : ''}
+                        </span>
                       </h2>
                     </div>
-                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-sky-100 text-[#0B2545]">
-                      {portfolioStatus}
-                    </span>
-                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">สถานะห้องในพอร์ท</label>
-                      <select
-                        value={portfolioStatus}
-                        onChange={(e) => setPortfolioStatus(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`px-3 py-1 rounded-full text-xs font-semibold border ${getStatusBadgeStyle(
+                          portfolioStatus
+                        )}`}
                       >
-                        {PORTFOLIO_STATUS_OPTIONS.map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">รูปแบบเจ้าของ</label>
-                      <select
-                        value={ownerMode}
-                        onChange={(e) => setOwnerMode(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                        {portfolioStatus}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCopySummary}
+                        className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer"
                       >
-                        {OWNER_MODE_OPTIONS.map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">สถานะ AG(PC)</label>
-                      <select
-                        value={pcStatus}
-                        onChange={(e) => setPcStatus(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
-                      >
-                        {PC_STATUS_OPTIONS.map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
+                        {copied ? '✓ คัดลอกแล้ว' : 'คัดลอกสรุปส่ง AG'}
+                      </button>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">เจ้าของปัจจุบัน</label>
-                      <input
-                        type="text"
-                        value={currentOwnerName}
-                        onChange={(e) => setCurrentOwnerName(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">เบอร์เจ้าของ</label>
-                      <input
-                        type="text"
-                        value={currentOwnerPhone}
-                        onChange={(e) => setCurrentOwnerPhone(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">ผู้เช่าปัจจุบัน</label>
-                      <input
-                        type="text"
-                        value={currentTenantName}
-                        onChange={(e) => setCurrentTenantName(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">เบอร์ผู้เช่า</label>
-                      <input
-                        type="text"
-                        value={currentTenantPhone}
-                        onChange={(e) => setCurrentTenantPhone(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">ค่าเช่าปัจจุบัน (บาท)</label>
-                      <input
-                        type="number"
-                        value={currentRent}
-                        onChange={(e) => setCurrentRent(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">วันสิ้นสุดสัญญาล่าสุด</label>
-                      <input
-                        type="date"
-                        value={latestLeaseEnd}
-                        onChange={(e) => setLatestLeaseEnd(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">
-                        Center จัดสรรผู้ดูแลต่อ/ผลประโยชน์
-                      </label>
-                      <input
-                        type="text"
-                        value={centerAssignee}
-                        onChange={(e) => setCenterAssignee(e.target.value)}
-                        placeholder="กรอกเมื่อ AG(PC) ลาออก"
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block font-bold text-[#0B2545] mb-1">
-                      TM30 / จุดอ้างอิงรหัสผ่าน
-                    </label>
-                    <input
-                      type="text"
-                      value={tm30Ref}
-                      onChange={(e) => setTm30Ref(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                    />
-                  </div>
-
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={savingUnit}
-                      className="px-5 py-2.5 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white border-b-2 border-[#E89D25] font-bold cursor-pointer disabled:opacity-50"
-                    >
-                      {savingUnit ? 'กำลังบันทึก...' : 'อัปเดตสถานะห้องล่าสุด'}
-                    </button>
-                  </div>
-                </form>
-
-                {/* 2. เพิ่มประวัติรอบสัญญา / การเปลี่ยนมือ (bhub_lease_history) */}
-                <form
-                  onSubmit={handleAddLeaseHistory}
-                  className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4 text-xs"
-                >
-                  <div className="font-extrabold text-sm text-[#0B2545]">
-                    เพิ่มประวัติรอบสัญญา / เปลี่ยนเจ้าของหรือผู้เช่า (ไม่ทับของเดิม)
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">ประเภทสัญญา / เหตุการณ์</label>
-                      <select
-                        value={leaseType}
-                        onChange={(e) => setLeaseType(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
-                      >
-                        {LEASE_TYPE_OPTIONS.map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">ค่าเช่าเดิม (บาท)</label>
-                      <input
-                        type="number"
-                        value={prevRent}
-                        onChange={(e) => setPrevRent(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">ค่าเช่าใหม่ (บาท)</label>
-                      <input
-                        type="number"
-                        value={newRent}
-                        onChange={(e) => setNewRent(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">วันทำสัญญา / วันโอน</label>
-                      <input
-                        type="date"
-                        value={contractDate}
-                        onChange={(e) => setContractDate(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">วันเริ่มสัญญา</label>
-                      <input
-                        type="date"
-                        value={leaseStartDate}
-                        onChange={(e) => setLeaseStartDate(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">วันสิ้นสุดสัญญา</label>
-                      <input
-                        type="date"
-                        value={leaseEndDate}
-                        onChange={(e) => setLeaseEndDate(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">
-                        เจ้าของช่วงนี้ / ลำดับการเปลี่ยนมือ
-                      </label>
-                      <input
-                        type="text"
-                        value={ownerInPeriod}
-                        onChange={(e) => setOwnerInPeriod(e.target.value)}
-                        placeholder="เช่น คุณจ๋า -> ขายผ่าน AG -> คุณ SSS"
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">
-                        ผู้เช่าช่วงนี้ / ลำดับผู้เช่า (A, B, C)
-                      </label>
-                      <input
-                        type="text"
-                        value={tenantInPeriod}
-                        onChange={(e) => setTenantInPeriod(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">บุคคลอ้างอิง</label>
-                      <input
-                        type="text"
-                        value={refContact}
-                        onChange={(e) => setRefContact(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">หมายเหตุรอบสัญญา</label>
-                      <input
-                        type="text"
-                        value={leaseRemarks}
-                        onChange={(e) => setLeaseRemarks(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={savingLease}
-                      className="px-4 py-2 rounded-xl bg-[#2596BE] hover:bg-[#1E7FA2] text-white font-bold cursor-pointer disabled:opacity-50"
-                    >
-                      {savingLease ? 'กำลังบันทึก...' : 'เพิ่มประวัติรอบสัญญา'}
-                    </button>
-                  </div>
-
-                  {activeUnitLeases.length > 0 && (
-                    <div className="pt-3 border-t border-slate-200 space-y-2">
-                      <div className="font-bold text-[#0B2545]">
-                        ประวัติรอบสัญญาที่บันทึกไว้ ({activeUnitLeases.length} รายการ):
+                  {/* แถบตัวเลขสรุปย่อ 4 ช่อง */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                    <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
+                      <div className="text-[11px] text-slate-400">ค่าเช่าปัจจุบัน</div>
+                      <div className="text-sm font-bold text-slate-800 mt-0.5">
+                        {formatMoney(Number(currentRent || 0))}
                       </div>
-                      {activeUnitLeases.map((lh) => (
-                        <div
-                          key={lh.id}
-                          className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1"
-                        >
-                          <div className="font-bold text-[#0B2545]">
-                            {lh.lease_type} • ค่าเช่า {formatMoney(lh.new_rent)} (ส่วนต่าง{' '}
-                            {lh.rent_diff_amount !== null && lh.rent_diff_amount !== undefined
-                              ? `${Number(lh.rent_diff_amount) >= 0 ? '+' : ''}${Number(
-                                  lh.rent_diff_amount
-                                ).toLocaleString('th-TH')} บาท`
-                              : '-'}
-                            )
-                          </div>
-                          <div className="text-slate-600">
-                            เจ้าของ: {lh.owner_in_period || '-'} • ผู้เช่า: {lh.tenant_in_period || '-'} • สัญญา{' '}
-                            {lh.lease_start_date || '-'} ถึง {lh.lease_end_date || '-'}
-                          </div>
-                          {lh.remarks && <div className="text-slate-500">{lh.remarks}</div>}
-                        </div>
-                      ))}
                     </div>
-                  )}
-                </form>
-
-                {/* 3. ประวัติการดูแล / ส่งมอบ / ซ่อม / ใบเตือน / TM30 (bhub_unit_care_logs) */}
-                <form
-                  onSubmit={handleAddCareLog}
-                  className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4 text-xs"
-                >
-                  <div className="font-extrabold text-sm text-[#0B2545]">
-                    แฟ้มดูแลและส่งมอบห้อง (ซ่อมแซม / ร้องเรียน / ใบเตือน / ยกเลิก / ข้อพิพาท / TM30)
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">วันที่เกิดเหตุการณ์</label>
-                      <input
-                        type="date"
-                        value={eventDate}
-                        onChange={(e) => setEventDate(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">หมวดการดูแล</label>
-                      <select
-                        value={careCategory}
-                        onChange={(e) => setCareCategory(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
-                      >
-                        {CARE_CATEGORY_OPTIONS.map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">ผู้ตรวจห้อง / ผู้รับผิดชอบ</label>
-                      <input
-                        type="text"
-                        value={inspectorOrStaff}
-                        onChange={(e) => setInspectorOrStaff(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">วันที่ส่งมอบห้อง</label>
-                      <input
-                        type="date"
-                        value={handoverDate}
-                        onChange={(e) => setHandoverDate(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">วันที่รับห้องคืน</label>
-                      <input
-                        type="date"
-                        value={returnDate}
-                        onChange={(e) => setReturnDate(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">ลิงก์รูปก่อนส่งมอบห้อง</label>
-                      <input
-                        type="text"
-                        value={photoBefore}
-                        onChange={(e) => setPhotoBefore(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">ลิงก์รูปรับห้องคืน</label>
-                      <input
-                        type="text"
-                        value={photoAfter}
-                        onChange={(e) => setPhotoAfter(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">อ้างอิง TM30 / รหัสผ่าน</label>
-                      <input
-                        type="text"
-                        value={careTm30Ref}
-                        onChange={(e) => setCareTm30Ref(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block font-bold text-[#0B2545] mb-1">
-                        รายละเอียดการดูแลลูกค้า (ให้ AG เจ้าของเคสเห็นว่า BHub ช่วยอะไรไปแล้วบ้าง)
-                      </label>
-                      <input
-                        type="text"
-                        value={detailSummary}
-                        onChange={(e) => setDetailSummary(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={savingCare}
-                      className="px-4 py-2 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white font-bold cursor-pointer disabled:opacity-50"
-                    >
-                      {savingCare ? 'กำลังบันทึก...' : 'เพิ่มประวัติการดูแล'}
-                    </button>
-                  </div>
-
-                  {activeUnitCareLogs.length > 0 && (
-                    <div className="pt-3 border-t border-slate-200 space-y-2">
-                      <div className="font-bold text-[#0B2545]">
-                        ประวัติการดูแลและส่งมอบที่บันทึกไว้ ({activeUnitCareLogs.length} รายการ):
+                    <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
+                      <div className="text-[11px] text-slate-400">วันสิ้นสุดสัญญา</div>
+                      <div className="text-sm font-bold text-slate-800 mt-0.5">
+                        {latestLeaseEnd || '-'}
                       </div>
-                      {activeUnitCareLogs.map((cl) => (
-                        <div
-                          key={cl.id}
-                          className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1"
-                        >
-                          <div className="font-bold text-[#0B2545]">
-                            [{cl.event_date}] {cl.category} • ผู้ดูแล/ตรวจ: {cl.inspector_or_staff || '-'}
-                          </div>
-                          {cl.detail_summary && <div className="text-slate-700">{cl.detail_summary}</div>}
-                          <div className="text-[11px] text-slate-500">
-                            {cl.ag_pc_snapshot ? `PC: ${cl.ag_pc_snapshot} • ` : ''}
-                            {cl.tm30_or_access_ref ? `TM30: ${cl.tm30_or_access_ref} • ` : ''}
-                            {cl.handover_date ? `ส่งมอบ: ${cl.handover_date} • ` : ''}
-                            {cl.return_date ? `รับคืน: ${cl.return_date}` : ''}
-                          </div>
-                        </div>
-                      ))}
                     </div>
-                  )}
-                </form>
+                    <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
+                      <div className="text-[11px] text-slate-400">AG(PC) ผู้ดูแล</div>
+                      <div className="text-sm font-bold text-slate-800 mt-0.5 truncate">
+                        {activeUnit.ag_pc || '-'}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
+                      <div className="text-[11px] text-slate-400">ประวัติสัญญา / ดูแล</div>
+                      <div className="text-sm font-bold text-slate-800 mt-0.5">
+                        {activeUnitLeases.length} รอบ / {activeUnitCareLogs.length} ครั้ง
+                      </div>
+                    </div>
+                  </div>
 
-                {/* 4. ชุดข้อความสรุปพร้อมคัดลอกส่งให้ AG เจ้าของเคส */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-[#0B2545]">
-                      สรุปข้อมูลสำหรับส่งกลับให้ AG เจ้าของเคส (รวมเตือน 45/30 วัน และประวัติการดูแล)
-                    </span>
+                  {/* เมนูแท็บสลับหน้าจอย่อย */}
+                  <div className="flex border-b border-slate-200 pt-2 gap-6 text-xs font-semibold">
                     <button
                       type="button"
-                      onClick={handleCopySummary}
-                      className="px-3 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-[#0B2545] font-bold border border-[#E89D25] cursor-pointer"
+                      onClick={() => setActiveTab('OVERVIEW')}
+                      className={`pb-3 border-b-2 transition cursor-pointer ${
+                        activeTab === 'OVERVIEW'
+                          ? 'border-[#0B2545] text-[#0B2545]'
+                          : 'border-transparent text-slate-400 hover:text-slate-700'
+                      }`}
                     >
-                      {copied ? 'คัดลอกแล้ว' : 'คัดลอกสรุปส่ง AG'}
+                      1. ข้อมูลห้อง & ผู้ติดต่อ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('LEASES')}
+                      className={`pb-3 border-b-2 transition cursor-pointer ${
+                        activeTab === 'LEASES'
+                          ? 'border-[#0B2545] text-[#0B2545]'
+                          : 'border-transparent text-slate-400 hover:text-slate-700'
+                      }`}
+                    >
+                      2. ประวัติรอบสัญญา ({activeUnitLeases.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('CARE')}
+                      className={`pb-3 border-b-2 transition cursor-pointer ${
+                        activeTab === 'CARE'
+                          ? 'border-[#0B2545] text-[#0B2545]'
+                          : 'border-transparent text-slate-400 hover:text-slate-700'
+                      }`}
+                    >
+                      3. ประวัติการดูแลหน้างาน ({activeUnitCareLogs.length})
                     </button>
                   </div>
-                  <textarea
-                    rows={7}
-                    readOnly
-                    value={agSummaryText}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800"
-                  />
                 </div>
+
+                {/* แท็บที่ 1: ข้อมูลห้อง & ผู้ติดต่อ */}
+                {activeTab === 'OVERVIEW' && (
+                  <form
+                    onSubmit={handleSaveUnitSnapshot}
+                    className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-5 text-xs"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1.5">
+                          สถานะห้องในพอร์ท
+                        </label>
+                        <select
+                          value={portfolioStatus}
+                          onChange={(e) => setPortfolioStatus(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
+                        >
+                          {PORTFOLIO_STATUS_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1.5">
+                          รูปแบบเจ้าของ
+                        </label>
+                        <select
+                          value={ownerMode}
+                          onChange={(e) => setOwnerMode(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
+                        >
+                          {OWNER_MODE_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1.5">
+                          สถานะ AG(PC)
+                        </label>
+                        <select
+                          value={pcStatus}
+                          onChange={(e) => setPcStatus(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
+                        >
+                          {PC_STATUS_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1.5">
+                          ชื่อเจ้าของปัจจุบัน
+                        </label>
+                        <input
+                          type="text"
+                          value={currentOwnerName}
+                          onChange={(e) => setCurrentOwnerName(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1.5">
+                          เบอร์ติดต่อเจ้าของ
+                        </label>
+                        <input
+                          type="text"
+                          value={currentOwnerPhone}
+                          onChange={(e) => setCurrentOwnerPhone(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1.5">
+                          ชื่อผู้เช่าปัจจุบัน
+                        </label>
+                        <input
+                          type="text"
+                          value={currentTenantName}
+                          onChange={(e) => setCurrentTenantName(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1.5">
+                          เบอร์ติดต่อผู้เช่า
+                        </label>
+                        <input
+                          type="text"
+                          value={currentTenantPhone}
+                          onChange={(e) => setCurrentTenantPhone(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-100">
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1.5">
+                          ค่าเช่าปัจจุบัน (บาท)
+                        </label>
+                        <input
+                          type="number"
+                          value={currentRent}
+                          onChange={(e) => setCurrentRent(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1.5">
+                          วันสิ้นสุดสัญญาล่าสุด
+                        </label>
+                        <input
+                          type="date"
+                          value={latestLeaseEnd}
+                          onChange={(e) => setLatestLeaseEnd(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1.5">
+                          Center จัดสรรผู้ดูแลต่อ
+                        </label>
+                        <input
+                          type="text"
+                          value={centerAssignee}
+                          onChange={(e) => setCenterAssignee(e.target.value)}
+                          placeholder="กรอกเมื่อ AG(PC) ลาออก"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1.5">
+                        บันทึก TM30 / จุดอ้างอิงรหัสผ่าน
+                      </label>
+                      <input
+                        type="text"
+                        value={tm30Ref}
+                        onChange={(e) => setTm30Ref(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
+                      />
+                    </div>
+
+                    <div className="flex justify-end pt-2">
+                      <button
+                        type="submit"
+                        disabled={savingUnit}
+                        className="px-5 py-2.5 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white font-semibold transition cursor-pointer disabled:opacity-50"
+                      >
+                        {savingUnit ? 'กำลังบันทึก...' : 'บันทึกการเปลี่ยนแปลง'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* แท็บที่ 2: ประวัติรอบสัญญา (แสดงไทม์ไลน์ก่อน กดปุ่มถึงจะเปิดฟอร์มเพิ่ม) */}
+                {activeTab === 'LEASES' && (
+                  <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-800">
+                          ไทม์ไลน์รอบสัญญาและการเปลี่ยนมือ
+                        </h3>
+                        <p className="text-slate-400 mt-0.5">
+                          เก็บข้อมูลย้อนหลังทุกปีโดยไม่เขียนทับของเดิม
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddLeaseForm((prev) => !prev)}
+                        className="px-4 py-2 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white font-semibold transition cursor-pointer"
+                      >
+                        {showAddLeaseForm ? 'ปิดฟอร์ม' : '+ เพิ่มรอบสัญญาใหม่'}
+                      </button>
+                    </div>
+
+                    {showAddLeaseForm && (
+                      <form
+                        onSubmit={handleAddLeaseHistory}
+                        className="p-5 rounded-xl bg-slate-50/80 border border-slate-200 space-y-4"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              ประเภทสัญญา
+                            </label>
+                            <select
+                              value={leaseType}
+                              onChange={(e) => setLeaseType(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            >
+                              {LEASE_TYPE_OPTIONS.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              ค่าเช่าเดิม (บาท)
+                            </label>
+                            <input
+                              type="number"
+                              value={prevRent}
+                              onChange={(e) => setPrevRent(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              ค่าเช่าใหม่ (บาท)
+                            </label>
+                            <input
+                              type="number"
+                              value={newRent}
+                              onChange={(e) => setNewRent(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              วันทำสัญญา / วันโอน
+                            </label>
+                            <input
+                              type="date"
+                              value={contractDate}
+                              onChange={(e) => setContractDate(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              วันเริ่มสัญญา
+                            </label>
+                            <input
+                              type="date"
+                              value={leaseStartDate}
+                              onChange={(e) => setLeaseStartDate(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              วันสิ้นสุดสัญญา
+                            </label>
+                            <input
+                              type="date"
+                              value={leaseEndDate}
+                              onChange={(e) => setLeaseEndDate(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              เจ้าของช่วงนี้
+                            </label>
+                            <input
+                              type="text"
+                              value={ownerInPeriod}
+                              onChange={(e) => setOwnerInPeriod(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              ผู้เช่าช่วงนี้
+                            </label>
+                            <input
+                              type="text"
+                              value={tenantInPeriod}
+                              onChange={(e) => setTenantInPeriod(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              บุคคลอ้างอิง
+                            </label>
+                            <input
+                              type="text"
+                              value={refContact}
+                              onChange={(e) => setRefContact(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              หมายเหตุ
+                            </label>
+                            <input
+                              type="text"
+                              value={leaseRemarks}
+                              onChange={(e) => setLeaseRemarks(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={savingLease}
+                            className="px-4 py-2 rounded-lg bg-[#2596BE] hover:bg-[#1E7FA2] text-white font-semibold cursor-pointer"
+                          >
+                            {savingLease ? 'กำลังบันทึก...' : 'บันทึกรอบสัญญา'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {activeUnitLeases.length === 0 ? (
+                      <div className="py-10 text-center text-slate-400">
+                        ยังไม่มีประวัติรอบสัญญาในห้องนี้
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {activeUnitLeases.map((lh) => (
+                          <div
+                            key={lh.id}
+                            className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/70 space-y-1.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold text-slate-800">{lh.lease_type}</span>
+                              <span className="font-semibold text-[#0B2545]">
+                                ค่าเช่า {formatMoney(lh.new_rent)}
+                                {lh.rent_diff_amount !== null &&
+                                lh.rent_diff_amount !== undefined &&
+                                Number(lh.rent_diff_amount) !== 0
+                                  ? ` (${Number(lh.rent_diff_amount) > 0 ? '+' : ''}${Number(
+                                      lh.rent_diff_amount
+                                    ).toLocaleString('th-TH')} ฿)`
+                                  : ''}
+                              </span>
+                            </div>
+                            <div className="text-slate-600">
+                              ระยะเวลา: {lh.lease_start_date || '-'} ถึง {lh.lease_end_date || '-'}
+                            </div>
+                            <div className="text-slate-500">
+                              เจ้าของ: {lh.owner_in_period || '-'} • ผู้เช่า: {lh.tenant_in_period || '-'}
+                            </div>
+                            {lh.remarks && (
+                              <div className="text-slate-400 pt-1">หมายเหตุ: {lh.remarks}</div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* แท็บที่ 3: ประวัติการดูแลหน้างาน */}
+                {activeTab === 'CARE' && (
+                  <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-800">
+                          แฟ้มการดูแล ส่งมอบ ซ่อมแซม และเอกสาร
+                        </h3>
+                        <p className="text-slate-400 mt-0.5">
+                          บันทึกหลักฐานการทำงานเพื่อส่งให้เจ้าของห้องและ AG เจ้าของเคส
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddCareForm((prev) => !prev)}
+                        className="px-4 py-2 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white font-semibold transition cursor-pointer"
+                      >
+                        {showAddCareForm ? 'ปิดฟอร์ม' : '+ เพิ่มบันทึกการดูแล'}
+                      </button>
+                    </div>
+
+                    {showAddCareForm && (
+                      <form
+                        onSubmit={handleAddCareLog}
+                        className="p-5 rounded-xl bg-slate-50/80 border border-slate-200 space-y-4"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              วันที่เกิดเหตุการณ์
+                            </label>
+                            <input
+                              type="date"
+                              value={eventDate}
+                              onChange={(e) => setEventDate(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              หมวดการดูแล
+                            </label>
+                            <select
+                              value={careCategory}
+                              onChange={(e) => setCareCategory(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            >
+                              {CARE_CATEGORY_OPTIONS.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              ผู้ตรวจห้อง / ผู้รับผิดชอบ
+                            </label>
+                            <input
+                              type="text"
+                              value={inspectorOrStaff}
+                              onChange={(e) => setInspectorOrStaff(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              วันที่ส่งมอบห้อง
+                            </label>
+                            <input
+                              type="date"
+                              value={handoverDate}
+                              onChange={(e) => setHandoverDate(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              วันที่รับห้องคืน
+                            </label>
+                            <input
+                              type="date"
+                              value={returnDate}
+                              onChange={(e) => setReturnDate(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              ลิงก์รูปก่อนส่งมอบ
+                            </label>
+                            <input
+                              type="text"
+                              value={photoBefore}
+                              onChange={(e) => setPhotoBefore(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              ลิงก์รูปรับห้องคืน
+                            </label>
+                            <input
+                              type="text"
+                              value={photoAfter}
+                              onChange={(e) => setPhotoAfter(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              อ้างอิง TM30
+                            </label>
+                            <input
+                              type="text"
+                              value={careTm30Ref}
+                              onChange={(e) => setCareTm30Ref(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              สรุปรายละเอียดการดูแล
+                            </label>
+                            <input
+                              type="text"
+                              value={detailSummary}
+                              onChange={(e) => setDetailSummary(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={savingCare}
+                            className="px-4 py-2 rounded-lg bg-[#0B2545] hover:bg-[#143968] text-white font-semibold cursor-pointer"
+                          >
+                            {savingCare ? 'กำลังบันทึก...' : 'บันทึกการดูแล'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {activeUnitCareLogs.length === 0 ? (
+                      <div className="py-10 text-center text-slate-400">
+                        ยังไม่มีบันทึกการดูแลหน้างานในห้องนี้
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {activeUnitCareLogs.map((cl) => (
+                          <div
+                            key={cl.id}
+                            className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/70 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-slate-800">{cl.category}</span>
+                              <span className="text-slate-400">{cl.event_date}</span>
+                            </div>
+                            {cl.detail_summary && (
+                              <div className="text-slate-700">{cl.detail_summary}</div>
+                            )}
+                            <div className="text-[11px] text-slate-500">
+                              ผู้ดูแล: {cl.inspector_or_staff || '-'}
+                              {cl.handover_date ? ` • ส่งมอบ: ${cl.handover_date}` : ''}
+                              {cl.return_date ? ` • รับคืน: ${cl.return_date}` : ''}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </>
             )}
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }
