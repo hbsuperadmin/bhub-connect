@@ -1,3 +1,18 @@
+ปรับโค้ดหน้าสรุปผล **`app/queue/summary/page.tsx`** ให้เรียบง่ายและตรงตามความต้องการเรียบร้อยแล้วค่ะ โดยตัดส่วน **ทรัพย์ Shop / นอก Shop**, **ตกเบิกเดือนก่อน**, และ **เรทราคาค่าตอบแทน** ออกทั้งหมด เหลือเฉพาะข้อมูลหลักที่ต้องการดูทันที:
+
+1. **จำนวนสัญญาใหม่ (ฉบับ)** ที่ทำสัญญาเรียบร้อยแล้ว
+2. **จำนวนต่อสัญญา (ฉบับ)** ที่ทำสัญญาเรียบร้อยแล้ว
+3. **รวมทั้งหมด (ฉบับ)** และ **ตารางสรุปรายชื่อ AG** ว่าแต่ละท่านส่งงานมาใช้บริการทั้งหมดกี่ฉบับ (แยกเป็นสัญญาใหม่กี่ฉบับ / ต่อสัญญากี่ฉบับ) พร้อมคลิกชื่อ AG เพื่อดูรายการห้องย่อยด้านล่างและดาวน์โหลด CSV ได้
+
+*(ยังคงเงื่อนไขกรองข้อมูลเดิม: นับเฉพาะเคสที่ `ทำสัญญาเรียบร้อย` และตัดเคสที่แอดมินรับงานเอเจ้นท์เองออก)*
+
+---
+
+### โค้ดฉบับเต็มของ `app/queue/summary/page.tsx`
+
+คัดลอกโค้ดทั้งหมดด้านล่างนี้ไปวางทับไฟล์ **`app/queue/summary/page.tsx`** บน GitHub แล้วกด **Commit changes...** ได้เลยค่ะ:
+
+```tsx
 'use client';
 
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
@@ -27,12 +42,11 @@ interface Task {
   room_no?: string | null;
 }
 
-interface CaseDetailItem {
+interface CountedCaseDetail {
   id: string;
   projectRoom: string;
   agName: string;
   contractKind: 'สัญญาใหม่' | 'ต่อสัญญา';
-  stateLabel: 'ทำสัญญาแล้ว' | 'รอทำสัญญา' | 'ยกเลิก';
   docIssuer: string;
   dueDate: string;
 }
@@ -41,8 +55,6 @@ interface AgSummaryRow {
   agName: string;
   newCount: number;
   renewalCount: number;
-  doneCount: number;
-  pendingCount: number;
   totalCases: number;
 }
 
@@ -64,11 +76,11 @@ function buildMonthIso(d: Date): string {
 }
 
 function getTaskMonthIso(task: Task): string {
+  if (task.completed_at && task.completed_at.length >= 7 && task.status === 'completed') {
+    return task.completed_at.slice(0, 7);
+  }
   if (task.due_date && task.due_date.length >= 7) {
     return task.due_date.slice(0, 7);
-  }
-  if (task.appt_date && task.appt_date.length >= 7) {
-    return task.appt_date.slice(0, 7);
   }
   if (task.created_at && task.created_at.length >= 7) {
     return task.created_at.slice(0, 7);
@@ -105,53 +117,6 @@ function extractFieldFromNotes(notes: string, label: string): string | null {
   return match ? match[1].trim() : null;
 }
 
-// สูตรคำนวณค่าตอบแทนแบบขั้นบันไดตามสูตร =IFS(...)
-function calculateTieredContractFee(totalContracts: number): {
-  totalFee: number;
-  breakdown: string;
-} {
-  const n = Math.max(0, Math.floor(Number(totalContracts) || 0));
-  if (n <= 0) {
-    return { totalFee: 0, breakdown: 'ยังไม่มีจำนวนฉบับที่นำมาคำนวณ' };
-  }
-  if (n <= 30) {
-    const fee = n * 100;
-    return {
-      totalFee: fee,
-      breakdown: `${n} ฉบับ × 100 บาท (ขั้น 1–30 ฉบับ)`,
-    };
-  }
-  if (n <= 60) {
-    const tier1 = 30 * 100;
-    const tier2Count = n - 30;
-    const tier2 = tier2Count * 150;
-    return {
-      totalFee: tier1 + tier2,
-      breakdown: `(30 × 100) + (${tier2Count} × 150) = ${(tier1 + tier2).toLocaleString('en-US')} บาท`,
-    };
-  }
-  if (n <= 100) {
-    const tier1 = 30 * 100;
-    const tier2 = 30 * 150;
-    const tier3Count = n - 60;
-    const tier3 = tier3Count * 200;
-    return {
-      totalFee: tier1 + tier2 + tier3,
-      breakdown: `(30 × 100) + (30 × 150) + (${tier3Count} × 200) = ${(tier1 + tier2 + tier3).toLocaleString('en-US')} บาท`,
-    };
-  }
-  const tier1 = 30 * 100;
-  const tier2 = 30 * 150;
-  const tier3 = 40 * 200;
-  const tier4Count = n - 100;
-  const tier4 = tier4Count * 200;
-  const totalFee = tier1 + tier2 + tier3 + tier4;
-  return {
-    totalFee,
-    breakdown: `(30 × 100) + (30 × 150) + (40 × 200) + (${tier4Count} × 200) = ${totalFee.toLocaleString('en-US')} บาท`,
-  };
-}
-
 function parseTaskMeta(task: Task) {
   const notes = task.notes || '';
   const combined = `${notes}\n${task.appt_notes || ''}`.trim();
@@ -186,29 +151,17 @@ function parseTaskMeta(task: Task) {
     extractFieldFromNotes(combined, 'AG') ||
     'ไม่ระบุ AG';
 
+  const adminAssignee = extractFieldFromNotes(combined, 'ธุรการรับงาน') || '';
   const docIssuer = extractFieldFromNotes(combined, 'เอกสารที่ออก') || '-';
   const isRenewal =
     combined.includes('ต่อสัญญาเช่ารายปี') || combined.includes('ต่อสัญญาเช่า');
 
-  const isCancelled =
-    task.status === 'cancelled' || task.appt_status === 'ยกเลิก';
-
-  const isDone =
-    !isCancelled &&
-    (task.status === 'completed' || task.appt_doc_status === 'ทำสัญญาเรียบร้อย');
-
-  const stateLabel: 'ทำสัญญาแล้ว' | 'รอทำสัญญา' | 'ยกเลิก' = isCancelled
-    ? 'ยกเลิก'
-    : isDone
-    ? 'ทำสัญญาแล้ว'
-    : 'รอทำสัญญา';
-
   return {
     headerLine,
     primaryAgName,
+    adminAssignee,
     docIssuer,
     isRenewal,
-    stateLabel,
   };
 }
 
@@ -219,7 +172,7 @@ export default function QueueSummaryPage() {
   const [selectedMonth, setSelectedMonth] = useState<string>('');
   const [searchAg, setSearchAg] = useState<string>('');
   const [selectedAgFilter, setSelectedAgFilter] = useState<string>('ALL');
-  const [payOnlyCompleted, setPayOnlyCompleted] = useState<boolean>(true);
+  const [userName, setUserName] = useState<string>('ธุรการ');
   const [loading, setLoading] = useState<boolean>(true);
 
   const loadData = useCallback(async () => {
@@ -236,7 +189,7 @@ export default function QueueSummaryPage() {
 
       const { data: profile } = await supabase
         .from('users')
-        .select('role')
+        .select('name, full_name, role')
         .eq('id', user.id)
         .maybeSingle();
 
@@ -248,6 +201,13 @@ export default function QueueSummaryPage() {
         router.replace('/my-work');
         return;
       }
+
+      setUserName(
+        profile?.full_name ||
+          profile?.name ||
+          user.email?.split('@')[0] ||
+          'ธุรการ'
+      );
 
       const { data: tasksData, error } = await supabase
         .from('task_queue')
@@ -307,88 +267,94 @@ export default function QueueSummaryPage() {
       ? allTasks.filter((t) => getTaskMonthIso(t) === selectedMonth)
       : allTasks;
 
-    let newTotal = 0;
-    let newDone = 0;
-    let newPending = 0;
-    let newCancelled = 0;
-
-    let renewalTotal = 0;
-    let renewalDone = 0;
-    let renewalPending = 0;
-    let renewalCancelled = 0;
-
     const agMap = new Map<string, AgSummaryRow>();
-    const allItems: CaseDetailItem[] = [];
+    const countedCases: CountedCaseDetail[] = [];
+
+    let totalNewAll = 0;
+    let totalRenewalAll = 0;
+    let excludedSelfAgentCount = 0;
 
     monthFiltered.forEach((task) => {
+      const isCancelled =
+        task.status === 'cancelled' || task.appt_status === 'ยกเลิก';
+      if (isCancelled) return;
+
+      // นับเฉพาะเคสที่ทำสัญญาเรียบร้อยแล้วเท่านั้น
+      const isCompleted =
+        task.status === 'completed' ||
+        task.appt_doc_status === 'ทำสัญญาเรียบร้อย';
+      if (!isCompleted) return;
+
       const meta = parseTaskMeta(task);
-      const isNew = !meta.isRenewal;
+      const adminNameLower = (meta.adminAssignee || userName || '')
+        .trim()
+        .toLowerCase();
 
-      if (isNew) {
-        newTotal += 1;
-        if (meta.stateLabel === 'ทำสัญญาแล้ว') newDone += 1;
-        else if (meta.stateLabel === 'รอทำสัญญา') newPending += 1;
-        else newCancelled += 1;
+      const candidateAgLower = [
+        task.agent_name,
+        task.ag_pc,
+        task.ag_fo,
+        meta.primaryAgName,
+      ]
+        .filter(Boolean)
+        .map((s) => String(s).trim().toLowerCase())
+        .filter((s) => s && s !== 'ไม่มี' && s !== 'ไม่ระบุ ag');
+
+      // ตัดเคสที่แอดมินรับงานเอเจ้นท์เองออก
+      const isAdminSelfAgent =
+        adminNameLower.length > 0 &&
+        candidateAgLower.some(
+          (ag) => ag === adminNameLower || ag.includes(adminNameLower)
+        );
+
+      if (isAdminSelfAgent) {
+        excludedSelfAgentCount += 1;
+        return;
+      }
+
+      const agKey = meta.primaryAgName || 'ไม่ระบุ AG';
+      if (!agMap.has(agKey)) {
+        agMap.set(agKey, {
+          agName: agKey,
+          newCount: 0,
+          renewalCount: 0,
+          totalCases: 0,
+        });
+      }
+
+      const row = agMap.get(agKey)!;
+
+      if (meta.isRenewal) {
+        row.renewalCount += 1;
+        totalRenewalAll += 1;
       } else {
-        renewalTotal += 1;
-        if (meta.stateLabel === 'ทำสัญญาแล้ว') renewalDone += 1;
-        else if (meta.stateLabel === 'รอทำสัญญา') renewalPending += 1;
-        else renewalCancelled += 1;
+        row.newCount += 1;
+        totalNewAll += 1;
       }
 
-      if (meta.stateLabel !== 'ยกเลิก') {
-        const agKey = meta.primaryAgName || 'ไม่ระบุ AG';
-        if (!agMap.has(agKey)) {
-          agMap.set(agKey, {
-            agName: agKey,
-            newCount: 0,
-            renewalCount: 0,
-            doneCount: 0,
-            pendingCount: 0,
-            totalCases: 0,
-          });
-        }
-        const row = agMap.get(agKey)!;
-        if (isNew) row.newCount += 1;
-        else row.renewalCount += 1;
+      row.totalCases += 1;
 
-        if (meta.stateLabel === 'ทำสัญญาแล้ว') row.doneCount += 1;
-        else row.pendingCount += 1;
-
-        row.totalCases += 1;
-      }
-
-      allItems.push({
+      countedCases.push({
         id: task.id,
         projectRoom: meta.headerLine,
-        agName: meta.primaryAgName,
-        contractKind: isNew ? 'สัญญาใหม่' : 'ต่อสัญญา',
-        stateLabel: meta.stateLabel,
+        agName: agKey,
+        contractKind: meta.isRenewal ? 'ต่อสัญญา' : 'สัญญาใหม่',
         docIssuer: meta.docIssuer,
         dueDate: task.due_date || task.appt_date || '',
       });
     });
 
-    const totalAllIssued = newTotal + renewalTotal;
-    const totalDoneAll = newDone + renewalDone;
-    const totalPendingAll = newPending + renewalPending;
-    const totalCancelledAll = newCancelled + renewalCancelled;
-    const totalActiveAll = totalDoneAll + totalPendingAll;
-
-    const countableForFee = payOnlyCompleted ? totalDoneAll : totalActiveAll;
-    const feeResult = calculateTieredContractFee(countableForFee);
-
     const q = searchAg.trim().toLowerCase();
-    const agRows = Array.from(agMap.values())
+    const rows = Array.from(agMap.values())
       .filter((r) => (!q ? true : r.agName.toLowerCase().includes(q)))
       .sort((a, b) => b.totalCases - a.totalCases);
 
-    const visibleItems = allItems.filter((item) => {
-      if (selectedAgFilter !== 'ALL' && item.agName !== selectedAgFilter) return false;
+    const visibleCases = countedCases.filter((c) => {
+      if (selectedAgFilter !== 'ALL' && c.agName !== selectedAgFilter) return false;
       if (
         q &&
-        !item.agName.toLowerCase().includes(q) &&
-        !item.projectRoom.toLowerCase().includes(q)
+        !c.agName.toLowerCase().includes(q) &&
+        !c.projectRoom.toLowerCase().includes(q)
       ) {
         return false;
       }
@@ -396,25 +362,14 @@ export default function QueueSummaryPage() {
     });
 
     return {
-      newTotal,
-      newDone,
-      newPending,
-      newCancelled,
-      renewalTotal,
-      renewalDone,
-      renewalPending,
-      renewalCancelled,
-      totalAllIssued,
-      totalDoneAll,
-      totalPendingAll,
-      totalCancelledAll,
-      countableForFee,
-      totalFee: feeResult.totalFee,
-      feeBreakdown: feeResult.breakdown,
-      agRows,
-      visibleItems,
+      rows,
+      visibleCases,
+      totalNewAll,
+      totalRenewalAll,
+      totalCasesAll: totalNewAll + totalRenewalAll,
+      excludedSelfAgentCount,
     };
-  }, [allTasks, selectedMonth, searchAg, selectedAgFilter, payOnlyCompleted]);
+  }, [allTasks, selectedMonth, searchAg, selectedAgFilter, userName]);
 
   function handleExportCsv() {
     const headers = [
@@ -422,21 +377,17 @@ export default function QueueSummaryPage() {
       'ชื่อเอเจ้นท์ (AG)',
       'สัญญาใหม่ (ฉบับ)',
       'ต่อสัญญา (ฉบับ)',
-      'ทำสัญญาแล้ว (ฉบับ)',
-      'รอทำสัญญา (ฉบับ)',
-      'รวมทั้งหมด (เคส)',
+      'รวมทั้งหมด (ฉบับ)',
     ];
 
     const csvLines = [
       headers.join(','),
-      ...report.agRows.map((r, i) =>
+      ...report.rows.map((r, i) =>
         [
           i + 1,
           `"${r.agName.replace(/"/g, '""')}"`,
           r.newCount,
           r.renewalCount,
-          r.doneCount,
-          r.pendingCount,
           r.totalCases,
         ].join(',')
       ),
@@ -448,7 +399,7 @@ export default function QueueSummaryPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `สรุปการออกสัญญา_${selectedMonth || 'ทั้งหมด'}.csv`;
+    a.download = `สรุปยอดออกสัญญา_${selectedMonth || 'ทั้งหมด'}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -457,13 +408,13 @@ export default function QueueSummaryPage() {
     <div className="min-h-screen bg-[#F4F8FC] text-slate-900">
       {/* Header */}
       <header className="bg-[#0B2545] text-white border-b-4 border-[#E89D25] px-4 sm:px-6 py-4 shadow-xs">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-xs font-bold text-[#F5B041]">
               BHub Connect • รายงานฝ่ายออกสัญญา
             </div>
             <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
-              สรุปการออกสัญญา &amp; ค่าออกสัญญาประจำเดือน
+              สรุปจำนวนออกสัญญา &amp; ยอดใช้บริการแยกตาม AG
             </h1>
           </div>
 
@@ -485,8 +436,8 @@ export default function QueueSummaryPage() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto p-4 sm:p-6 space-y-5">
-        {/* แถบเลือกเดือน & ค้นหา AG */}
+      <main className="max-w-6xl mx-auto p-4 sm:p-6 space-y-5">
+        {/* แถบตัวกรองเดือน & ค้นหา AG */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div className="flex flex-wrap items-end gap-3">
             <div>
@@ -522,7 +473,7 @@ export default function QueueSummaryPage() {
 
           <div className="w-full sm:w-80">
             <label className="block text-xs sm:text-sm font-bold text-[#0B2545] mb-1">
-              ค้นหาชื่อเอเจ้นท์ (AG) / โครงการ
+              ค้นหาชื่อเอเจ้นท์ (AG)
             </label>
             <input
               type="text"
@@ -534,107 +485,51 @@ export default function QueueSummaryPage() {
           </div>
         </div>
 
-        {/* การ์ดสรุป 4 ใบ (ดีไซน์เดิม: ขาว 3 ใบ + น้ำเงินเข้มขอบทอง 1 ใบ) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {/* ใบที่ 1: ทำสัญญาใหม่ */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col justify-between">
-            <div>
-              <div className="text-xs font-bold text-slate-600">ทำสัญญาใหม่</div>
-              <div className="text-3xl font-extrabold text-[#2596BE] mt-1">
-                {report.newTotal}{' '}
-                <span className="text-xs font-semibold text-slate-500">ฉบับ</span>
-              </div>
-            </div>
-            <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap gap-x-2.5 gap-y-1 text-[11px] font-bold">
-              <span className="text-emerald-700">ทำสัญญาแล้ว {report.newDone}</span>
-              <span className="text-amber-700">รอทำสัญญา {report.newPending}</span>
-              <span className="text-rose-600">ยกเลิก {report.newCancelled}</span>
+        {/* การ์ดสรุปตัวเลขหลัก 3 ใบ */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+            <div className="text-sm font-bold text-slate-600">1. สัญญาใหม่ (ทำสัญญาเรียบร้อย)</div>
+            <div className="text-3xl sm:text-4xl font-extrabold text-[#2596BE] mt-2">
+              {report.totalNewAll}{' '}
+              <span className="text-sm font-semibold text-slate-500">ฉบับ</span>
             </div>
           </div>
 
-          {/* ใบที่ 2: ต่อสัญญา */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col justify-between">
-            <div>
-              <div className="text-xs font-bold text-slate-600">ต่อสัญญา</div>
-              <div className="text-3xl font-extrabold text-[#D48817] mt-1">
-                {report.renewalTotal}{' '}
-                <span className="text-xs font-semibold text-slate-500">ฉบับ</span>
-              </div>
-            </div>
-            <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap gap-x-2.5 gap-y-1 text-[11px] font-bold">
-              <span className="text-emerald-700">ทำสัญญาแล้ว {report.renewalDone}</span>
-              <span className="text-amber-700">รอทำสัญญา {report.renewalPending}</span>
-              <span className="text-rose-600">ยกเลิก {report.renewalCancelled}</span>
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+            <div className="text-sm font-bold text-slate-600">2. ต่อสัญญา (ทำสัญญาเรียบร้อย)</div>
+            <div className="text-3xl sm:text-4xl font-extrabold text-[#D48817] mt-2">
+              {report.totalRenewalAll}{' '}
+              <span className="text-sm font-semibold text-slate-500">ฉบับ</span>
             </div>
           </div>
 
-          {/* ใบที่ 3: รวมออกสัญญาเดือนนี้ */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col justify-between">
-            <div>
-              <div className="text-xs font-bold text-slate-600">
-                รวมของเดือนนี้มีการออกสัญญา
-              </div>
-              <div className="text-3xl font-extrabold text-emerald-700 mt-1">
-                {report.totalAllIssued}{' '}
-                <span className="text-xs font-semibold text-slate-500">ฉบับ</span>
-              </div>
+          <div className="bg-[#0B2545] text-white p-5 rounded-2xl border-b-4 border-[#E89D25] shadow-2xs">
+            <div className="text-sm font-bold text-[#F5B041]">รวมทั้งหมด</div>
+            <div className="text-3xl sm:text-4xl font-extrabold text-white mt-2">
+              {report.totalCasesAll}{' '}
+              <span className="text-sm font-semibold text-sky-200">ฉบับ</span>
             </div>
-            <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap gap-x-2.5 gap-y-1 text-[11px] font-bold">
-              <span className="text-emerald-700">ทำสัญญาแล้ว {report.totalDoneAll}</span>
-              <span className="text-amber-700">รอทำสัญญา {report.totalPendingAll}</span>
-              <span className="text-rose-600">ยกเลิก {report.totalCancelledAll}</span>
-            </div>
-          </div>
-
-          {/* ใบที่ 4: ยอดค่าออกสัญญา (สูตรขั้นบันได) */}
-          <div className="bg-[#0B2545] text-white p-4 rounded-2xl border-b-4 border-[#E89D25] shadow-2xs flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-xs font-bold text-[#F5B041]">
-                  ยอดค่าออกสัญญา ({report.countableForFee} ฉบับ)
-                </span>
+            {report.excludedSelfAgentCount > 0 && (
+              <div className="text-[11px] text-sky-200/80 mt-1">
+                * ไม่รวมเคสที่แอดมินรับงานเอเจ้นท์เอง {report.excludedSelfAgentCount} ฉบับ
               </div>
-              <div className="text-3xl font-extrabold text-white mt-1">
-                {report.totalFee.toLocaleString('en-US')}{' '}
-                <span className="text-xs font-semibold text-sky-200">บาท</span>
-              </div>
-            </div>
-            <div className="mt-3 pt-2.5 border-t border-white/15 space-y-1.5">
-              <div className="text-[11px] text-sky-200 leading-snug">
-                {report.feeBreakdown}
-              </div>
-              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#F5B041] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={payOnlyCompleted}
-                  onChange={(e) => setPayOnlyCompleted(e.target.checked)}
-                  className="rounded"
-                />
-                <span>นับเฉพาะฉบับที่ &quot;ทำสัญญาแล้ว&quot;</span>
-              </label>
-            </div>
+            )}
           </div>
         </div>
 
-        {/* ตารางสรุปรายชื่อ AG ดีไซน์หัวตารางน้ำเงินเข้ม + คอลัมน์รวมสีทอง */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-            <div>
-              <h2 className="text-base sm:text-lg font-extrabold text-[#0B2545]">
-                📊 สรุปยอดใช้บริการแยกตามเอเจ้นท์ ({formatThaiMonthLabel(selectedMonth)})
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                เรทขั้นบันได: 1–30 ฉบับ (100 บ.) • 31–60 ฉบับ (150 บ.) • 61 ฉบับขึ้นไป (200 บ.)
-              </p>
-            </div>
-
+        {/* ตารางสรุปแยกตามรายชื่อ AG */}
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-extrabold text-[#0B2545]">
+              สรุปจำนวนใช้บริการแยกตามรายชื่อ AG ({report.rows.length} ท่าน)
+            </h2>
             {selectedAgFilter !== 'ALL' && (
               <button
                 type="button"
                 onClick={() => setSelectedAgFilter('ALL')}
-                className="px-3.5 py-1.5 rounded-xl bg-amber-100 text-[#0B2545] text-xs font-extrabold border border-[#E89D25] w-fit cursor-pointer"
+                className="px-3 py-1 rounded-full bg-amber-100 text-[#0B2545] text-xs font-extrabold border border-[#E89D25] cursor-pointer"
               >
-                กำลังกรอง AG: {selectedAgFilter} (คลิกเพื่อดูทุกคน) ✕
+                กำลังดูเฉพาะ: {selectedAgFilter} (แสดงทั้งหมด ✕)
               </button>
             )}
           </div>
@@ -642,32 +537,28 @@ export default function QueueSummaryPage() {
           {loading ? (
             <div className="p-8 text-center text-sm text-slate-500">กำลังโหลดข้อมูลสรุป...</div>
           ) : (
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="bg-[#0B2545] text-white border-b-2 border-[#E89D25]">
-                    <th className="py-3 px-4 font-bold text-center w-16">ลำดับ</th>
-                    <th className="py-3 px-4 font-bold">
-                      พนักงาน (AG) — คลิกเพื่อกรองรายการห้อง
-                    </th>
-                    <th className="py-3 px-4 font-bold text-center">สัญญาใหม่ (ฉบับ)</th>
-                    <th className="py-3 px-4 font-bold text-center">ต่อสัญญา (ฉบับ)</th>
-                    <th className="py-3 px-4 font-bold text-center">ทำสัญญาแล้ว</th>
-                    <th className="py-3 px-4 font-bold text-center">รอทำสัญญา</th>
-                    <th className="py-3 px-4 font-bold text-center bg-[#E89D25] text-[#0B2545]">
-                      รวมทั้งหมด (เคส)
+                    <th className="py-3.5 px-4 font-bold text-center w-16">ลำดับ</th>
+                    <th className="py-3.5 px-4 font-bold">ชื่อเอเจ้นท์ (AG)</th>
+                    <th className="py-3.5 px-4 font-bold text-center">สัญญาใหม่ (ฉบับ)</th>
+                    <th className="py-3.5 px-4 font-bold text-center">ต่อสัญญา (ฉบับ)</th>
+                    <th className="py-3.5 px-4 font-bold text-center bg-[#E89D25] text-[#0B2545]">
+                      รวมทั้งหมด (ฉบับ)
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {report.agRows.length === 0 ? (
+                  {report.rows.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-6 text-center text-slate-500">
-                        ไม่มีรายการของ AG ในเดือนที่เลือก
+                      <td colSpan={5} className="py-8 text-center text-slate-500">
+                        ไม่พบรายการที่ &quot;ทำสัญญาเรียบร้อย&quot; ในเงื่อนไขที่เลือก
                       </td>
                     </tr>
                   ) : (
-                    report.agRows.map((row, idx) => {
+                    report.rows.map((row, idx) => {
                       const isSelected = selectedAgFilter === row.agName;
                       return (
                         <tr
@@ -676,26 +567,22 @@ export default function QueueSummaryPage() {
                             setSelectedAgFilter(isSelected ? 'ALL' : row.agName)
                           }
                           className={`cursor-pointer transition ${
-                            isSelected ? 'bg-amber-50 font-semibold' : 'hover:bg-sky-50/40'
+                            isSelected ? 'bg-amber-50' : 'hover:bg-sky-50/50'
                           }`}
                         >
-                          <td className="py-3 px-4 text-center text-slate-600">{idx + 1}</td>
-                          <td className="py-3 px-4 font-bold text-[#0B2545]">
-                            AG {row.agName}
+                          <td className="py-3.5 px-4 text-center text-slate-500 font-semibold">
+                            {idx + 1}
                           </td>
-                          <td className="py-3 px-4 text-center font-bold text-[#2596BE]">
-                            {row.newCount || '-'}
+                          <td className="py-3.5 px-4 font-bold text-[#0B2545]">
+                            {row.agName}
                           </td>
-                          <td className="py-3 px-4 text-center font-bold text-[#D48817]">
-                            {row.renewalCount || '-'}
+                          <td className="py-3.5 px-4 text-center font-bold text-[#2596BE]">
+                            {row.newCount}
                           </td>
-                          <td className="py-3 px-4 text-center font-semibold text-emerald-700">
-                            {row.doneCount || '-'}
+                          <td className="py-3.5 px-4 text-center font-bold text-[#D48817]">
+                            {row.renewalCount}
                           </td>
-                          <td className="py-3 px-4 text-center font-semibold text-amber-700">
-                            {row.pendingCount || '-'}
-                          </td>
-                          <td className="py-3 px-4 text-center font-extrabold text-[#0B2545] bg-amber-50/70">
+                          <td className="py-3.5 px-4 text-center font-extrabold text-[#0B2545] bg-amber-50/70">
                             {row.totalCases}
                           </td>
                         </tr>
@@ -703,26 +590,20 @@ export default function QueueSummaryPage() {
                     })
                   )}
                 </tbody>
-                {report.agRows.length > 0 && (
+                {report.rows.length > 0 && (
                   <tfoot>
                     <tr className="bg-slate-100 font-extrabold text-[#0B2545] border-t-2 border-slate-300">
-                      <td colSpan={2} className="py-3 px-4 text-right">
+                      <td colSpan={2} className="py-3.5 px-4 text-right">
                         รวมทั้งหมด
                       </td>
-                      <td className="py-3 px-4 text-center text-[#2596BE]">
-                        {report.newTotal - report.newCancelled}
+                      <td className="py-3.5 px-4 text-center text-[#2596BE]">
+                        {report.totalNewAll}
                       </td>
-                      <td className="py-3 px-4 text-center text-[#D48817]">
-                        {report.renewalTotal - report.renewalCancelled}
+                      <td className="py-3.5 px-4 text-center text-[#D48817]">
+                        {report.totalRenewalAll}
                       </td>
-                      <td className="py-3 px-4 text-center text-emerald-700">
-                        {report.totalDoneAll}
-                      </td>
-                      <td className="py-3 px-4 text-center text-amber-700">
-                        {report.totalPendingAll}
-                      </td>
-                      <td className="py-3 px-4 text-center bg-[#E89D25]/30">
-                        {report.totalDoneAll + report.totalPendingAll}
+                      <td className="py-3.5 px-4 text-center bg-[#E89D25]/30">
+                        {report.totalCasesAll}
                       </td>
                     </tr>
                   </tfoot>
@@ -732,63 +613,55 @@ export default function QueueSummaryPage() {
           )}
         </div>
 
-        {/* ตารางรายการห้องย่อย */}
+        {/* รายชื่อห้องย่อยที่นำมาคิดยอด */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
-            <h3 className="text-sm sm:text-base font-extrabold text-[#0B2545]">
-              รายการห้องทั้งหมดในเดือนนี้ ({report.visibleItems.length} ฉบับ)
-            </h3>
-            {selectedAgFilter !== 'ALL' && (
-              <button
-                type="button"
-                onClick={() => setSelectedAgFilter('ALL')}
-                className="text-xs font-bold text-[#2596BE] hover:underline cursor-pointer"
-              >
-                แสดงทั้งหมด
-              </button>
-            )}
+          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+            <h2 className="text-base font-extrabold text-[#0B2545]">
+              รายการห้องที่ทำสัญญาเรียบร้อย ({report.visibleCases.length} ฉบับ)
+            </h2>
+            <span className="text-xs text-slate-500">
+              คลิกชื่อ AG ในตารางด้านบนเพื่อกรองดูเฉพาะรายคนได้
+            </span>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs sm:text-sm">
               <thead>
                 <tr className="bg-slate-100 text-[#0B2545] border-b border-slate-200">
-                  <th className="py-2.5 px-4 font-bold">โครงการ / ห้อง</th>
-                  <th className="py-2.5 px-4 font-bold">AG</th>
-                  <th className="py-2.5 px-4 font-bold">ประเภท</th>
-                  <th className="py-2.5 px-4 font-bold">สถานะ</th>
-                  <th className="py-2.5 px-4 font-bold">วันที่นัด</th>
+                  <th className="py-3 px-4 font-bold">โครงการ / ห้อง</th>
+                  <th className="py-3 px-4 font-bold">ชื่อเอเจ้นท์ (AG)</th>
+                  <th className="py-3 px-4 font-bold">ประเภท</th>
+                  <th className="py-3 px-4 font-bold">เอกสารที่ออก</th>
+                  <th className="py-3 px-4 font-bold">วันที่นัด</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {report.visibleItems.length === 0 ? (
+                {report.visibleCases.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-6 text-center text-slate-500">
-                      ไม่มีรายการในเดือนที่เลือก
+                      ไม่มีรายการห้องในเงื่อนไขที่เลือก
                     </td>
                   </tr>
                 ) : (
-                  report.visibleItems.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-4 font-bold text-[#0B2545]">
-                        {item.projectRoom}
+                  report.visibleCases.map((c) => (
+                    <tr key={c.id} className="hover:bg-slate-50">
+                      <td className="py-3 px-4 font-bold text-[#0B2545]">
+                        {c.projectRoom}
                       </td>
-                      <td className="py-2.5 px-4 font-semibold">{item.agName}</td>
-                      <td className="py-2.5 px-4">{item.contractKind}</td>
-                      <td className="py-2.5 px-4">
+                      <td className="py-3 px-4 font-semibold">{c.agName}</td>
+                      <td className="py-3 px-4">
                         <span
                           className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                            item.stateLabel === 'ทำสัญญาแล้ว'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : item.stateLabel === 'รอทำสัญญา'
-                              ? 'bg-amber-100 text-amber-900'
-                              : 'bg-rose-100 text-rose-700'
+                            c.contractKind === 'สัญญาใหม่'
+                              ? 'bg-sky-100 text-[#0B2545]'
+                              : 'bg-amber-100 text-amber-900'
                           }`}
                         >
-                          {item.stateLabel}
+                          {c.contractKind}
                         </span>
                       </td>
-                      <td className="py-2.5 px-4">{formatDisplayDate(item.dueDate)}</td>
+                      <td className="py-3 px-4">{c.docIssuer}</td>
+                      <td className="py-3 px-4">{formatDisplayDate(c.dueDate)}</td>
                     </tr>
                   ))
                 )}
@@ -800,3 +673,7 @@ export default function QueueSummaryPage() {
     </div>
   );
 }
+
+```
+
+นำไปวางในไฟล์ **`app/queue/summary/page.tsx`** บน GitHub แล้วกด **Commit changes...** ได้เลยค่ะ
