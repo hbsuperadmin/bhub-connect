@@ -777,7 +777,6 @@ export default function AgentDashboardPage() {
     });
   }, [appointments, myCandidateNames]);
 
-  // รายการแจ้งเตือนใหม่สำหรับกระดิ่งฝั่ง AG
   const agentBellItems = useMemo<BellNotificationItem[]>(() => {
     return relatedBookings
       .filter((item) => item.status !== 'ยกเลิก')
@@ -937,7 +936,6 @@ export default function AgentDashboardPage() {
           </div>
         )}
 
-        {/* Top Banner */}
         <div className="bg-slate-900 text-white p-6 rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1.5">
             <div className="text-xs font-semibold text-amber-400">
@@ -1040,7 +1038,6 @@ export default function AgentDashboardPage() {
           </div>
         </div>
 
-        {/* สรุปงานตัวเองประจำเดือน (จำนวน + ประเภท) */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
             <div>
@@ -1111,7 +1108,6 @@ export default function AgentDashboardPage() {
           </div>
         </div>
 
-        {/* Summary Cards */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <button
             onClick={() => setStatusFilter('ALL')}
@@ -1162,7 +1158,6 @@ export default function AgentDashboardPage() {
           </button>
         </div>
 
-        {/* Search Bar */}
         <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
           <input
             type="text"
@@ -1173,7 +1168,6 @@ export default function AgentDashboardPage() {
           />
         </div>
 
-        {/* Work Cards with Step Progress */}
         <div className="space-y-4">
           {filteredList.length === 0 ? (
             <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-400">
@@ -1213,7 +1207,6 @@ export default function AgentDashboardPage() {
                     isCancelled ? 'border-rose-200 bg-rose-50/30 opacity-75' : 'border-slate-200'
                   }`}
                 >
-                  {/* Header Row */}
                   <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
@@ -1367,7 +1360,6 @@ export default function AgentDashboardPage() {
                     </div>
                   </div>
 
-                  {/* Stepper Progress */}
                   {!isCancelled && (
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3 border-t border-slate-100 text-xs">
                       <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800">
@@ -1441,7 +1433,6 @@ export default function AgentDashboardPage() {
         </div>
       </div>
 
-      {/* Modal ประสานงานต่อ / แจ้งแก้ไขเสร็จ / กรอกเลข Tracking Number */}
       {trackingTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <form
@@ -1526,7 +1517,6 @@ export default function AgentDashboardPage() {
         </div>
       )}
 
-      {/* Modal เลื่อนนัดใหม่ + เช็กคนว่าง BHubFO รอบใหม่ */}
       {rescheduleTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <form
@@ -1673,7 +1663,6 @@ export default function AgentDashboardPage() {
         </div>
       )}
 
-      {/* Modal ยืนยันยกเลิกเคส */}
       {cancelTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <form
