@@ -222,32 +222,15 @@ export default function DashboardPage() {
         return;
       }
 
-      const metaRole = normalizeSystemRole(user.user_metadata?.role);
-      const immediateRedirect = getRedirectRouteByRole(metaRole);
-      if (
-        immediateRedirect &&
-        user.user_metadata?.role !== undefined &&
-        user.user_metadata?.role !== null
-      ) {
-        setIsRedirecting(true);
-        router.replace(immediateRedirect);
-        return;
-      }
-
       const { data: profile } = await supabase
         .from('users')
         .select('*')
         .eq('id', user.id)
-        .single();
+        .maybeSingle();
 
-      const resolvedProfile: UserProfile = profile || {
-        id: user.id,
-        name: user.email?.split('@')[0] || 'ผู้ใช้งาน',
-        email: user.email,
-        role: user.user_metadata?.role || 'agent',
-      };
-
-      const normalizedRole = normalizeSystemRole(resolvedProfile.role);
+      const effectiveRoleRaw =
+        profile?.role ?? user.user_metadata?.role ?? 'agent';
+      const normalizedRole = normalizeSystemRole(effectiveRoleRaw);
       const targetRoute = getRedirectRouteByRole(normalizedRole);
 
       if (targetRoute) {
@@ -256,7 +239,21 @@ export default function DashboardPage() {
         return;
       }
 
-      setCurrentUser({ ...resolvedProfile, role: normalizedRole });
+      const resolvedProfile: UserProfile = {
+        id: user.id,
+        name:
+          profile?.full_name ||
+          profile?.name ||
+          user.user_metadata?.full_name ||
+          user.user_metadata?.name ||
+          user.email?.split('@')[0] ||
+          'ผู้ใช้งาน',
+        email: user.email,
+        role: normalizedRole,
+        line_user_id: profile?.line_user_id || null,
+      };
+
+      setCurrentUser(resolvedProfile);
 
       const [{ data: apptData, error: apptError }, { data: taskData }] = await Promise.all([
         supabase.from('appointments').select('*').order('date', { ascending: true }),
@@ -348,7 +345,6 @@ export default function DashboardPage() {
     return extractAdminAssigneeFromNotes(item.notes);
   }
 
-  // รายการแจ้งเตือนใหม่สำหรับกระดิ่งหน้า Dashboard หลัก (แอดมิน / ผู้บริหาร)
   const adminBellItems = useMemo<BellNotificationItem[]>(() => {
     const items: BellNotificationItem[] = [];
 
@@ -824,7 +820,6 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-[#F4F8FC] text-slate-900 flex flex-col md:flex-row">
-      {/* Sidebar */}
       <aside className="w-full md:w-72 shrink-0 bg-[#0B2545] text-white flex flex-col justify-between p-5 border-b-4 md:border-b-0 md:border-r-4 border-[#E89D25]">
         <div>
           <div className="flex items-center gap-3 pb-5 border-b border-white/15">
@@ -971,9 +966,7 @@ export default function DashboardPage() {
         </div>
       </aside>
 
-      {/* Main Content */}
       <main className="flex-1 p-5 sm:p-7 lg:p-8 min-w-0">
-        {/* Header Bar */}
         <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 shadow-2xs mb-6 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
           <div>
             <div className="text-xs font-bold text-[#2596BE] mb-1">
@@ -1027,7 +1020,6 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Summary Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-6">
           <button
             type="button"
@@ -1072,7 +1064,6 @@ export default function DashboardPage() {
           </Link>
         </div>
 
-        {/* Filter Bar */}
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs mb-6 flex flex-col md:flex-row gap-3">
           <input
             type="text"
@@ -1100,7 +1091,6 @@ export default function DashboardPage() {
           </select>
         </div>
 
-        {/* Appointments Table */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
@@ -1338,7 +1328,6 @@ export default function DashboardPage() {
         </div>
       </main>
 
-      {/* Edit / Reschedule / Cancel Modal */}
       {editingItem && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200">
