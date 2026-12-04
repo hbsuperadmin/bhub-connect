@@ -441,7 +441,8 @@ export default function AgentDashboardPage() {
     if (!trackingTarget) return;
 
     const trimmedNo = trackingNoInput.trim();
-    if (!trimmedNo && !coordinationNoteInput.trim()) {
+    const trimmedNote = coordinationNoteInput.trim();
+    if (!trimmedNo && !trimmedNote) {
       showToast('error', 'กรุณาระบุเลข Tracking Number หรือบันทึกการประสานงานต่อ');
       return;
     }
@@ -453,18 +454,20 @@ export default function AgentDashboardPage() {
         ? `${trackingCarrierInput.trim() ? `${trackingCarrierInput.trim()}: ` : ''}${trimmedNo}`
         : '';
 
-      const logEntry = `[AG ประสานงานต่อโดย ${actorName}${
-        trackingLabel ? ` • เลขพัสดุ: ${trackingLabel}` : ''
-      }${
-        coordinationNoteInput.trim() ? ` • ${coordinationNoteInput.trim()}` : ''
-      }]`;
+      const detailParts = [
+        trackingLabel ? `เลขพัสดุ: ${trackingLabel}` : '',
+        trimmedNote || 'อัปเดตข้อมูลแก้ไขเรียบร้อยแล้ว',
+      ].filter(Boolean);
+
+      // แท็กนี้จะถูกกระดิ่งแจ้งเตือนหน้า /queue จับว่า AG แก้ไขเสร็จแล้ว
+      const bellReadyTag = `[AG แก้ไขเสร็จแล้ว: ${actorName} • ${detailParts.join(' • ')}]`;
 
       const existingAdmin = extractAdminAssignee(trackingTarget.notes);
       const cleanedExistingNotes = cleanAgTagFromText(trackingTarget.notes);
       const updatedNotes = [
         cleanedExistingNotes,
         existingAdmin ? `[ธุรการรับงาน: ${existingAdmin}]` : '',
-        logEntry,
+        bellReadyTag,
       ]
         .filter(Boolean)
         .join('\n');
@@ -490,6 +493,23 @@ export default function AgentDashboardPage() {
         if (fallbackRes.error) throw fallbackRes.error;
       }
 
+      // ซิงก์แจ้งเตือนกลับไปที่ task_queue ของธุรการด้วยเพื่อให้กระดิ่งหน้า /queue ขึ้นทันที
+      const { data: linkedQueueRows } = await supabase
+        .from('task_queue')
+        .select('id, notes')
+        .eq('appointment_id', trackingTarget.id);
+
+      if (linkedQueueRows && linkedQueueRows.length > 0) {
+        for (const qRow of linkedQueueRows) {
+          const baseQNotes = String(qRow.notes || '').trim();
+          const nextQNotes = [baseQNotes, bellReadyTag].filter(Boolean).join(' ');
+          await supabase
+            .from('task_queue')
+            .update({ notes: nextQNotes })
+            .eq('id', qRow.id);
+        }
+      }
+
       setAppointments((prev) =>
         prev.map((a) =>
           a.id === trackingTarget.id
@@ -505,7 +525,9 @@ export default function AgentDashboardPage() {
 
       showToast(
         'success',
-        `บันทึกการประสานงานต่อ${trimmedNo ? `และเลขพัสดุ ${trimmedNo}` : ''}เรียบร้อยแล้ว`
+        `บันทึกข้อมูลและแจ้งเตือนธุรการว่า AG แก้ไขเรียบร้อยแล้ว${
+          trimmedNo ? ` (${trimmedNo})` : ''
+        }`
       );
       setTrackingTarget(null);
     } catch (err: any) {
@@ -986,7 +1008,7 @@ export default function AgentDashboardPage() {
               </div>
             </div>
             <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
-              <div className="text-xs text-emerald-700 font-medium">ทำสัญญาเรียบร้อย</div>
+              <div className="text-xs text-emerald-700 font-medium">เซ็นสัญญาเรียบร้อย</div>
               <div className="text-2xl font-extrabold text-emerald-700 mt-1">
                 {monthlySummary.doneCount} <span className="text-xs font-normal">เคส</span>
               </div>
@@ -1061,7 +1083,7 @@ export default function AgentDashboardPage() {
                 : 'bg-white border-slate-200 hover:border-slate-300'
             }`}
           >
-            <div className="text-xs text-emerald-700 font-medium">3. ทำสัญญาเรียบร้อย</div>
+            <div className="text-xs text-emerald-700 font-medium">3. เซ็นสัญญาเรียบร้อย</div>
             <div className="text-2xl font-bold text-emerald-600 mt-1">{stats.done}</div>
           </button>
         </div>
@@ -1136,7 +1158,7 @@ export default function AgentDashboardPage() {
                       </div>
 
                       <div className="text-xs text-slate-600">
-                        📅 วันที่นัด: <span className="font-semibold">{formatDisplayDate(item.date)}</span> • ⏰ เวลา:{' '}
+                        📅 วันทำสัญญา: <span className="font-semibold">{formatDisplayDate(item.date)}</span> • ⏰ เวลา:{' '}
                         <span className="font-semibold">{item.time_slot || item.time || '-'}</span> • ผู้ลงคิว:{' '}
                         <span>{item.agent_name || '-'}</span>
                       </div>
@@ -1235,7 +1257,7 @@ export default function AgentDashboardPage() {
                             onClick={() => openTrackingModal(item)}
                             className="px-3.5 py-2 rounded-xl border border-sky-300 bg-sky-50 hover:bg-sky-100 text-[#0B2545] text-xs font-bold transition cursor-pointer"
                           >
-                            📮 ประสานงาน / เลขพัสดุ
+                            📮 ประสานงาน / แจ้งแก้ไขเสร็จ
                           </button>
 
                           {!isDone && (
@@ -1314,7 +1336,7 @@ export default function AgentDashboardPage() {
                           {isDocIssue
                             ? '⚠️ 3. ต้องแก้ไขเอกสาร'
                             : isDocReady
-                            ? '✓ 3. เอกสารเรียบร้อย'
+                            ? '✓ 3. ออกสัญญาแล้ว'
                             : '📄 3. ตรวจสอบเอกสาร'}
                         </div>
                         <div className="text-[11px] mt-0.5 truncate">
@@ -1330,10 +1352,10 @@ export default function AgentDashboardPage() {
                         }`}
                       >
                         <div className="font-bold">
-                          {isDone ? '🎉 4. ปิดงานสำเร็จ' : '4. ทำสัญญา & ประสานต่อ'}
+                          {isDone ? '🎉 4. เซ็นสัญญาเรียบร้อย' : '4. ทำสัญญา & ประสานต่อ'}
                         </div>
                         <div className="text-[11px] mt-0.5">
-                          {isDone ? 'ทำสัญญาเรียบร้อยแล้ว' : 'ติดตาม / ส่งเอกสารต่อ'}
+                          {isDone ? 'เซ็นสัญญาเรียบร้อยแล้ว' : 'ติดตาม / ส่งเอกสารต่อ'}
                         </div>
                       </div>
                     </div>
@@ -1345,7 +1367,7 @@ export default function AgentDashboardPage() {
         </div>
       </div>
 
-      {/* Modal ประสานงานต่อ / กรอกเลข Tracking Number */}
+      {/* Modal ประสานงานต่อ / แจ้งแก้ไขเสร็จ / กรอกเลข Tracking Number */}
       {trackingTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <form
@@ -1355,7 +1377,7 @@ export default function AgentDashboardPage() {
             <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base sm:text-lg font-bold text-slate-900">
-                  📮 ประสานงานต่อ &amp; บันทึกเลขพัสดุ
+                  📮 ประสานงานต่อ &amp; แจ้งแก้ไขเสร็จ
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   โครงการ <span className="font-semibold text-slate-800">{trackingTarget.project_name}</span> ห้อง{' '}
@@ -1399,13 +1421,13 @@ export default function AgentDashboardPage() {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                บันทึกการประสานงานต่อ
+                บันทึกการแก้ไข / การประสานงานต่อ (เด้งกระดิ่งแจ้งเตือนธุรการ)
               </label>
               <input
                 type="text"
                 value={coordinationNoteInput}
                 onChange={(e) => setCoordinationNoteInput(e.target.value)}
-                placeholder="เช่น ส่งสัญญาฉบับจริงให้เจ้าของทางไปรษณีย์แล้ว / แจ้งผลตรวจห้องให้ลูกค้าแล้ว"
+                placeholder="เช่น ส่งรูปเอกสารครบให้ธุรการแล้ว / แจ้งผลตรวจห้องให้ลูกค้าแล้ว"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900"
               />
             </div>
@@ -1416,7 +1438,7 @@ export default function AgentDashboardPage() {
                 disabled={savingTracking}
                 className="flex-1 py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold transition disabled:opacity-50 cursor-pointer"
               >
-                {savingTracking ? 'กำลังบันทึก...' : '✓ บันทึกข้อมูลประสานงาน'}
+                {savingTracking ? 'กำลังบันทึก...' : '✓ บันทึกและแจ้งธุรการ'}
               </button>
               <button
                 type="button"
@@ -1536,7 +1558,7 @@ export default function AgentDashboardPage() {
                         key={item.id}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
                       >
-- {officer} ({slotText}) • โซน: {zoneText}
+                        • {officer} ({slotText}) • โซน: {zoneText}
                       </span>
                     );
                   })}
