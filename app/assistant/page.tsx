@@ -23,6 +23,7 @@ interface Appointment {
   doc_status?: string;
   status?: string;
   notes?: string;
+  created_at?: string;
 }
 
 const PORTFOLIO_STATUS_OPTIONS = [
@@ -45,6 +46,11 @@ const ACTIVITY_LOG_TYPES = [
 const PC_STATUS_OPTIONS = [
   'AG(PC) ยังทำงานอยู่ (คงสิทธิ์ดูแลต่อ)',
   'AG(PC) ลาออก (ส่งกลับคลังกลางให้ Center ตัดสินใจ)',
+] as const;
+
+const OWNER_MODE_PRESETS = [
+  'เจ้าของคนเดียว (ฝากเช่าต่อเนื่องกับบริษัท)',
+  'เปลี่ยนมือเจ้าของ (ขายผ่าน AG บริษัท / โอนกรรมสิทธิ์แล้ว / ดูแลต่อเนื่อง)',
 ] as const;
 
 function extractTag(notes: string | undefined | null, labels: string[]): string {
@@ -89,7 +95,18 @@ function calculateDaysUntil(isoDateStr: string, referenceIsoDate: string): numbe
   return Math.round((target.getTime() - base.getTime()) / (1000 * 60 * 60 * 24));
 }
 
-function extractUnitFolderLines(notes?: string | null): string[] {
+function calculateYearsInSystem(startIsoDate?: string | null, referenceIsoDate?: string): string {
+  if (!startIsoDate || !referenceIsoDate) return '-';
+  const cleanDate = startIsoDate.slice(0, 10);
+  const start = new Date(`${cleanDate}T00:00:00`);
+  const now = new Date(`${referenceIsoDate}T00:00:00`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(now.getTime())) return '-';
+  const diffDays = Math.max(0, Math.round((now.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
+  const years = (diffDays / 365).toFixed(1);
+  return `${years} ปี (${diffDays} วัน)`;
+}
+
+function extractFolderLines(notes?: string | null): string[] {
   if (!notes) return [];
   const matches = Array.from(notes.matchAll(/\[BHub Assistant:\s*([^\]]+)\]/g));
   const lines: string[] = [];
@@ -111,21 +128,29 @@ export default function BHubAssistantPage() {
   const [selectedId, setSelectedId] = useState<string>('');
   const [todayStr, setTodayStr] = useState('');
 
+  // ข้อมูลหลักของห้อง (Operation)
+  const [zoneLocation, setZoneLocation] = useState('บางซ่อน / เตาปูน');
+  const [systemEntryDate, setSystemEntryDate] = useState('');
   const [portfolioStatus, setPortfolioStatus] = useState<string>(PORTFOLIO_STATUS_OPTIONS[0]);
-  const [pcStatus, setPcStatus] = useState<string>(PC_STATUS_OPTIONS[0]);
-  const [centerAssignee, setCenterAssignee] = useState('');
-  const [ownerHistoryNote, setOwnerHistoryNote] = useState(
-    'เจ้าของคนที่ 1: คุณจ๋า -> ขายผ่าน AG บริษัท / โอนกรรมสิทธิ์ -> เจ้าของปัจจุบัน: คุณ SSS (ดูแลต่อเนื่อง)'
-  );
+
+  // ประวัติเจ้าของและผู้เช่า
+  const [ownerHistoryNote, setOwnerHistoryNote] = useState<string>(OWNER_MODE_PRESETS[0]);
   const [tenantHistoryNote, setTenantHistoryNote] = useState(
-    'ผู้เช่าลำดับ: คุณ A -> คุณ B -> คุณ C -> ผู้เช่ารายใหม่หลังเปลี่ยนเจ้าของ'
+    'ผู้เช่าลำดับ: คุณ A -> คุณ B -> คุณ C -> ผู้เช่ารายใหม่'
   );
   const [newTenantInfo, setNewTenantInfo] = useState('');
+
+  // สิทธิ์ AG(PC) vs คลังกลาง (Center)
+  const [pcStatus, setPcStatus] = useState<string>(PC_STATUS_OPTIONS[0]);
+  const [centerAssignee, setCenterAssignee] = useState('');
+
+  // ค่าเช่า สัญญา TM30 และประวัติการดูแล
   const [leaseEndInput, setLeaseEndInput] = useState('');
   const [rentDelta, setRentDelta] = useState('');
   const [logType, setLogType] = useState<string>(ACTIVITY_LOG_TYPES[0]);
   const [logDetail, setLogDetail] = useState('');
   const [tm30Ref, setTm30Ref] = useState('');
+
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -193,6 +218,11 @@ export default function BHubAssistantPage() {
   useEffect(() => {
     if (!activeItem) return;
     setPortfolioStatus(resolvePortfolioStatus(activeItem));
+    setSystemEntryDate(
+      extractTag(activeItem.notes, ['เริ่มเข้าระบบ']) ||
+        (activeItem.created_at ? activeItem.created_at.slice(0, 10) : activeItem.date || '')
+    );
+    setZoneLocation(extractTag(activeItem.notes, ['โซน/ทำเล', 'โซน']) || 'บางซ่อน / เตาปูน');
     setRentDelta(extractTag(activeItem.notes, ['ส่วนต่างค่าเช่า', 'ค่าเช่าเพิ่ม']) || '');
     setTm30Ref(extractTag(activeItem.notes, ['TM30']) || '');
     setLeaseEndInput(getLeaseEndDateFromNotes(activeItem.notes) || '');
@@ -240,8 +270,12 @@ export default function BHubAssistantPage() {
   }, [appointments, todayStr]);
 
   const folderHistoryLines = useMemo(() => {
-    return extractUnitFolderLines(activeItem?.notes);
+    return extractFolderLines(activeItem?.notes);
   }, [activeItem?.notes]);
+
+  const yearsInSystemText = useMemo(() => {
+    return calculateYearsInSystem(systemEntryDate, todayStr);
+  }, [systemEntryDate, todayStr]);
 
   const syncSummaryText = useMemo(() => {
     if (!activeItem) return '';
@@ -253,14 +287,21 @@ export default function BHubAssistantPage() {
       activeItem.tenant_name ||
       extractTag(activeItem.notes, ['ผู้เช่า']) ||
       '-';
+    const isSingleOwner =
+      !ownerHistoryNote.trim() || ownerHistoryNote.includes('เจ้าของคนเดียว');
+
+    const ownerLine = isSingleOwner
+      ? `เจ้าของ: ${ownerText} (${activeItem.owner_phone || '-'}) • ${
+          ownerHistoryNote.trim() || 'เจ้าของคนเดียว'
+        }`
+      : `เจ้าของปัจจุบัน: ${ownerText} (${activeItem.owner_phone || '-'}) • ประวัติเจ้าของ: ${ownerHistoryNote.trim()}`;
 
     return [
       `[BHub Assistant • แฟ้มประวัติห้อง & ส่งต่อ AG เจ้าของเคส]`,
-      `โครงการ/ห้อง: ${activeItem.project_name || '-'} ห้อง ${activeItem.room_no || '-'}`,
-      `สถานะห้อง: ${portfolioStatus}`,
-      `เจ้าของปัจจุบัน: ${ownerText} (${activeItem.owner_phone || '-'})`,
+      `ห้อง & ที่ตั้ง: ${activeItem.project_name || '-'} ห้อง ${activeItem.room_no || '-'} • โซน/ทำเล: ${zoneLocation || '-'}`,
+      `อายุในระบบ: ${yearsInSystemText} • สถานะห้อง: ${portfolioStatus}`,
+      ownerLine,
       `ผู้เช่าปัจจุบัน: ${tenantText} (${activeItem.tenant_phone || '-'})`,
-      ownerHistoryNote.trim() ? `ประวัติเจ้าของ: ${ownerHistoryNote.trim()}` : '',
       tenantHistoryNote.trim() ? `ประวัติผู้เช่า: ${tenantHistoryNote.trim()}` : '',
       newTenantInfo.trim() ? `ลูกค้าใหม่/ผู้เช่าแทน: ${newTenantInfo.trim()}` : '',
       `AG(PC): ${activeItem.ag_pc || activeItem.agent_name || '-'} | สถานะ PC: ${pcStatus}`,
@@ -275,6 +316,8 @@ export default function BHubAssistantPage() {
       .join('\n');
   }, [
     activeItem,
+    zoneLocation,
+    yearsInSystemText,
     portfolioStatus,
     ownerHistoryNote,
     tenantHistoryNote,
@@ -298,6 +341,8 @@ export default function BHubAssistantPage() {
       const stamp = new Date().toLocaleDateString('th-TH');
       const entries = [
         `สถานะพอร์ท: ${portfolioStatus}`,
+        zoneLocation.trim() ? `โซน/ทำเล: ${zoneLocation.trim()}` : '',
+        systemEntryDate.trim() ? `เริ่มเข้าระบบ: ${systemEntryDate.trim()}` : '',
         `สถานะ PC: ${pcStatus}`,
         centerAssignee.trim() ? `ผู้รับช่วงดูแล (Center): ${centerAssignee.trim()}` : '',
         ownerHistoryNote.trim() ? `ประวัติเจ้าของ: ${ownerHistoryNote.trim()}` : '',
@@ -346,13 +391,13 @@ export default function BHubAssistantPage() {
         <div className="bg-[#0B2545] text-white p-6 rounded-2xl border-b-4 border-[#E89D25] flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <div className="text-xs font-bold text-[#F5B041]">
-              BHub Assistant • แฟ้มประวัติห้อง &amp; ศูนย์เชื่อมโยงข้อมูล
+              BHub Assistant • แฟ้มประวัติห้อง (มุมมองฝ่าย Operation)
             </div>
             <h1 className="text-xl sm:text-2xl font-extrabold mt-1">
               แฟ้มประวัติห้อง (BHub Assistant)
             </h1>
             <p className="text-xs text-sky-100/85 mt-1">
-              รวมแฟ้มประวัติรายห้อง (เช่น 973/031 ริชพาร์ค @ บางซ่อน), กติกา AG(PC) อยู่ vs ลาออกส่งคลังกลาง และเตือนต่อสัญญา 45/30 วัน
+              ยึดตัวห้อง โซน/ทำเล และอายุในระบบเป็นหลัก เชื่อมผู้เช่า เจ้าของ (คนเดียวหรือเปลี่ยนมือ) AG(PC/FO) ผู้ตรวจห้อง และเตือนต่อสัญญา 45/30 วัน
             </p>
           </div>
 
@@ -373,6 +418,7 @@ export default function BHubAssistantPage() {
           </div>
         </div>
 
+        {/* สรุปสถานะพอร์ท 4 กลุ่ม */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {PORTFOLIO_STATUS_OPTIONS.map((st) => (
             <button
@@ -393,6 +439,7 @@ export default function BHubAssistantPage() {
           ))}
         </div>
 
+        {/* แจ้งเตือนต่อสัญญา 45 วัน และ 30 วัน ส่งกลับให้ AG เจ้าของเคส */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
           <div className="text-sm font-extrabold text-[#0B2545]">
             แจ้งเตือนเคสต่อสัญญาเช่าที่ต้องติดต่อล่วงหน้า 45 วัน และ 30 วัน (ส่งกลับให้ AG เจ้าของเคส)
@@ -464,6 +511,7 @@ export default function BHubAssistantPage() {
           </div>
         </div>
 
+        {/* ค้นหาและกรองสถานะ */}
         <div className="bg-white p-4 rounded-2xl border border-slate-200 flex flex-col sm:flex-row gap-3">
           <input
             type="text"
@@ -484,6 +532,7 @@ export default function BHubAssistantPage() {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* สารบัญแฟ้มประวัติห้อง */}
           <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 overflow-hidden">
             <div className="px-4 py-3 bg-[#0B2545] text-white text-xs font-bold">
               สารบัญแฟ้มประวัติห้อง ({filteredRows.length})
@@ -521,6 +570,7 @@ export default function BHubAssistantPage() {
             )}
           </div>
 
+          {/* รายละเอียดแฟ้มห้องที่เลือก */}
           <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-5">
             {!activeItem ? (
               <div className="py-12 text-center text-xs text-slate-500">
@@ -530,8 +580,10 @@ export default function BHubAssistantPage() {
               <>
                 <div className="border-b border-slate-200 pb-4 flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <div className="text-xs font-bold text-[#2596BE]">แฟ้มประวัติห้อง</div>
-                    <h2 className="text-lg font-extrabold text-[#0B2545]">
+                    <div className="text-xs font-bold text-[#2596BE]">
+                      แฟ้มประวัติห้อง • โซน/ทำเล: {zoneLocation || '-'} • อยู่ในระบบ: {yearsInSystemText}
+                    </div>
+                    <h2 className="text-lg font-extrabold text-[#0B2545] mt-0.5">
                       {activeItem.project_name || '-'} (ห้อง {activeItem.room_no || '-'})
                     </h2>
                   </div>
@@ -570,7 +622,32 @@ export default function BHubAssistantPage() {
                 </div>
 
                 <form onSubmit={handleSaveFolderRecord} className="space-y-4 text-xs">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-bold text-[#0B2545] mb-1">
+                        โซน / ทำเลที่ตั้งห้อง
+                      </label>
+                      <input
+                        type="text"
+                        value={zoneLocation}
+                        onChange={(e) => setZoneLocation(e.target.value)}
+                        placeholder="เช่น บางซ่อน / รัชวิภา"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-[#0B2545] mb-1">
+                        วันที่เริ่มเข้าสู่ระบบ
+                      </label>
+                      <input
+                        type="date"
+                        value={systemEntryDate}
+                        onChange={(e) => setSystemEntryDate(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                      />
+                    </div>
+
                     <div>
                       <label className="block font-bold text-[#0B2545] mb-1">
                         สถานะห้องในพอร์ท
@@ -587,30 +664,35 @@ export default function BHubAssistantPage() {
                         ))}
                       </select>
                     </div>
-
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">
-                        สถานะ AG(PC) และกติกาสิทธิ์
-                      </label>
-                      <select
-                        value={pcStatus}
-                        onChange={(e) => setPcStatus(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
-                      >
-                        {PC_STATUS_OPTIONS.map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">
-                        ประวัติเจ้าของ / การขายและโอนกรรมสิทธิ์
-                      </label>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="font-bold text-[#0B2545]">
+                          สถานะเจ้าของ (คนเดียวหรือเปลี่ยนมือ)
+                        </label>
+                        <select
+                          value={
+                            ownerHistoryNote.includes('เจ้าของคนเดียว')
+                              ? OWNER_MODE_PRESETS[0]
+                              : OWNER_MODE_PRESETS[1]
+                          }
+                          onChange={(e) => {
+                            if (e.target.value === OWNER_MODE_PRESETS[0]) {
+                              setOwnerHistoryNote(OWNER_MODE_PRESETS[0]);
+                            } else {
+                              setOwnerHistoryNote(
+                                'เจ้าของคนที่ 1: คุณจ๋า -> ขายผ่าน AG บริษัท / โอนกรรมสิทธิ์ -> เจ้าของปัจจุบัน: คุณ SSS (ดูแลต่อเนื่อง)'
+                              );
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded border border-slate-300 bg-slate-50 text-[11px]"
+                        >
+                          <option value={OWNER_MODE_PRESETS[0]}>เจ้าของคนเดียว</option>
+                          <option value={OWNER_MODE_PRESETS[1]}>เปลี่ยนมือเจ้าของ</option>
+                        </select>
+                      </div>
                       <input
                         type="text"
                         value={ownerHistoryNote}
@@ -632,20 +714,39 @@ export default function BHubAssistantPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-bold text-[#0B2545] mb-1">
-                        ผู้ดูแลต่อ / ผลประโยชน์ (กรณี PC ลาออก)
+                        สถานะ AG(PC) และกติกาสิทธิ์
+                      </label>
+                      <select
+                        value={pcStatus}
+                        onChange={(e) => setPcStatus(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                      >
+                        {PC_STATUS_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-[#0B2545] mb-1">
+                        ผู้ดูแลต่อ / ผลประโยชน์ (กรณี PC ลาออกให้ Center เลือก)
                       </label>
                       <input
                         type="text"
                         value={centerAssignee}
                         onChange={(e) => setCenterAssignee(e.target.value)}
-                        placeholder="ระบุชื่อ AG/ทีม ที่ Center เลือก"
+                        placeholder="ระบุชื่อ AG/ทีม ที่ Center ตัดสินใจ"
                         className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
                       />
                     </div>
+                  </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block font-bold text-[#0B2545] mb-1">
                         ลูกค้าใหม่ (กรณียกเลิก/หาคนใหม่)
@@ -670,9 +771,7 @@ export default function BHubAssistantPage() {
                         className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
                       />
                     </div>
-                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-bold text-[#0B2545] mb-1">
                         ค่าเช่าเพิ่ม / วิเคราะห์ทำเลโซน
@@ -681,20 +780,7 @@ export default function BHubAssistantPage() {
                         type="text"
                         value={rentDelta}
                         onChange={(e) => setRentDelta(e.target.value)}
-                        placeholder="เช่น +1,500 บาท/เดือน (โซนบางซ่อน)"
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block font-bold text-[#0B2545] mb-1">
-                        ข้อมูลออก TM30 / จุดอ้างอิงรหัสผ่าน
-                      </label>
-                      <input
-                        type="text"
-                        value={tm30Ref}
-                        onChange={(e) => setTm30Ref(e.target.value)}
-                        placeholder="เลขที่อ้างอิง TM30 หรือจุดเก็บรหัส"
+                        placeholder="เช่น +1,500 บาท/เดือน"
                         className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
                       />
                     </div>
@@ -718,15 +804,28 @@ export default function BHubAssistantPage() {
                       </select>
                     </div>
 
-                    <div className="sm:col-span-2">
+                    <div>
                       <label className="block font-bold text-[#0B2545] mb-1">
-                        รายละเอียดประวัติการดูแล (แจ้ง AG ได้เห็นว่า BHub ช่วยอะไรไปแล้วบ้าง)
+                        ข้อมูลออก TM30 / จุดอ้างอิงรหัสผ่าน
+                      </label>
+                      <input
+                        type="text"
+                        value={tm30Ref}
+                        onChange={(e) => setTm30Ref(e.target.value)}
+                        placeholder="อ้างอิง TM30 หรือจุดเก็บรหัส"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-[#0B2545] mb-1">
+                        รายละเอียดการดูแลลูกค้า
                       </label>
                       <input
                         type="text"
                         value={logDetail}
                         onChange={(e) => setLogDetail(e.target.value)}
-                        placeholder="เช่น ตรวจห้องรับเข้าอยู่, ซ่อมแอร์, ออกใบเตือน, แจ้งต่อสัญญา 45 วัน..."
+                        placeholder="เช่น ตรวจห้อง, ซ่อมแอร์, ออกใบเตือน..."
                         className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
                       />
                     </div>
