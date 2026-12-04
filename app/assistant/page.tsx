@@ -144,6 +144,8 @@ export default function BHubAssistantPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [monthFilter, setMonthFilter] = useState<string>('');
+  const [monthField, setMonthField] = useState<'LEASE_END' | 'ENTRY_DATE'>('LEASE_END');
   const [selectedUnitId, setSelectedUnitId] = useState<string>('');
   const [todayStr, setTodayStr] = useState('');
 
@@ -232,9 +234,32 @@ export default function BHubAssistantPage() {
     }
   }
 
+  // รวมรายการเดือนที่มีอยู่ในข้อมูล (เช่น 2026-12, 2027-01, 2027-02) ให้เลือกได้ไว
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    units.forEach((u) => {
+      if (u.latest_lease_end && u.latest_lease_end.length >= 7) {
+        set.add(u.latest_lease_end.slice(0, 7));
+      }
+      if (u.system_entry_date && u.system_entry_date.length >= 7) {
+        set.add(u.system_entry_date.slice(0, 7));
+      }
+    });
+    return Array.from(set).sort().reverse();
+  }, [units]);
+
   const filteredUnits = useMemo(() => {
     return units.filter((u) => {
       if (statusFilter !== 'ALL' && u.portfolio_status !== statusFilter) return false;
+
+      if (monthFilter.trim()) {
+        const targetField =
+          monthField === 'LEASE_END' ? u.latest_lease_end : u.system_entry_date;
+        if (!targetField || !targetField.startsWith(monthFilter.trim())) {
+          return false;
+        }
+      }
+
       if (search.trim()) {
         const q = search.toLowerCase();
         return (
@@ -245,12 +270,13 @@ export default function BHubAssistantPage() {
           (u.current_owner_name || '').toLowerCase().includes(q) ||
           (u.current_tenant_name || '').toLowerCase().includes(q) ||
           (u.ag_pc || '').toLowerCase().includes(q) ||
-          (u.ag_fo || '').toLowerCase().includes(q)
+          (u.ag_fo || '').toLowerCase().includes(q) ||
+          (u.latest_lease_end || '').toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [units, search, statusFilter]);
+  }, [units, search, statusFilter, monthFilter, monthField]);
 
   const activeUnit = useMemo(() => {
     return (
@@ -760,15 +786,59 @@ export default function BHubAssistantPage() {
                 placeholder="ค้นหาเลขห้อง, โครงการ, เจ้าของ, ผู้เช่า, AG..."
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#2596BE]"
               />
+
+              {/* ช่องค้นหาแบบเดือน (เลือกเดือนหรือพิมพ์ YYYY-MM) */}
+              <div className="grid grid-cols-12 gap-2 text-xs">
+                <select
+                  value={monthField}
+                  onChange={(e) =>
+                    setMonthField(e.target.value as 'LEASE_END' | 'ENTRY_DATE')
+                  }
+                  className="col-span-5 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 font-medium focus:outline-none focus:border-[#2596BE]"
+                >
+                  <option value="LEASE_END">เดือนหมดสัญญา</option>
+                  <option value="ENTRY_DATE">เดือนเริ่มในระบบ</option>
+                </select>
+                <input
+                  type="month"
+                  value={monthFilter}
+                  onChange={(e) => setMonthFilter(e.target.value)}
+                  className="col-span-7 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:border-[#2596BE]"
+                />
+              </div>
+
+              {availableMonths.length > 0 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-[11px]">
+                  <span className="text-slate-400 shrink-0">เดือนในพอร์ท:</span>
+                  {availableMonths.slice(0, 6).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setMonthFilter(monthFilter === m ? '' : m)}
+                      className={`px-2 py-0.5 rounded-md border shrink-0 cursor-pointer transition ${
+                        monthFilter === m
+                          ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <div className="flex items-center justify-between text-xs text-slate-500 px-1">
                 <span>พบทั้งหมด {filteredUnits.length} ห้อง</span>
-                {search && (
+                {(search || monthFilter) && (
                   <button
                     type="button"
-                    onClick={() => setSearch('')}
+                    onClick={() => {
+                      setSearch('');
+                      setMonthFilter('');
+                    }}
                     className="text-[#2596BE] hover:underline cursor-pointer"
                   >
-                    ล้างคำค้นหา
+                    ล้างตัวกรอง
                   </button>
                 )}
               </div>
@@ -777,7 +847,9 @@ export default function BHubAssistantPage() {
             {loading ? (
               <div className="p-10 text-center text-xs text-slate-400">กำลังโหลดข้อมูล...</div>
             ) : filteredUnits.length === 0 ? (
-              <div className="p-10 text-center text-xs text-slate-400">ไม่พบรายการที่ค้นหา</div>
+              <div className="p-10 text-center text-xs text-slate-400">
+                ไม่พบรายการที่ตรงกับเงื่อนไขการค้นหา
+              </div>
             ) : (
               <div className="divide-y divide-slate-100 max-h-[75vh] overflow-y-auto">
                 {filteredUnits.map((u) => {
