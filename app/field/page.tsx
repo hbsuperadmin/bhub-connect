@@ -93,7 +93,31 @@ const PRINT_BRANCH_OPTIONS = [
   'สาขายู ดีไลท์ รัชวิภา',
   'สาขายู ดีไลท์ รัตนาธิเบศร์',
   'สาขาศุภาลัย ซิตี้ รีสอร์ท จรัญฯ 91',
-  'เซ็นออนไลน์ทั้งหมด (ไม่ต้องปริ้น)',
+  'เซ็นออนไลน์ (ธุรการเก็บไฟล์ + ปริ้นเก็บที่สาขา)',
+] as const;
+
+const SIGN_STATUS_OPTIONS = [
+  'เซ็นสัญญาครบทั้ง 2 ฝ่ายแล้ว',
+  'ผู้เช่าเซ็นแล้ว / รอเจ้าของเซ็น (ออนไลน์หรือไปรษณีย์)',
+  'เจ้าของเซ็นแล้ว / รอผู้เช่าเซ็น',
+  'ยังไม่เซ็น / นัดเซ็นรอบถัดไป',
+] as const;
+
+const DOC_STORAGE_BRANCH_OPTIONS = [
+  'เก็บเล่มจริงที่สาขาริชพาร์ค @ บางซ่อน (RB)',
+  'เก็บเล่มจริงที่สาขายู ดีไลท์ รัตนาธิเบศร์',
+  'เก็บเล่มจริงที่สาขายู ดีไลท์ รัชวิภา',
+  'เก็บเล่มจริงที่สาขาศุภาลัยฯ จรัญฯ 91',
+  'สแกนเก็บในระบบแล้ว + รอปริ้นสำเนาเก็บสาขา',
+] as const;
+
+const ADMIN_FOLLOWUP_TAGS = [
+  'ส่งไปรษณีย์ให้เจ้าของ (รอเลขพัสดุ)',
+  'รอคู่สัญญาเซ็นเอกสารเพิ่ม',
+  'รอทำคีย์การ์ด / สติกเกอร์เพิ่ม',
+  'มีค่าใช้จ่ายพิเศษ / เคลมห้อง',
+  'ต้องแจ้งทำ TM30',
+  'ธุรการสแกน/อัปโหลดไฟล์สัญญาเข้ากลาง',
 ] as const;
 
 const DOC_STATUS_OPTIONS_LIMITED = [
@@ -405,6 +429,12 @@ export default function FieldOfficerDashboardPage() {
   const [needPostalInputs, setNeedPostalInputs] = useState<Record<string, boolean>>({});
   const [postalNoteInputs, setPostalNoteInputs] = useState<Record<string, string>>({});
 
+  const [signStatusInputs, setSignStatusInputs] = useState<Record<string, string>>({});
+  const [docBranchInputs, setDocBranchInputs] = useState<Record<string, string>>({});
+  const [adminFollowupTagsInputs, setAdminFollowupTagsInputs] = useState<Record<string, string[]>>({});
+  const [adminFollowupNoteInputs, setAdminFollowupNoteInputs] = useState<Record<string, string>>({});
+  const [agOwnerSummaryInputs, setAgOwnerSummaryInputs] = useState<Record<string, string>>({});
+
   const [isEditingName, setIsEditingName] = useState(false);
   const [editNameInput, setEditNameInput] = useState('');
   const [savingName, setSavingName] = useState(false);
@@ -495,6 +525,8 @@ export default function FieldOfficerDashboardPage() {
       const initialContractLocs: Record<string, string> = {};
       const initialPostals: Record<string, boolean> = {};
       const initialPostalNotes: Record<string, string> = {};
+      const initialSignStatus: Record<string, string> = {};
+      const initialDocBranch: Record<string, string> = {};
 
       rows.forEach((r) => {
         initialLinks[r.id] =
@@ -508,6 +540,11 @@ export default function FieldOfficerDashboardPage() {
         initialPostals[r.id] = Boolean(r.need_postal_delivery);
         initialPostalNotes[r.id] =
           r.postal_recipient_note || extractPostalNoteFromNotes(r.notes) || '';
+        initialSignStatus[r.id] =
+          r.doc_status === 'ทำสัญญาเรียบร้อย'
+            ? SIGN_STATUS_OPTIONS[0]
+            : SIGN_STATUS_OPTIONS[1];
+        initialDocBranch[r.id] = DOC_STORAGE_BRANCH_OPTIONS[0];
       });
 
       setInspectionInputs(initialLinks);
@@ -515,6 +552,8 @@ export default function FieldOfficerDashboardPage() {
       setContractLocInputs(initialContractLocs);
       setNeedPostalInputs(initialPostals);
       setPostalNoteInputs(initialPostalNotes);
+      setSignStatusInputs(initialSignStatus);
+      setDocBranchInputs(initialDocBranch);
     } catch (err) {
       console.error('Error loading เจ้าหน้าที่ BHub dashboard:', err);
     } finally {
@@ -896,6 +935,10 @@ export default function FieldOfficerDashboardPage() {
       const printBranch =
         printBranchInputs[job.id] || PRINT_BRANCH_OPTIONS[0];
       const fileLink = (inspectionInputs[job.id] || '').trim();
+      const signStatus = signStatusInputs[job.id] || SIGN_STATUS_OPTIONS[0];
+      const docBranch = docBranchInputs[job.id] || DOC_STORAGE_BRANCH_OPTIONS[0];
+      const followupTags = adminFollowupTagsInputs[job.id] || [];
+      const followupNote = (adminFollowupNoteInputs[job.id] || '').trim();
 
       const cleanedBase = String(job.notes || '')
         .replace(/\n?\[ภาคสนามส่งงาน:[^\]]+\]/g, '')
@@ -904,10 +947,14 @@ export default function FieldOfficerDashboardPage() {
 
       const handoverParts = [
         `ผู้ส่งงาน: ${displayName}`,
+        `การเซ็นสัญญา: ${signStatus}`,
+        `จัดเก็บเอกสารบริษัท: ${docBranch}`,
         `สัญญาฉบับจริง: ${contractLoc}`,
         `ส่งไปรษณีย์ให้เจ้าของ: ${needPostal ? 'ต้องส่ง' : 'ไม่ต้องส่ง'}`,
         postalNote ? `หมายเหตุไปรษณีย์: ${postalNote}` : '',
         `จุดปริ้นสัญญา: ${printBranch}`,
+        followupTags.length > 0 ? `ต้องตามต่อ (แอดมิน): ${followupTags.join(', ')}` : '',
+        followupNote ? `โน้ตตามงาน: ${followupNote}` : '',
         fileLink ? `ไฟล์ตรวจห้อง: ${fileLink}` : '',
         !hasAdmin && needsAdmin ? 'สถานะธุรการ: รอธุรการรับงานและปิดสัญญา' : '',
       ].filter(Boolean);
@@ -1528,7 +1575,7 @@ export default function FieldOfficerDashboardPage() {
                       </div>
                     </div>
 
-                    {/* ฟอร์มส่งงานหลังตรวจห้อง (ข้อมูลกลางให้ AG / ธุรการ รับทราบ) */}
+                    {/* ฟอร์มส่งงานหลังตรวจห้อง */}
                     <div className="pt-3 border-t border-sky-200/70 space-y-3">
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                         <div>
@@ -1604,7 +1651,7 @@ export default function FieldOfficerDashboardPage() {
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                            🖨️ แจ้งสาขาที่ปริ้นสัญญา
+                            🖨️ แจ้งสาขาที่ปริ้นสัญญา / จัดเก็บสำเนา
                           </label>
                           <select
                             value={
@@ -1643,6 +1690,146 @@ export default function FieldOfficerDashboardPage() {
                             placeholder="เช่น รอส่ง EMS ให้เจ้าของ / ฝากเอกสารไว้ที่นิติฯ..."
                             className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
                           />
+                        </div>
+                      </div>
+
+                      {/* สถานะการเซ็นสัญญา + สาขาเก็บเอกสารบริษัท + รายการตามต่อแอดมิน + สรุปส่ง AG */}
+                      <div className="pt-3 border-t border-sky-200/70 space-y-3 bg-white/80 p-3.5 rounded-xl">
+                        <div className="text-xs font-extrabold text-[#0B2545]">
+                          📌 สถานะการเซ็นสัญญา • จุดเก็บเอกสาร • สิ่งที่ต้องตามต่อ (สำหรับแอดมิน &amp; AG)
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                              สถานะการเซ็นสัญญา
+                            </label>
+                            <select
+                              value={signStatusInputs[job.id] || SIGN_STATUS_OPTIONS[0]}
+                              onChange={(e) =>
+                                setSignStatusInputs((prev) => ({ ...prev, [job.id]: e.target.value }))
+                              }
+                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+                            >
+                              {SIGN_STATUS_OPTIONS.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                              เอกสารผู้เช่า / เจ้าของ / บริษัท (เก็บที่สาขาใด)
+                            </label>
+                            <select
+                              value={docBranchInputs[job.id] || DOC_STORAGE_BRANCH_OPTIONS[0]}
+                              onChange={(e) =>
+                                setDocBranchInputs((prev) => ({ ...prev, [job.id]: e.target.value }))
+                              }
+                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+                            >
+                              {DOC_STORAGE_BRANCH_OPTIONS.map((br) => (
+                                <option key={br} value={br}>
+                                  {br}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-rose-800 mb-1.5">
+                            สิ่งที่แอดมิน BHub ต้องติดตามต่อ (เลือกได้หลายข้อ)
+                          </label>
+                          <div className="flex flex-wrap gap-1.5">
+                            {ADMIN_FOLLOWUP_TAGS.map((tag) => {
+                              const currentTags = adminFollowupTagsInputs[job.id] || [];
+                              const active = currentTags.includes(tag);
+                              return (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  onClick={() => {
+                                    setAdminFollowupTagsInputs((prev) => {
+                                      const list = prev[job.id] || [];
+                                      const next = active
+                                        ? list.filter((item) => item !== tag)
+                                        : [...list, tag];
+                                      return { ...prev, [job.id]: next };
+                                    });
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
+                                    active
+                                      ? 'bg-rose-600 text-white border-rose-600'
+                                      : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {active ? '✓ ' : '+ '}
+                                  {tag}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                              โน้ตย้ำสิ่งที่ต้องตามต่อ (ถึงแอดมิน)
+                            </label>
+                            <input
+                              type="text"
+                              value={adminFollowupNoteInputs[job.id] || ''}
+                              onChange={(e) =>
+                                setAdminFollowupNoteInputs((prev) => ({ ...prev, [job.id]: e.target.value }))
+                              }
+                              placeholder="เช่น รอแอดมินตามเลข EMS / สแกนไฟล์สัญญาเข้ากลาง..."
+                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                              สรุปข้อความส่ง AG และเจ้าของ
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={
+                                agOwnerSummaryInputs[job.id] ??
+                                `สรุปงาน ${job.project_name} ห้อง ${job.room_no} (${job.case_type}) • เซ็น: ${
+                                  signStatusInputs[job.id] || SIGN_STATUS_OPTIONS[0]
+                                } • เอกสาร: ${docBranchInputs[job.id] || DOC_STORAGE_BRANCH_OPTIONS[0]}${
+                                  (adminFollowupTagsInputs[job.id] || []).length > 0
+                                    ? ` • ตามต่อ: ${(adminFollowupTagsInputs[job.id] || []).join(', ')}`
+                                    : ''
+                                }`
+                              }
+                              onChange={(e) =>
+                                setAgOwnerSummaryInputs((prev) => ({ ...prev, [job.id]: e.target.value }))
+                              }
+                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs text-slate-900"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const textToCopy =
+                                agOwnerSummaryInputs[job.id] ||
+                                `สรุปงาน ${job.project_name} ห้อง ${job.room_no} (${job.case_type})`;
+                              if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                                navigator.clipboard.writeText(textToCopy);
+                                showToast('success', 'คัดลอกข้อความสรุปสำหรับแจ้ง AG และเจ้าของแล้ว');
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-[#0B2545] border border-[#E89D25] text-xs font-bold transition cursor-pointer"
+                          >
+                            📋 คัดลอกข้อความแจ้ง AG &amp; เจ้าของ
+                          </button>
                         </div>
                       </div>
                     </div>
