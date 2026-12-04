@@ -421,12 +421,6 @@ function getMeetingContacts(item: Appointment): MeetingContactItem[] {
   if (item.owner_phone && String(item.owner_phone).trim()) {
     ownerPhones.push(String(item.owner_phone).trim());
   }
-  if (item.contact_phone && String(item.contact_phone).trim()) {
-    const cPhone = String(item.contact_phone).trim();
-    if (!tenantPhones.includes(cPhone) && !ownerPhones.includes(cPhone)) {
-      tenantPhones.push(cPhone);
-    }
-  }
 
   const tenantMatches = notes.matchAll(
     /ผู้เช่า(?:\s*\d+)?\s*:[^|\n]*?โทร\s*:?\s*(0[689]\d[\s-]?\d{3}[\s-]?\d{4})/gi
@@ -444,16 +438,15 @@ function getMeetingContacts(item: Appointment): MeetingContactItem[] {
     if (p && !ownerPhones.includes(p)) ownerPhones.push(p);
   }
 
-  const mentionsOwnerMeeting =
-    /พบ\s*เจ้าของ|เจ้าของ\s*(?:มาทำสัญญา|เซ็นสัญญา|พบหน้างาน)|วันทำสัญญาพบ\s*:\s*เจ้าของ/i.test(
+  const hasOwnerCondition =
+    /พบ\s*เจ้าของ|พบ\s*ผู้ให้เช่า|เจ้าของ\s*(?:มาทำสัญญา|เซ็นสัญญา|พบหน้างาน)|วันทำสัญญาพบ\s*:\s*เจ้าของ/i.test(
       contextText
     );
-  const mentionsTenantMeeting =
+  const hasTenantCondition =
     /ผู้เช่าคนเดียว|พบ\s*ผู้เช่า|ผู้เช่า\s*(?:มาทำสัญญา|เซ็นสัญญา|พบหน้างาน)|วันทำสัญญาพบ\s*:\s*ผู้เช่า/i.test(
       contextText
     );
 
-  const preferOwnerFirst = mentionsOwnerMeeting && !mentionsTenantMeeting;
   const list: MeetingContactItem[] = [];
 
   const pushGroup = (phones: string[], rolePrefix: string) => {
@@ -467,12 +460,25 @@ function getMeetingContacts(item: Appointment): MeetingContactItem[] {
     });
   };
 
-  if (preferOwnerFirst) {
-    pushGroup(ownerPhones, 'เจ้าของ');
+  if (hasTenantCondition && !hasOwnerCondition) {
     pushGroup(tenantPhones, 'ผู้เช่า');
+  } else if (hasOwnerCondition && !hasTenantCondition) {
+    pushGroup(ownerPhones, 'เจ้าของ');
+  } else if (hasTenantCondition && hasOwnerCondition) {
+    pushGroup(tenantPhones, 'ผู้เช่า');
+    pushGroup(ownerPhones, 'เจ้าของ');
   } else {
     pushGroup(tenantPhones, 'ผู้เช่า');
     pushGroup(ownerPhones, 'เจ้าของ');
+    if (list.length === 0 && item.contact_phone && String(item.contact_phone).trim()) {
+      const cPhone = String(item.contact_phone).trim();
+      list.push({
+        roleLabel: 'ผู้ติดต่อ',
+        phone: cPhone,
+        telHref: cPhone.replace(/[^+\d]/g, ''),
+        isPrimary: false,
+      });
+    }
   }
 
   if (list.length === 0) {
