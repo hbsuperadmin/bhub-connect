@@ -586,24 +586,23 @@ export default function FieldOfficerDashboardPage() {
       .filter(({ slotEval }) => slotEval.allowed);
   }, [appointments, myJobs, searchTerm]);
 
-  // รายการแจ้งเตือนใหม่สำหรับกระดิ่งฝั่งเจ้าหน้าที่ภาคสนาม BHub
   const fieldBellItems = useMemo<BellNotificationItem[]>(() => {
     const items: BellNotificationItem[] = [];
 
-    // 1. คิวเปิดใหม่ที่รับได้
+    const resetToAllOverview = () => {
+      setSearchTerm('');
+    };
+
     openJobs.forEach(({ job }) => {
       items.push({
         id: `open:${job.id}:${job.date}:${job.time_slot || job.time || ''}`,
         title: `🆕 คิวว่างใหม่: ${job.project_name || 'โครงการ'} (${job.room_no || '-'})`,
         subtitle: `${job.case_type} • นัด ${formatDisplayDate(job.date)} (${job.time_slot || job.time || '-'})`,
         badgeText: 'คิวใหม่',
-        onSelect: () => {
-          setSearchTerm(job.room_no || job.project_name || '');
-        },
+        onSelect: resetToAllOverview,
       });
     });
 
-    // 2. งานที่รับไว้แล้วและมีการแนบไฟล์สัญญาเช่าหรืออัปเดตเอกสารใหม่
     myJobs.forEach((job) => {
       const leaseUrl =
         job.lease_contract_url || extractLeaseContractUrlFromNotes(job.notes);
@@ -613,9 +612,7 @@ export default function FieldOfficerDashboardPage() {
           title: `📑 ${job.project_name || 'โครงการ'} (${job.room_no || '-'}) — ${job.doc_status || 'มีไฟล์สัญญา'}`,
           subtitle: `${leaseUrl ? 'มีไฟล์ PDF สัญญาเช่าพร้อมเปิดดู' : 'เอกสารพร้อมทำสัญญา'} • นัด ${formatDisplayDate(job.date)}`,
           badgeText: 'อัปเดต',
-          onSelect: () => {
-            setSearchTerm(job.room_no || job.project_name || '');
-          },
+          onSelect: resetToAllOverview,
         });
       }
     });
@@ -1392,14 +1389,23 @@ export default function FieldOfficerDashboardPage() {
         </div>
 
         {/* Search */}
-        <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row gap-2.5">
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="ค้นหาชื่อโครงการ, เลขห้อง, หรือชื่อ AG ผู้ลงคิว..."
-            className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2596BE]"
+            className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2596BE]"
           />
+          {searchTerm.trim() && (
+            <button
+              type="button"
+              onClick={() => setSearchTerm('')}
+              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B2545] border border-slate-300 text-xs font-bold transition cursor-pointer whitespace-nowrap"
+            >
+              ล้างคำค้นหา (ดูทั้งหมด)
+            </button>
+          )}
         </div>
 
         {/* Section 2: งานที่ฉันรับผิดชอบอยู่ */}
