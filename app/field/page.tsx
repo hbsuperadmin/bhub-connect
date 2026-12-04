@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '../../src/utils/supabase';
+import NotificationBell, { BellNotificationItem } from '../../src/components/NotificationBell';
 
 interface Appointment {
   id: string;
@@ -585,6 +586,43 @@ export default function FieldOfficerDashboardPage() {
       .filter(({ slotEval }) => slotEval.allowed);
   }, [appointments, myJobs, searchTerm]);
 
+  // รายการแจ้งเตือนใหม่สำหรับกระดิ่งฝั่งเจ้าหน้าที่ภาคสนาม BHub
+  const fieldBellItems = useMemo<BellNotificationItem[]>(() => {
+    const items: BellNotificationItem[] = [];
+
+    // 1. คิวเปิดใหม่ที่รับได้
+    openJobs.forEach(({ job }) => {
+      items.push({
+        id: `open:${job.id}:${job.date}:${job.time_slot || job.time || ''}`,
+        title: `🆕 คิวว่างใหม่: ${job.project_name || 'โครงการ'} (${job.room_no || '-'})`,
+        subtitle: `${job.case_type} • นัด ${formatDisplayDate(job.date)} (${job.time_slot || job.time || '-'})`,
+        badgeText: 'คิวใหม่',
+        onSelect: () => {
+          setSearchTerm(job.room_no || job.project_name || '');
+        },
+      });
+    });
+
+    // 2. งานที่รับไว้แล้วและมีการแนบไฟล์สัญญาเช่าหรืออัปเดตเอกสารใหม่
+    myJobs.forEach((job) => {
+      const leaseUrl =
+        job.lease_contract_url || extractLeaseContractUrlFromNotes(job.notes);
+      if (leaseUrl || job.doc_status === 'เอกสารครบพร้อมทำสัญญา') {
+        items.push({
+          id: `my:${job.id}:${job.doc_status || ''}:${leaseUrl}`,
+          title: `📑 ${job.project_name || 'โครงการ'} (${job.room_no || '-'}) — ${job.doc_status || 'มีไฟล์สัญญา'}`,
+          subtitle: `${leaseUrl ? 'มีไฟล์ PDF สัญญาเช่าพร้อมเปิดดู' : 'เอกสารพร้อมทำสัญญา'} • นัด ${formatDisplayDate(job.date)}`,
+          badgeText: 'อัปเดต',
+          onSelect: () => {
+            setSearchTerm(job.room_no || job.project_name || '');
+          },
+        });
+      }
+    });
+
+    return items;
+  }, [openJobs, myJobs]);
+
   const myAvailabilities = useMemo(() => {
     const candidates = [currentUser?.name, currentUser?.full_name]
       .filter(Boolean)
@@ -1125,6 +1163,13 @@ export default function FieldOfficerDashboardPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <NotificationBell
+              roleScope="field"
+              storageKey={currentUser ? `bhub_bell_field_${currentUser.id}` : 'bhub_bell_field'}
+              panelTitle="🔔 แจ้งเตือนคิวใหม่ & อัปเดตภาคสนาม"
+              items={fieldBellItems}
+              emptyText="ยังไม่มีคิวใหม่หรือการอัปเดตเพิ่มเติมในขณะนี้"
+            />
             {canBackToMainDashboard && (
               <button
                 type="button"
@@ -1188,7 +1233,7 @@ export default function FieldOfficerDashboardPage() {
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-[#0B2545]">
-1. ปฏิทินลงวันว่างเจ้าหน้าที่ BHub (เลือก Slot เวลา &amp; โซน แล้วคลิกวันที่)
+                1. ปฏิทินลงวันว่างเจ้าหน้าที่ BHub (เลือก Slot เวลา &amp; โซน แล้วคลิกวันที่)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 ข้อมูลวันว่างและช่วงเวลาจะไปแสดงให้ AG เห็นตอนลงคิวทำสัญญาในหน้า /booking
@@ -1360,7 +1405,7 @@ export default function FieldOfficerDashboardPage() {
         {/* Section 2: งานที่ฉันรับผิดชอบอยู่ */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
           <h2 className="text-base font-bold text-[#0B2545]">
-2. งานที่ฉันรับผิดชอบอยู่ ({myJobs.length})
+            2. งานที่ฉันรับผิดชอบอยู่ ({myJobs.length})
           </h2>
 
           {myJobs.length === 0 ? (
@@ -1482,7 +1527,7 @@ export default function FieldOfficerDashboardPage() {
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-1. สัญญาฉบับจริงอยู่ที่ไหน
+                            1. สัญญาฉบับจริงอยู่ที่ไหน
                           </label>
                           <select
                             value={
@@ -1507,7 +1552,7 @@ export default function FieldOfficerDashboardPage() {
 
                         <div>
                           <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-2. การส่งไปรษณีย์ให้เจ้าของ
+                            2. การส่งไปรษณีย์ให้เจ้าของ
                           </label>
                           <div className="flex items-center gap-2 pt-1">
                             <button
@@ -1533,7 +1578,7 @@ export default function FieldOfficerDashboardPage() {
 
                         <div>
                           <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-3. ลิงก์ / ไฟล์ใบตรวจห้อง
+                            3. ลิงก์ / ไฟล์ใบตรวจห้อง
                           </label>
                           <input
                             type="text"
@@ -1627,7 +1672,7 @@ export default function FieldOfficerDashboardPage() {
         {/* Section 3: คิวเปิดให้กดรับงาน */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
           <h2 className="text-base font-bold text-[#0B2545]">
-3. คิวที่เปิดให้กดรับงาน ({openJobs.length})
+            3. คิวที่เปิดให้กดรับงาน ({openJobs.length})
           </h2>
 
           {openJobs.length === 0 ? (
