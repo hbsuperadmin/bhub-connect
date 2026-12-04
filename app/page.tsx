@@ -741,7 +741,29 @@ export default function DashboardPage() {
   const stats = useMemo(() => {
     const active = appointments.filter((a) => a.status !== 'ยกเลิก');
     const unassigned = active.filter((a) => !a.field_officer);
-    const agOpenCount = active.filter((a) => a.doc_status !== 'ทำสัญญาเรียบร้อย').length;
+
+    const myName = String(currentUser?.name || '').trim().toLowerCase();
+    const myOpenCases = active.filter((a) => {
+      if (a.doc_status === 'ทำสัญญาเรียบร้อย') return false;
+      if (!myName) return false;
+
+      const ag = String(a.agent_name || '').trim().toLowerCase();
+      const pc = String(a.ag_pc || '').trim().toLowerCase();
+      const fo = String(a.ag_fo || '').trim().toLowerCase();
+      const field = String(a.field_officer || '').trim().toLowerCase();
+      const noteText = String(a.notes || '').toLowerCase();
+
+      return (
+        ag === myName ||
+        ag.includes(myName) ||
+        pc.includes(myName) ||
+        fo.includes(myName) ||
+        field === myName ||
+        field.includes(myName) ||
+        noteText.includes(myName)
+      );
+    });
+
     const todayCases = todayStr
       ? active.filter((a) => a.date === todayStr)
       : [];
@@ -754,10 +776,10 @@ export default function DashboardPage() {
       total: active.length,
       today: todayCases.length,
       unassigned: unassigned.length,
-      agOpenCount,
+      agOpenCount: myOpenCases.length,
       adminQueueCount: activeAdminQueue.length,
     };
-  }, [appointments, queueTasks, todayStr]);
+  }, [appointments, queueTasks, todayStr, currentUser]);
 
   const filteredAppointments = useMemo(() => {
     return appointments.filter((item) => {
