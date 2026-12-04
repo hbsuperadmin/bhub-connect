@@ -53,10 +53,10 @@ type NormalizedRole =
   | 'bhub_contract'
   | 'bhubfo';
 
+// หน้า Dashboard หลัก (/) อนุญาตเฉพาะ superadmin และ bhubadmin เท่านั้น
 const DASHBOARD_ALLOWED_ROLES = new Set<NormalizedRole>([
   'superadmin',
   'bhubadmin',
-  'bhub_contract',
 ]);
 
 const EXEC_REPORT_ROLES = new Set<NormalizedRole>([
@@ -205,7 +205,7 @@ export default function DashboardPage() {
       } = await supabase.auth.getUser();
 
       if (!user) {
-        router.push('/login');
+        router.replace('/login');
         return;
       }
 
@@ -223,6 +223,12 @@ export default function DashboardPage() {
       };
 
       const normalizedRole = normalizeSystemRole(resolvedProfile.role);
+
+      // ล็อกไม่ให้ Role อื่นเข้าหน้า Dashboard หลัก (/)
+      if (normalizedRole === 'bhub_contract') {
+        router.replace('/queue');
+        return;
+      }
 
       if (normalizedRole === 'bhubfo') {
         router.replace('/field');
@@ -674,7 +680,7 @@ export default function DashboardPage() {
 
   async function handleLogout() {
     await supabase.auth.signOut();
-    router.push('/login');
+    router.replace('/login');
   }
 
   const stats = useMemo(() => {
@@ -770,7 +776,7 @@ export default function DashboardPage() {
           <nav className="mt-5 space-y-4 text-xs sm:text-sm">
             <div className="space-y-1">
               <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-sky-300/75">
-1. ภาพรวม &amp; ลงคิว
+                1. ภาพรวม &amp; ลงคิว
               </div>
               <Link
                 href="/"
@@ -797,7 +803,7 @@ export default function DashboardPage() {
 
             <div className="space-y-1 pt-2 border-t border-white/10">
               <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-sky-300/75">
-2. นัดหมาย &amp; เจ้าหน้าที่ BHub
+                2. นัดหมาย &amp; เจ้าหน้าที่ BHub
               </div>
               <Link
                 href="/calendar"
@@ -824,7 +830,7 @@ export default function DashboardPage() {
 
             <div className="space-y-1 pt-2 border-t border-white/10">
               <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-sky-300/75">
-3. ธุรการ &amp; รายงานฝ่ายบริหาร
+                3. ธุรการ &amp; รายงานฝ่ายบริหาร
               </div>
               <Link
                 href="/queue"
@@ -858,7 +864,7 @@ export default function DashboardPage() {
 
             <div className="space-y-1 pt-2 border-t border-white/10">
               <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-sky-300/75">
-4. ตั้งค่าระบบ
+                4. ตั้งค่าระบบ
               </div>
               <Link
                 href="/users"
