@@ -30,6 +30,10 @@ interface Appointment {
   document_location?: string | null;
   pickup_point?: string | null;
   doc_location?: string | null;
+  equipment_pickup_location?: string | null;
+  equipment_location?: string | null;
+  contact_phone?: string | null;
+  phone?: string | null;
   lat?: number | null;
   lng?: number | null;
 }
@@ -63,6 +67,17 @@ interface OfficerDayEvaluation {
   badgeText: string;
   distanceKm: number | null;
 }
+
+const DOC_PICKUP_MANDATORY_OPTIONS = [
+  'สำนักงาน / สาขาบริษัท',
+  'นิติบุคคลอาคารชุด',
+  'ผู้เช่า / ผู้ให้เช่าหน้างาน',
+  'จัดส่งเอกสาร / ไปรษณีย์',
+  'สาขาริชพาร์ค @ บางซ่อน (RB)',
+  'สาขายู ดีไลท์ รัตนาธิเบศร์',
+  'สาขายู ดีไลท์ รัชวิภา',
+  'สาขาศุภาลัย ซิตี้ รีสอร์ท จรัญฯ 91',
+] as const;
 
 const THAI_MONTHS = [
   'มกราคม',
@@ -372,6 +387,103 @@ function getFieldReportedPickupLocation(item: Appointment): string {
   return fromOfficerMatch ? fromOfficerMatch[1].trim() : '';
 }
 
+function getEquipmentPickupLocation(item: Appointment): string {
+  const direct =
+    item.equipment_pickup_location || item.equipment_location || '';
+  if (String(direct).trim()) return String(direct).trim();
+
+  const fromNote = extractNoteTag(item.notes, [
+    'อุปกรณ์ รับที่ไหน',
+    'อุปกรณ์รับที่ไหน',
+    'จุดรับอุปกรณ์',
+    'รับอุปกรณ์ที่',
+  ]);
+  return fromNote || '';
+}
+
+function getMeetingPhone(item: Appointment): { phone: string; telHref: string } {
+  const raw =
+    item.contact_phone ||
+    item.tenant_phone ||
+    item.owner_phone ||
+    item.phone ||
+    extractNoteTag(item.notes, ['เบอร์โทร', 'โทร', 'เบอร์ผู้พบ', 'เบอร์ติดต่อ']) ||
+    '';
+  const trimmed = String(raw).trim();
+  const telHref = trimmed.replace(/[^+\d]/g, '');
+  return { phone: trimmed, telHref };
+}
+
+function extractAgNote(item: Appointment): string {
+  const raw = String(item.notes || '').trim();
+  if (!raw) return '';
+  const agTagged = extractNoteTag(raw, ['หมายเหตุ AG', 'หมายเหตุจาก AG', 'AG หมายเหตุ']);
+  if (agTagged) return agTagged;
+  const firstLine = (raw.split('\n')[0] || '').trim();
+  if (!firstLine || firstLine.startsWith('[')) return '';
+  return firstLine;
+}
+
+type CaseVisualKind = 'renew' | 'return' | 'other';
+
+function classifyCaseType(caseType?: string | null): CaseVisualKind {
+  const text = String(caseType || '').trim();
+  if (text.includes('ต่อสัญญา')) return 'renew';
+  if (text.includes('คืนห้อง') || text.includes('ย้ายออก') || text.includes('คืนกุญแจ')) {
+    return 'return';
+  }
+  return 'other';
+}
+
+function getCaseTypeAccent(caseType?: string | null) {
+  const kind = classifyCaseType(caseType);
+  if (kind === 'renew') {
+    return {
+      kind,
+      label: caseType?.trim() || 'ต่อสัญญา',
+      borderLeftClass: 'border-l-4 border-l-sky-500',
+      badgeClass: 'bg-sky-100 text-sky-900 border border-sky-300',
+    };
+  }
+  if (kind === 'return') {
+    return {
+      kind,
+      label: caseType?.trim() || 'คืนห้อง',
+      borderLeftClass: 'border-l-4 border-l-pink-500',
+      badgeClass: 'bg-pink-100 text-pink-900 border border-pink-300',
+    };
+  }
+  return {
+    kind,
+    label: caseType?.trim() || 'ไม่ระบุประเภท',
+    borderLeftClass: 'border-l-4 border-l-slate-300',
+    badgeClass: 'bg-slate-100 text-slate-700 border border-slate-200',
+  };
+}
+
+function getStatusDotColor(item: Appointment): {
+  dotClass: string;
+  label: string;
+} {
+  const rawDoc = String(item.doc_status || '').trim();
+  const rawMain = String(item.status || '').trim().toLowerCase();
+  const isDone =
+    rawDoc.includes('เรียบร้อย') ||
+    rawDoc.includes('เสร็จสิ้น') ||
+    rawMain === 'completed';
+
+  if (isDone) {
+    return { dotClass: 'bg-emerald-500', label: 'เสร็จสิ้น' };
+  }
+
+  const hasOfficer = Boolean(item.field_officer && item.field_officer.trim());
+  if (hasOfficer) {
+    return { dotClass: 'bg-sky-500', label: 'จ่ายงานแล้ว' };
+  }
+
+  return { dotClass: 'bg-amber-400', label: 'รอจัดคน' };
+}
+
 function formatFullThaiDate(dateStr?: string | null): string {
   if (!dateStr) return '-';
   const parts = dateStr.split('-').map(Number);
@@ -450,8 +562,13 @@ function buildSummaryCardData(item: Appointment, todayIso: string) {
   const lesseeLessorDisplay = meetingFromNote || partyPair || '-';
 
   const pickupLocationText = getFieldReportedPickupLocation(item);
+  const equipmentPickupText = getEquipmentPickupLocation(item);
+  const { phone: meetingPhone, telHref } = getMeetingPhone(item);
+  const agNoteText = extractAgNote(item);
   const assigneeBase = cleanFieldOfficerName(item.field_officer);
   const signingStatusDisplay = resolveSigningStatus(item, todayIso);
+  const caseAccent = getCaseTypeAccent(item.case_type);
+  const statusDot = getStatusDotColor(item);
 
   return {
     weekdayText: formatThaiWeekday(item.date),
@@ -464,7 +581,13 @@ function buildSummaryCardData(item: Appointment, todayIso: string) {
     agentDisplay: item.agent_name || '-',
     assigneeBase,
     pickupLocationText,
+    equipmentPickupText,
+    meetingPhone,
+    telHref,
+    agNoteText,
     signingStatusDisplay,
+    caseAccent,
+    statusDot,
   };
 }
 
@@ -522,6 +645,11 @@ export default function CalendarPage() {
   const [currentMonth, setCurrentMonth] = useState(11);
   const [selectedDate, setSelectedDate] = useState('');
 
+  const [docPickupSelection, setDocPickupSelection] = useState<Record<string, string>>({});
+  const [docPickupError, setDocPickupError] = useState<Record<string, string>>({});
+  const [savingDocPickupId, setSavingDocPickupId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
   useEffect(() => {
     const now = new Date();
     const yyyy = now.getFullYear();
@@ -571,7 +699,17 @@ export default function CalendarPage() {
         .order('time', { ascending: true });
 
       if (!apptError && apptData) {
-        setAppointments(apptData as Appointment[]);
+        const rows = apptData as Appointment[];
+        setAppointments(rows);
+
+        const initialDocMap: Record<string, string> = {};
+        rows.forEach((r) => {
+          const existing = getFieldReportedPickupLocation(r);
+          if (existing && !existing.includes('รอภาคสนามแจ้ง')) {
+            initialDocMap[r.id] = existing;
+          }
+        });
+        setDocPickupSelection(initialDocMap);
       }
 
       const { data: availData } = await supabase
@@ -585,6 +723,73 @@ export default function CalendarPage() {
       console.error('Error loading calendar:', err);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleSaveMandatoryDocPickup(item: Appointment) {
+    const chosen = (docPickupSelection[item.id] || '').trim();
+    if (!chosen) {
+      setDocPickupError((prev) => ({
+        ...prev,
+        [item.id]: 'กรุณาเลือกจุดรับเอกสารก่อนบันทึก',
+      }));
+      return;
+    }
+
+    setDocPickupError((prev) => ({ ...prev, [item.id]: '' }));
+    setSavingDocPickupId(item.id);
+
+    try {
+      const cleanedNotes = String(item.notes || '')
+        .replace(/\n?\[จุดรับเอกสาร:\s*[^\]]+\]/g, '')
+        .trim();
+      const nextNotes = `${cleanedNotes}\n[จุดรับเอกสาร: ${chosen}]`.trim();
+
+      const { error } = await supabase
+        .from('appointments')
+        .update({
+          doc_pickup_location: chosen,
+          pickup_location: chosen,
+          notes: nextNotes,
+        })
+        .eq('id', item.id);
+
+      if (error) {
+        const fallback = await supabase
+          .from('appointments')
+          .update({ notes: nextNotes })
+          .eq('id', item.id);
+        if (fallback.error) throw fallback.error;
+      }
+
+      setAppointments((prev) =>
+        prev.map((row) =>
+          row.id === item.id
+            ? {
+                ...row,
+                doc_pickup_location: chosen,
+                pickup_location: chosen,
+                notes: nextNotes,
+              }
+            : row
+        )
+      );
+    } catch (err: any) {
+      setDocPickupError((prev) => ({
+        ...prev,
+        [item.id]: err?.message || 'บันทึกจุดรับเอกสารไม่สำเร็จ',
+      }));
+    } finally {
+      setSavingDocPickupId(null);
+    }
+  }
+
+  function handleCopyPhone(id: string, phone: string) {
+    if (!phone) return;
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(phone);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
     }
   }
 
@@ -947,21 +1152,6 @@ export default function CalendarPage() {
                 </div>
 
                 <div className="flex items-center gap-3">
-                  <div className="hidden sm:flex items-center gap-3 text-[11px] font-semibold text-slate-600">
-                    <span className="flex items-center gap-1">
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
-                      รอจัดคน
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <span className="w-2.5 h-2.5 rounded-full bg-sky-500" />
-                      จ่ายงานแล้ว
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                      เสร็จสิ้น
-                    </span>
-                  </div>
-
                   <button
                     type="button"
                     onClick={goToToday}
@@ -969,6 +1159,35 @@ export default function CalendarPage() {
                   >
                     วันนี้
                   </button>
+                </div>
+              </div>
+
+              {/* Legend แยกชัดเจนระหว่าง "จุดสีสถานะงาน" และ "สีประเภทเคส" */}
+              <div className="px-5 py-2.5 bg-slate-50/90 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-3 font-semibold text-slate-700">
+                  <span className="text-slate-500">จุดสีสถานะ:</span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
+                    รอจัดคน
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-full bg-sky-500" />
+                    จ่ายงานแล้ว
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                    เสร็จสิ้น
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 font-semibold">
+                  <span className="text-slate-500">ประเภทเคส:</span>
+                  <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-900 border-l-2 border-l-sky-500">
+                    ต่อสัญญา (สีฟ้า)
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-pink-100 text-pink-900 border-l-2 border-l-pink-500">
+                    คืนห้อง (สีชมพู)
+                  </span>
                 </div>
               </div>
 
@@ -1050,26 +1269,29 @@ export default function CalendarPage() {
 
                         <div className="w-full space-y-1 mt-1.5">
                           {dayAppts.slice(0, 2).map((appt) => {
-                            const isDone =
-                              appt.doc_status === 'เสร็จสิ้น' ||
-                              appt.status === 'completed';
-                            const hasOfficer =
-                              appt.field_officer &&
-                              appt.field_officer.trim() !== '';
+                            const statusDot = getStatusDotColor(appt);
+                            const caseAccent = getCaseTypeAccent(appt.case_type);
+
+                            const rowToneClass =
+                              caseAccent.kind === 'renew'
+                                ? 'bg-sky-50/90 text-sky-950 border-sky-200'
+                                : caseAccent.kind === 'return'
+                                ? 'bg-pink-50/90 text-pink-950 border-pink-200'
+                                : 'bg-slate-50 text-slate-800 border-slate-200';
 
                             return (
                               <div
                                 key={appt.id}
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold truncate border ${
-                                  isDone
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                    : hasOfficer
-                                    ? 'bg-sky-100/80 text-[#041f33] border-sky-200'
-                                    : 'bg-amber-50 text-amber-900 border-amber-300'
-                                }`}
+                                title={`${statusDot.label} • ${caseAccent.label}`}
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold truncate border flex items-center gap-1 ${rowToneClass} ${caseAccent.borderLeftClass}`}
                               >
-                                {(appt.time || '').slice(0, 5)}{' '}
-                                {appt.project_name || 'ไม่ระบุโครงการ'}
+                                <span
+                                  className={`w-2 h-2 rounded-full shrink-0 ${statusDot.dotClass}`}
+                                />
+                                <span className="truncate">
+                                  {(appt.time || '').slice(0, 5)}{' '}
+                                  {appt.project_name || 'ไม่ระบุโครงการ'}
+                                </span>
                               </div>
                             );
                           })}
@@ -1173,6 +1395,8 @@ export default function CalendarPage() {
                         item.doc_status === 'ยกเลิก' ||
                         item.status === 'cancelled';
                       const summary = buildSummaryCardData(item, todayStr);
+                      const chosenDocPickup = docPickupSelection[item.id] || '';
+                      const docErr = docPickupError[item.id] || '';
 
                       return (
                         <div
@@ -1181,8 +1405,24 @@ export default function CalendarPage() {
                             isCancelled
                               ? 'bg-slate-50 border-slate-200 opacity-60'
                               : 'bg-white border-sky-900/15 shadow-2xs'
-                          }`}
+                          } ${summary.caseAccent.borderLeftClass}`}
                         >
+                          {/* แถบสถานะงาน (จุดสี) + ประเภทเคส */}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 text-[11px] font-bold">
+                              <span
+                                className={`w-2 h-2 rounded-full ${summary.statusDot.dotClass}`}
+                              />
+                              {summary.statusDot.label}
+                            </span>
+
+                            <span
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${summary.caseAccent.badgeClass}`}
+                            >
+                              {summary.caseAccent.label}
+                            </span>
+                          </div>
+
                           {/* กล่องสรุปข้อมูลแบบตารางสำหรับ Admin BHub */}
                           <div className="overflow-hidden rounded-lg border border-slate-400 text-xs">
                             <table className="w-full border-collapse text-center">
@@ -1263,30 +1503,107 @@ export default function CalendarPage() {
                             </table>
                           </div>
 
-                          {/* แถบรับทราบข้อมูลที่ภาคสนามแจ้ง */}
-                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                          {/* ข้อมูลติดต่อผู้พบ + หมายเหตุ AG + จุดรับอุปกรณ์ + จุดรับเอกสาร (บังคับเลือก) */}
+                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-slate-500">
-                                รับเอกสารที่ไหน (ภาคสนามแจ้ง):
+                              <span className="font-semibold text-slate-600">
+                                เบอร์โทรผู้พบในวันนัด:
                               </span>
-                              <span
-                                className={`font-bold ${
-                                  summary.pickupLocationText
-                                    ? 'text-[#041f33]'
-                                    : 'text-slate-400'
-                                }`}
-                              >
-                                {summary.pickupLocationText || 'รอภาคสนามแจ้ง'}
+                              {summary.meetingPhone ? (
+                                <div className="flex items-center gap-1.5">
+                                  <a
+                                    href={`tel:${summary.telHref}`}
+                                    className="font-bold text-sky-700 hover:underline"
+                                  >
+                                    {summary.meetingPhone}
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleCopyPhone(item.id, summary.meetingPhone)
+                                    }
+                                    className="px-2 py-0.5 rounded bg-white border border-slate-300 hover:bg-slate-100 text-[10px] font-bold text-slate-700 cursor-pointer"
+                                  >
+                                    {copiedId === item.id ? 'คัดลอกแล้ว' : 'คัดลอก'}
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-slate-400">ไม่ระบุเบอร์</span>
+                              )}
+                            </div>
+
+                            <div className="border-t border-slate-200/80 pt-2">
+                              <span className="font-semibold text-slate-600">
+                                หมายเหตุจาก AG:{' '}
+                              </span>
+                              <span className="text-slate-800">
+                                {summary.agNoteText || 'ไม่มีหมายเหตุ'}
                               </span>
                             </div>
 
                             <div className="flex items-center justify-between gap-2 border-t border-slate-200/80 pt-2">
-                              <span className="font-semibold text-slate-500">
-                                สถานะเซ็นสัญญา (แจ้ง Center / AG):
+                              <span className="font-semibold text-slate-600">
+                                อุปกรณ์ รับที่ไหน:
+                              </span>
+                              <span className="font-bold text-[#041f33]">
+                                {summary.equipmentPickupText || 'ยังไม่ระบุ'}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2 border-t border-slate-200/80 pt-2">
+                              <span className="font-semibold text-slate-600">
+                                สถานะเซ็นสัญญา:
                               </span>
                               <span className="font-bold text-[#041f33]">
                                 {summary.signingStatusDisplay}
                               </span>
+                            </div>
+
+                            {/* บังคับเลือกจุดรับเอกสาร */}
+                            <div className="border-t border-slate-200/80 pt-2.5 space-y-1.5">
+                              <label className="block font-bold text-[#041f33]">
+                                จุดรับเอกสาร (บังคับเลือก){' '}
+                                <span className="text-rose-600">*</span>
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <select
+                                  value={chosenDocPickup}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setDocPickupSelection((prev) => ({
+                                      ...prev,
+                                      [item.id]: val,
+                                    }));
+                                    if (val) {
+                                      setDocPickupError((prev) => ({
+                                        ...prev,
+                                        [item.id]: '',
+                                      }));
+                                    }
+                                  }}
+                                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                                >
+                                  <option value="">-- เลือกจุดรับเอกสาร --</option>
+                                  {DOC_PICKUP_MANDATORY_OPTIONS.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                      {opt}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  disabled={savingDocPickupId === item.id}
+                                  onClick={() => handleSaveMandatoryDocPickup(item)}
+                                  className="px-3 py-1.5 rounded-lg bg-[#07395a] hover:bg-[#041f33] text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer shrink-0"
+                                >
+                                  {savingDocPickupId === item.id ? 'บันทึก...' : 'บันทึก'}
+                                </button>
+                              </div>
+                              {docErr && (
+                                <p className="text-[11px] font-semibold text-rose-600">
+                                  {docErr}
+                                </p>
+                              )}
                             </div>
                           </div>
                         </div>
