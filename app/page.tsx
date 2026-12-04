@@ -4,6 +4,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '../src/utils/supabase';
+import NotificationBell, { BellNotificationItem } from '../src/components/NotificationBell';
 
 interface Appointment {
   id: string;
@@ -53,7 +54,6 @@ type NormalizedRole =
   | 'bhub_contract'
   | 'bhubfo';
 
-// หน้า Dashboard หลัก (/) อนุญาตเฉพาะ superadmin และ bhubadmin เท่านั้น
 const DASHBOARD_ALLOWED_ROLES = new Set<NormalizedRole>([
   'superadmin',
   'bhubadmin',
@@ -114,6 +114,12 @@ function extractInspectionFromNotes(notes?: string | null): string {
   return match ? match[1].trim() : '';
 }
 
+function extractAgUpdateFromNotes(notes?: string | null): string {
+  if (!notes) return '';
+  const match = notes.match(/\[AG (?:แก้ไขเสร็จแล้ว|ประสานงานต่อโดย)[^\]]+\]/);
+  return match ? match[0].replace(/^\[|\]$/g, '').trim() : '';
+}
+
 function upsertAdminAssigneeTag(notes: string | undefined | null, adminName: string): string {
   const cleaned = String(notes || '')
     .replace(/\n?\[ธุรการรับงาน:\s*[^\]]+\]/g, '')
@@ -134,15 +140,12 @@ export default function DashboardPage() {
   const [isRedirecting, setIsRedirecting] = useState(false);
   const [todayStr, setTodayStr] = useState('');
 
-  // โหมดปลดล็อกแก้ไขแยกตามแถว (ป้องกันแอดมินเผลอเปลี่ยนสถานะโดยไม่ตั้งใจ)
   const [unlockedRowIds, setUnlockedRowIds] = useState<Record<string, boolean>>({});
 
-  // ตัวกรองข้อมูล
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [dateFilter, setDateFilter] = useState('');
 
-  // Modal แก้ไข / เลื่อนนัด / ยกเลิกเคส
   const [editingItem, setEditingItem] = useState<Appointment | null>(null);
   const [editProjectName, setEditProjectName] = useState('');
   const [editRoomNo, setEditRoomNo] = useState('');
@@ -219,7 +222,6 @@ export default function DashboardPage() {
         return;
       }
 
-      // เช็ก Role จาก metadata ก่อนเพื่อเปลี่ยนเส้นทางทันทีโดยไม่หน่วงหน้า Dashboard
       const metaRole = normalizeSystemRole(user.user_metadata?.role);
       const immediateRedirect = getRedirectRouteByRole(metaRole);
       if (
@@ -345,6 +347,57 @@ export default function DashboardPage() {
     }
     return extractAdminAssigneeFromNotes(item.notes);
   }
+
+  // รายการแจ้งเตือนใหม่สำหรับกระดิ่งหน้า Dashboard หลัก (แอดมิน / ผู้บริหาร)
+  const adminBellItems = useMemo<BellNotificationItem[]>(() => {
+    const items: BellNotificationItem[] = [];
+
+    appointments.forEach((item) => {
+      const roomLabel = `${item.project_name || 'โครงการ'} (${item.room_no || '-'})`;
+      const agReply = extractAgUpdateFromNotes(item.notes);
+      const hasAdmin = Boolean(getAssignedAdminName(item));
+      const hasField = Boolean(item.field_officer && item.field_officer.trim());
+
+      if (agReply && item.status !== 'ยกเลิก') {
+        items.push({
+          id: `ag-reply:${item.id}:${agReply}`,
+          title: `✅ ${roomLabel} — AG แจ้งอัปเดตแล้ว`,
+          subtitle: `${agReply} • AG: ${item.agent_name || '-'}`,
+          badgeText: 'ตอบกลับ',
+          onSelect: () => {
+            setStatusFilter('ALL');
+            setSearchQuery(item.room_no || item.project_name || '');
+          },
+        });
+      } else if (item.status === 'ยกเลิก') {
+        items.push({
+          id: `cancelled:${item.id}:${item.date}`,
+          title: `❌ ${roomLabel} — ยกเลิกเคส`,
+          subtitle: `นัดเดิม ${formatDisplayDate(item.date)} • AG: ${item.agent_name || '-'}`,
+          badgeText: 'ยกเลิก',
+          onSelect: () => {
+            setStatusFilter('CANCELLED');
+            setSearchQuery(item.room_no || item.project_name || '');
+          },
+        });
+      } else if (!hasAdmin || !hasField) {
+        items.push({
+          id: `unassigned:${item.id}:${hasAdmin ? 'admin' : 'noAdmin'}:${hasField ? 'fo' : 'noFo'}`,
+          title: `⏳ ${roomLabel} — รอรับงาน`,
+          subtitle: `${!hasAdmin ? 'รอธุรการรับงาน' : ''}${!hasAdmin && !hasField ? ' • ' : ''}${
+            !hasField ? 'รอภาคสนามรับงาน' : ''
+          } • นัด ${formatDisplayDate(item.date)}`,
+          badgeText: 'ใหม่',
+          onSelect: () => {
+            setStatusFilter(!hasAdmin ? 'ADMIN_UNASSIGNED' : 'UNASSIGNED');
+            setSearchQuery(item.room_no || item.project_name || '');
+          },
+        });
+      }
+    });
+
+    return items;
+  }, [appointments, queueTasks, adminStaff, officers]);
 
   async function handleAssignAdmin(appointmentId: string, adminName: string) {
     const targetAppt = appointments.find((a) => a.id === appointmentId);
@@ -935,6 +988,16 @@ export default function DashboardPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="bg-[#0B2545] rounded-xl p-0.5">
+              <NotificationBell
+                roleScope="admin"
+                storageKey={currentUser ? `bhub_bell_main_${currentUser.id}` : 'bhub_bell_main'}
+                panelTitle="🔔 แจ้งเตือนความเคลื่อนไหวภาพรวม"
+                items={adminBellItems}
+                emptyText="ยังไม่มีรายการแจ้งเตือนใหม่ในขณะนี้"
+              />
+            </div>
+
             <Link
               href="/booking"
               className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#0B2545] text-white border-b-2 border-[#E89D25] text-xs sm:text-sm font-bold hover:bg-[#143968] transition whitespace-nowrap"
@@ -1143,7 +1206,6 @@ export default function DashboardPage() {
                           )}
                         </td>
 
-                        {/* ธุรการ (Read-only ตามค่าเริ่มต้น / แก้ไขเมื่อปลดล็อกแถว) */}
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           <div className="flex flex-col gap-1.5">
                             {isUnlocked ? (
@@ -1180,7 +1242,6 @@ export default function DashboardPage() {
                           </div>
                         </td>
 
-                        {/* เจ้าหน้าที่ BHub ภาคสนาม (Read-only ตามค่าเริ่มต้น / แก้ไขเมื่อปลดล็อกแถว) */}
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           <div className="flex flex-col gap-1.5">
                             {isUnlocked ? (
@@ -1219,7 +1280,6 @@ export default function DashboardPage() {
                           </div>
                         </td>
 
-                        {/* สถานะเอกสาร (Read-only ตามค่าเริ่มต้น / แก้ไขเมื่อปลดล็อกแถว) */}
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           {isUnlocked ? (
                             <select
@@ -1244,7 +1304,6 @@ export default function DashboardPage() {
                           )}
                         </td>
 
-                        {/* ปุ่มปลดล็อกแก้ไขเฉพาะแถว + แก้ไข / เลื่อนนัด */}
                         <td className="py-3.5 px-4 whitespace-nowrap text-right">
                           <div className="inline-flex flex-col sm:flex-row items-end sm:items-center justify-end gap-1.5">
                             {!isCancelled && (
