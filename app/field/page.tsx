@@ -1152,7 +1152,6 @@ export default function FieldOfficerDashboardPage() {
           </div>
         )}
 
-        {/* Top Banner */}
         <div className="bg-[#0B2545] text-white p-6 rounded-2xl shadow-sm border-b-4 border-[#E89D25] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-1.5">
             <div className="text-xs font-bold text-[#F5B041]">
@@ -1241,7 +1240,6 @@ export default function FieldOfficerDashboardPage() {
           </div>
         </div>
 
-        {/* Summary Cards */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
             <div className="text-xs text-slate-500">คิวเปิดให้กดรับงาน</div>
@@ -1272,7 +1270,6 @@ export default function FieldOfficerDashboardPage() {
           </div>
         </div>
 
-        {/* Section 1: ปฏิทินลงวันว่าง */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
@@ -1435,7 +1432,6 @@ export default function FieldOfficerDashboardPage() {
           </div>
         </div>
 
-        {/* Search */}
         <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row gap-2.5">
           <input
             type="text"
@@ -1455,7 +1451,6 @@ export default function FieldOfficerDashboardPage() {
           )}
         </div>
 
-        {/* Section 2: งานที่ฉันรับผิดชอบอยู่ */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
           <h2 className="text-base font-bold text-[#0B2545]">
             2. งานที่ฉันรับผิดชอบอยู่ ({myJobs.length})
@@ -1575,7 +1570,6 @@ export default function FieldOfficerDashboardPage() {
                       </div>
                     </div>
 
-                    {/* ฟอร์มส่งงานหลังตรวจห้อง */}
                     <div className="pt-3 border-t border-sky-200/70 space-y-3">
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                         <div>
@@ -1693,7 +1687,6 @@ export default function FieldOfficerDashboardPage() {
                         </div>
                       </div>
 
-                      {/* สถานะการเซ็นสัญญา + สาขาเก็บเอกสารบริษัท + รายการตามต่อแอดมิน + สรุปส่ง AG */}
                       <div className="pt-3 border-t border-sky-200/70 space-y-3 bg-white/80 p-3.5 rounded-xl">
                         <div className="text-xs font-extrabold text-[#0B2545]">
                           📌 สถานะการเซ็นสัญญา • จุดเก็บเอกสาร • สิ่งที่ต้องตามต่อ (สำหรับแอดมิน &amp; AG)
@@ -1862,7 +1855,6 @@ export default function FieldOfficerDashboardPage() {
           )}
         </div>
 
-        {/* Section 3: คิวเปิดให้กดรับงาน */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
           <h2 className="text-base font-bold text-[#0B2545]">
             3. คิวที่เปิดให้กดรับงาน ({openJobs.length})
