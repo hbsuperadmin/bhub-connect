@@ -1,3 +1,7 @@
+const [searchQuery, setSearchQuery] = useState('');
+const [statusFilter, setStatusFilter] = useState('ALL');
+const [dateFilter, setDateFilter] = useState('');
+
 <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs mb-6 flex flex-col md:flex-row gap-3">
           <input
             type="text"
