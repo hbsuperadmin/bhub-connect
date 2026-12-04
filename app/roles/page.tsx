@@ -28,9 +28,9 @@ const PERMISSION_ROWS: PermissionRow[] = [
     values: {
       superadmin: 'เต็มสิทธิ์',
       bhubadmin: 'เต็มสิทธิ์',
-      agent: 'ดู / ติดตาม',
-      bhub_contract: 'ดู / รับงานธุรการ',
-      bhubfo: 'ดู / อัปเดต',
+      agent: 'เข้าหน้างานของฉัน',
+      bhub_contract: 'ไม่มีสิทธิ์เข้า Dashboard',
+      bhubfo: 'เข้ากระดานภาคสนาม',
     },
   },
   {
@@ -117,6 +117,13 @@ function normalizeRoleKey(rawRole?: string | null): RoleKey {
   return 'agent';
 }
 
+function getHomeByRole(role: RoleKey): string {
+  if (role === 'superadmin' || role === 'bhubadmin') return '/';
+  if (role === 'bhub_contract') return '/queue';
+  if (role === 'bhubfo') return '/field';
+  return '/my-work';
+}
+
 function getBadgeStyle(text: string): string {
   if (
     text.includes('เต็มสิทธิ์') ||
@@ -132,7 +139,9 @@ function getBadgeStyle(text: string): string {
     text.includes('ลงคิว') ||
     text.includes('ดูสถานะ') ||
     text.includes('กำหนดตาราง') ||
-    text.includes('ดูตาราง')
+    text.includes('ดูตาราง') ||
+    text.includes('เข้าหน้างาน') ||
+    text.includes('เข้ากระดาน')
   ) {
     return 'bg-sky-50 text-[#0B2545] border-[#2596BE]/35';
   }
@@ -172,6 +181,7 @@ export default function RolesPage() {
         profile?.full_name ||
         profile?.name ||
         user.user_metadata?.full_name ||
+        user.user_metadata?.name ||
         user.email?.split('@')[0] ||
         'ผู้ใช้งาน';
       setUserName(resolvedName);
@@ -182,6 +192,8 @@ export default function RolesPage() {
       // ใช้ค่าเริ่มต้น
     }
   }
+
+  const homeHref = getHomeByRole(activeRole);
 
   return (
     <div className="min-h-screen bg-[#F4F8FC] text-slate-900">
@@ -204,7 +216,7 @@ export default function RolesPage() {
               </span>
             </span>
             <Link
-              href="/"
+              href={homeHref}
               className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition"
             >
               ← กลับหน้าหลัก
