@@ -68,6 +68,13 @@ interface OfficerDayEvaluation {
   distanceKm: number | null;
 }
 
+interface MeetingContactItem {
+  roleLabel: string;
+  phone: string;
+  telHref: string;
+  isPrimary: boolean;
+}
+
 const DOC_PICKUP_MANDATORY_OPTIONS = [
   'สำนักงาน / สาขาบริษัท',
   'นิติบุคคลอาคารชุด',
@@ -401,17 +408,90 @@ function getEquipmentPickupLocation(item: Appointment): string {
   return fromNote || '';
 }
 
-function getMeetingPhone(item: Appointment): { phone: string; telHref: string } {
-  const raw =
-    item.contact_phone ||
-    item.tenant_phone ||
-    item.owner_phone ||
-    item.phone ||
-    extractNoteTag(item.notes, ['เบอร์โทร', 'โทร', 'เบอร์ผู้พบ', 'เบอร์ติดต่อ']) ||
-    '';
-  const trimmed = String(raw).trim();
-  const telHref = trimmed.replace(/[^+\d]/g, '');
-  return { phone: trimmed, telHref };
+function getMeetingContacts(item: Appointment): MeetingContactItem[] {
+  const notes = String(item.notes || '');
+  const contextText = `${item.case_type || ''} ${notes}`;
+
+  const tenantPhones: string[] = [];
+  const ownerPhones: string[] = [];
+
+  if (item.tenant_phone && String(item.tenant_phone).trim()) {
+    tenantPhones.push(String(item.tenant_phone).trim());
+  }
+  if (item.owner_phone && String(item.owner_phone).trim()) {
+    ownerPhones.push(String(item.owner_phone).trim());
+  }
+  if (item.contact_phone && String(item.contact_phone).trim()) {
+    const cPhone = String(item.contact_phone).trim();
+    if (!tenantPhones.includes(cPhone) && !ownerPhones.includes(cPhone)) {
+      tenantPhones.push(cPhone);
+    }
+  }
+
+  const tenantMatches = notes.matchAll(
+    /ผู้เช่า(?:\s*\d+)?\s*:[^|\n]*?โทร\s*:?\s*(0[689]\d[\s-]?\d{3}[\s-]?\d{4})/gi
+  );
+  for (const m of tenantMatches) {
+    const p = m[1].trim();
+    if (p && !tenantPhones.includes(p)) tenantPhones.push(p);
+  }
+
+  const ownerMatches = notes.matchAll(
+    /เจ้าของ(?:\s*\d+)?\s*:[^|\n]*?โทร\s*:?\s*(0[689]\d[\s-]?\d{3}[\s-]?\d{4})/gi
+  );
+  for (const m of ownerMatches) {
+    const p = m[1].trim();
+    if (p && !ownerPhones.includes(p)) ownerPhones.push(p);
+  }
+
+  const mentionsOwnerMeeting =
+    /พบ\s*เจ้าของ|เจ้าของ\s*(?:มาทำสัญญา|เซ็นสัญญา|พบหน้างาน)|วันทำสัญญาพบ\s*:\s*เจ้าของ/i.test(
+      contextText
+    );
+  const mentionsTenantMeeting =
+    /ผู้เช่าคนเดียว|พบ\s*ผู้เช่า|ผู้เช่า\s*(?:มาทำสัญญา|เซ็นสัญญา|พบหน้างาน)|วันทำสัญญาพบ\s*:\s*ผู้เช่า/i.test(
+      contextText
+    );
+
+  const preferOwnerFirst = mentionsOwnerMeeting && !mentionsTenantMeeting;
+  const list: MeetingContactItem[] = [];
+
+  const pushGroup = (phones: string[], rolePrefix: string) => {
+    phones.forEach((p, idx) => {
+      list.push({
+        roleLabel: phones.length > 1 ? `${rolePrefix} ${idx + 1}` : rolePrefix,
+        phone: p,
+        telHref: p.replace(/[^+\d]/g, ''),
+        isPrimary: false,
+      });
+    });
+  };
+
+  if (preferOwnerFirst) {
+    pushGroup(ownerPhones, 'เจ้าของ');
+    pushGroup(tenantPhones, 'ผู้เช่า');
+  } else {
+    pushGroup(tenantPhones, 'ผู้เช่า');
+    pushGroup(ownerPhones, 'เจ้าของ');
+  }
+
+  if (list.length === 0) {
+    const fallbackPhone =
+      String(item.phone || '').trim() ||
+      (notes.match(/0[689]\d[\s-]?\d{3}[\s-]?\d{4}/)?.[0] || '').trim();
+    if (fallbackPhone) {
+      list.push({
+        roleLabel: 'ผู้ติดต่อ',
+        phone: fallbackPhone,
+        telHref: fallbackPhone.replace(/[^+\d]/g, ''),
+        isPrimary: true,
+      });
+    }
+  } else {
+    list[0].isPrimary = true;
+  }
+
+  return list;
 }
 
 function extractAgNote(item: Appointment): string {
@@ -563,7 +643,7 @@ function buildSummaryCardData(item: Appointment, todayIso: string) {
 
   const pickupLocationText = getFieldReportedPickupLocation(item);
   const equipmentPickupText = getEquipmentPickupLocation(item);
-  const { phone: meetingPhone, telHref } = getMeetingPhone(item);
+  const meetingContacts = getMeetingContacts(item);
   const agNoteText = extractAgNote(item);
   const assigneeBase = cleanFieldOfficerName(item.field_officer);
   const signingStatusDisplay = resolveSigningStatus(item, todayIso);
@@ -582,8 +662,7 @@ function buildSummaryCardData(item: Appointment, todayIso: string) {
     assigneeBase,
     pickupLocationText,
     equipmentPickupText,
-    meetingPhone,
-    telHref,
+    meetingContacts,
     agNoteText,
     signingStatusDisplay,
     caseAccent,
@@ -1162,7 +1241,6 @@ export default function CalendarPage() {
                 </div>
               </div>
 
-              {/* Legend แยกชัดเจนระหว่าง "จุดสีสถานะงาน" และ "สีประเภทเคส" */}
               <div className="px-5 py-2.5 bg-slate-50/90 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <div className="flex flex-wrap items-center gap-3 font-semibold text-slate-700">
                   <span className="text-slate-500">จุดสีสถานะ:</span>
@@ -1325,7 +1403,6 @@ export default function CalendarPage() {
               </div>
 
               <div className="p-5 space-y-5 max-h-[75vh] overflow-y-auto">
-                {/* ทีม BHub ที่ลงวันว่างไว้ + สถานะคิวชน / ยกเว้น */}
                 <div className="p-3.5 rounded-xl bg-sky-50/80 border border-sky-200/80">
                   <p className="text-xs font-bold text-[#041f33] mb-2">
                     ทีมภาคสนาม BHub ที่ลงวันว่าง:
@@ -1375,7 +1452,6 @@ export default function CalendarPage() {
                   )}
                 </div>
 
-                {/* รายการนัดหมายของวันที่เลือก */}
                 {selectedDayAppointments.length === 0 ? (
                   <div className="py-8 text-center space-y-3">
                     <p className="text-xs text-slate-400">
@@ -1407,7 +1483,6 @@ export default function CalendarPage() {
                               : 'bg-white border-sky-900/15 shadow-2xs'
                           } ${summary.caseAccent.borderLeftClass}`}
                         >
-                          {/* แถบสถานะงาน (จุดสี) + ประเภทเคส */}
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 text-[11px] font-bold">
                               <span
@@ -1423,7 +1498,6 @@ export default function CalendarPage() {
                             </span>
                           </div>
 
-                          {/* กล่องสรุปข้อมูลแบบตารางสำหรับ Admin BHub */}
                           <div className="overflow-hidden rounded-lg border border-slate-400 text-xs">
                             <table className="w-full border-collapse text-center">
                               <tbody>
@@ -1503,55 +1577,65 @@ export default function CalendarPage() {
                             </table>
                           </div>
 
-                          {/* ข้อมูลติดต่อผู้พบ + หมายเหตุ AG + จุดรับอุปกรณ์ + จุดรับเอกสาร (บังคับเลือก) */}
-                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-slate-600">
-                                เบอร์โทรผู้พบในวันนัด:
-                              </span>
-                              {summary.meetingPhone ? (
-                                <div className="flex items-center gap-1.5">
-                                  <a
-                                    href={`tel:${summary.telHref}`}
-                                    className="font-bold text-sky-700 hover:underline"
-                                  >
-                                    {summary.meetingPhone}
-                                  </a>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleCopyPhone(item.id, summary.meetingPhone)
-                                    }
-                                    className="px-2 py-0.5 rounded bg-white border border-slate-300 hover:bg-slate-100 text-[10px] font-bold text-slate-700 cursor-pointer"
-                                  >
-                                    {copiedId === item.id ? 'คัดลอกแล้ว' : 'คัดลอก'}
-                                  </button>
-                                </div>
+                          <div className="p-3 rounded-xl bg-purple-50/50 border border-purple-200 space-y-2.5 text-xs">
+                            <div className="space-y-1.5">
+                              <div className="font-semibold text-purple-950">
+                                เบอร์โทรผู้พบในวันที่ทำเคส:
+                              </div>
+                              {summary.meetingContacts.length === 0 ? (
+                                <div className="text-slate-500">ไม่ระบุเบอร์โทร</div>
                               ) : (
-                                <span className="text-slate-400">ไม่ระบุเบอร์</span>
+                                <div className="space-y-1">
+                                  {summary.meetingContacts.map((c, idx) => (
+                                    <div
+                                      key={`${c.roleLabel}-${c.phone}-${idx}`}
+                                      className="flex items-center justify-between gap-2 bg-white/80 px-2.5 py-1.5 rounded-lg border border-purple-200/70"
+                                    >
+                                      <span className="text-[11px] font-semibold text-slate-700">
+                                        {c.roleLabel}
+                                        {c.isPrimary ? ' (หลัก):' : ':'}{' '}
+                                        <a
+                                          href={`tel:${c.telHref}`}
+                                          className={`font-bold hover:underline ${
+                                            c.isPrimary ? 'text-sky-700' : 'text-slate-800'
+                                          }`}
+                                        >
+                                          {c.phone}
+                                        </a>
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCopyPhone(`${item.id}-${idx}`, c.phone)}
+                                        className="px-2 py-0.5 rounded bg-slate-100 border border-slate-300 hover:bg-slate-200 text-[10px] font-bold text-slate-700 cursor-pointer shrink-0"
+                                      >
+                                        {copiedId === `${item.id}-${idx}` ? 'คัดลอกแล้ว' : 'คัดลอก'}
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
                               )}
                             </div>
 
-                            <div className="border-t border-slate-200/80 pt-2">
-                              <span className="font-semibold text-slate-600">
-                                หมายเหตุจาก AG:{' '}
+                            <div className="border-t border-purple-200/70 pt-2">
+                              <span className="font-semibold text-purple-950">
+                                หมายเหตุที่ AG ระบุ:{' '}
                               </span>
                               <span className="text-slate-800">
                                 {summary.agNoteText || 'ไม่มีหมายเหตุ'}
                               </span>
                             </div>
 
-                            <div className="flex items-center justify-between gap-2 border-t border-slate-200/80 pt-2">
-                              <span className="font-semibold text-slate-600">
+                            <div className="flex items-center justify-between gap-2 border-t border-purple-200/70 pt-2">
+                              <span className="font-semibold text-purple-950">
                                 อุปกรณ์ รับที่ไหน:
                               </span>
                               <span className="font-bold text-[#041f33]">
-                                {summary.equipmentPickupText || 'ยังไม่ระบุ'}
+                                {summary.equipmentPickupText || 'ยังไม่ระบุจุดรับอุปกรณ์'}
                               </span>
                             </div>
 
-                            <div className="flex items-center justify-between gap-2 border-t border-slate-200/80 pt-2">
-                              <span className="font-semibold text-slate-600">
+                            <div className="flex items-center justify-between gap-2 border-t border-purple-200/70 pt-2">
+                              <span className="font-semibold text-purple-950">
                                 สถานะเซ็นสัญญา:
                               </span>
                               <span className="font-bold text-[#041f33]">
@@ -1559,9 +1643,8 @@ export default function CalendarPage() {
                               </span>
                             </div>
 
-                            {/* บังคับเลือกจุดรับเอกสาร */}
-                            <div className="border-t border-slate-200/80 pt-2.5 space-y-1.5">
-                              <label className="block font-bold text-[#041f33]">
+                            <div className="border-t border-purple-200/70 pt-2.5 space-y-1.5">
+                              <label className="block font-bold text-purple-950">
                                 จุดรับเอกสาร (บังคับเลือก){' '}
                                 <span className="text-rose-600">*</span>
                               </label>
