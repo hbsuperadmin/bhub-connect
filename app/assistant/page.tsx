@@ -45,6 +45,7 @@ interface LeaseHistoryRow {
   ref_contact?: string | null;
   ag_case_owner?: string | null;
   remarks?: string | null;
+  source_tag?: string;
   created_at?: string;
 }
 
@@ -63,7 +64,26 @@ interface UnitCareLogRow {
   return_date?: string | null;
   photo_after_return?: string | null;
   detail_summary?: string | null;
+  source_tag?: string;
   created_at?: string;
+}
+
+interface SalesInvoiceRow {
+  id: string;
+  invoice_no: string;
+  invoice_date?: string | null;
+  customer_name?: string | null;
+  project_raw?: string | null;
+  project_normalized?: string | null;
+  room_no?: string | null;
+  deal_type?: string | null;
+  sales_person_raw?: string | null;
+  normalized_ag_name?: string | null;
+  gross_amount?: number | null;
+  net_amount?: number | null;
+  payment_status?: string | null;
+  remarks?: string | null;
+  matched_unit_id?: string | null;
 }
 
 const PORTFOLIO_STATUS_OPTIONS = [
@@ -137,10 +157,31 @@ function getStatusBadgeStyle(status: string): string {
   }
 }
 
+function isInvoiceForUnit(inv: SalesInvoiceRow, unit: BHubUnit): boolean {
+  if (inv.matched_unit_id && inv.matched_unit_id === unit.id) return true;
+  const invRoom = (inv.room_no || '').trim().toLowerCase();
+  const unitRoom = (unit.room_no || '').trim().toLowerCase();
+  if (!invRoom || !unitRoom || invRoom !== unitRoom) return false;
+
+  const invProj = `${inv.project_normalized || ''} ${inv.project_raw || ''}`.toLowerCase();
+  const unitProj = (unit.project_name || '').toLowerCase();
+  if (!unitProj) return true;
+
+  const unitTokens = unitProj
+    .replace(/คอนโด|โครงการ|อาคาร|ตึก/gi, ' ')
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+
+  if (unitTokens.length === 0) return true;
+  return unitTokens.some((tok) => invProj.includes(tok));
+}
+
 export default function BHubAssistantPage() {
   const [units, setUnits] = useState<BHubUnit[]>([]);
   const [leaseHistory, setLeaseHistory] = useState<LeaseHistoryRow[]>([]);
   const [careLogs, setCareLogs] = useState<UnitCareLogRow[]>([]);
+  const [salesInvoices, setSalesInvoices] = useState<SalesInvoiceRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -207,7 +248,7 @@ export default function BHubAssistantPage() {
   async function loadAllTables() {
     setLoading(true);
     try {
-      const [{ data: unitRows, error: unitErr }, { data: leaseRows }, { data: careRows }] =
+      const [{ data: unitRows, error: unitErr }, { data: leaseRows }, { data: careRows }, { data: invRows }] =
         await Promise.all([
           supabase.from('bhub_units').select('*').order('bhub_code', { ascending: true }),
           supabase
@@ -218,6 +259,10 @@ export default function BHubAssistantPage() {
             .from('bhub_unit_care_logs')
             .select('*')
             .order('event_date', { ascending: false }),
+          supabase
+            .from('bhub_sales_invoices')
+            .select('*')
+            .order('invoice_date', { ascending: false }),
         ]);
 
       if (!unitErr && unitRows) {
@@ -229,12 +274,12 @@ export default function BHubAssistantPage() {
       }
       if (leaseRows) setLeaseHistory(leaseRows as LeaseHistoryRow[]);
       if (careRows) setCareLogs(careRows as UnitCareLogRow[]);
+      if (invRows) setSalesInvoices(invRows as SalesInvoiceRow[]);
     } finally {
       setLoading(false);
     }
   }
 
-  // รวมรายการเดือนที่มีอยู่ในข้อมูล (เช่น 2026-12, 2027-01, 2027-02) ให้เลือกได้ไว
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
     units.forEach((u) => {
@@ -325,19 +370,101 @@ export default function BHubAssistantPage() {
     setShowAddCareForm(false);
   }, [activeUnit?.id]);
 
+  // ผสานประวัติรอบสัญญาจาก bhub_lease_history และใบแจ้งหนี้ที่เก็บเงินแล้วใน bhub_sales_invoices
   const activeUnitLeases = useMemo(() => {
     if (!activeUnit) return [];
-    return leaseHistory.filter(
-      (r) => r.unit_id === activeUnit.id || r.bhub_code === activeUnit.bhub_code
-    );
-  }, [leaseHistory, activeUnit]);
+    const directRows = leaseHistory
+      .filter((r) => r.unit_id === activeUnit.id || r.bhub_code === activeUnit.bhub_code)
+      .map((r) => ({ ...r, source_tag: r.source_tag || 'ประวัติรอบสัญญาในระบบ' }));
 
+    const existingInvRefs = new Set(
+      directRows
+        .map((r) => {
+          const m = (r.remarks || '').match(/INV\d+/i);
+          return m ? m[0].toUpperCase() : '';
+        })
+        .filter(Boolean)
+    );
+
+    const invoiceLeaseRows: LeaseHistoryRow[] = salesInvoices
+      .filter(
+        (inv) =>
+          inv.payment_status === 'เก็บเงินแล้ว' &&
+          ['เช่าใหม่', 'ต่อสัญญา', 'ซื้อ-ขาย'].includes(inv.deal_type || '') &&
+          isInvoiceForUnit(inv, activeUnit) &&
+          !existingInvRefs.has(inv.invoice_no.toUpperCase())
+      )
+      .map((inv) => ({
+        id: `inv-lease-${inv.id}`,
+        unit_id: activeUnit.id,
+        bhub_code: activeUnit.bhub_code,
+        room_no: activeUnit.room_no,
+        lease_type: `${inv.deal_type || 'เช่าใหม่'} (ใบแจ้งหนี้ ${inv.invoice_no})`,
+        contract_date: inv.invoice_date || null,
+        lease_start_date: inv.invoice_date || null,
+        lease_end_date: null,
+        prev_rent: inv.gross_amount ?? null,
+        new_rent: inv.net_amount ?? inv.gross_amount ?? null,
+        rent_diff_amount: 0,
+        owner_in_period: activeUnit.current_owner_name || null,
+        tenant_in_period: inv.customer_name || null,
+        ref_contact: inv.invoice_no,
+        ag_case_owner: inv.normalized_ag_name || inv.sales_person_raw || null,
+        remarks: inv.remarks || `อ้างอิงเลขที่ ${inv.invoice_no}`,
+        source_tag: 'รายงานใบแจ้งหนี้ (เก็บเงินแล้ว)',
+      }));
+
+    return [...directRows, ...invoiceLeaseRows];
+  }, [leaseHistory, salesInvoices, activeUnit]);
+
+  // ผสานประวัติการดูแลหน้างานจาก bhub_unit_care_logs และหมายเหตุ/ค่าใช้จ่าย/โอนตรงจากใบแจ้งหนี้
   const activeUnitCareLogs = useMemo(() => {
     if (!activeUnit) return [];
-    return careLogs.filter(
-      (r) => r.unit_id === activeUnit.id || r.bhub_code === activeUnit.bhub_code
-    );
-  }, [careLogs, activeUnit]);
+    const directCare = careLogs
+      .filter((r) => r.unit_id === activeUnit.id || r.bhub_code === activeUnit.bhub_code)
+      .map((r) => ({ ...r, source_tag: r.source_tag || 'บันทึกการดูแลหน้างาน' }));
+
+    const invoiceCareRows: UnitCareLogRow[] = salesInvoices
+      .filter(
+        (inv) =>
+          isInvoiceForUnit(inv, activeUnit) &&
+          Boolean((inv.remarks && inv.remarks.trim()) || inv.payment_status === 'ยกเลิก')
+      )
+      .map((inv) => {
+        const remarkText = (inv.remarks || '').trim();
+        const isRepairOrCost = /ซ่อม|แอร์|ม่าน|แม่บ้าน|ฟูก|กลอน|ไฟ|ทำความสะอาด|กรมที่ดิน/i.test(
+          remarkText
+        );
+        const isDirectOwner = /เจ้าของ|โอนตรง|ชำระผ่านบัญชีเจ้าของ/i.test(remarkText);
+        const category =
+          inv.payment_status === 'ยกเลิก'
+            ? 'ยกเลิก / คืนเงินหรือยึดมัดจำ (ใบแจ้งหนี้)'
+            : isRepairOrCost
+            ? 'ค่าใช้จ่าย / ซ่อมแซม / ดูแลห้อง'
+            : isDirectOwner
+            ? 'การชำระเงินผ่านบัญชีเจ้าของโดยตรง'
+            : `บันทึกจากใบแจ้งหนี้ ${inv.invoice_no}`;
+
+        return {
+          id: `inv-care-${inv.id}`,
+          unit_id: activeUnit.id,
+          bhub_code: activeUnit.bhub_code,
+          room_no: activeUnit.room_no,
+          event_date: inv.invoice_date || todayStr || '-',
+          category,
+          inspector_or_staff: inv.normalized_ag_name || inv.sales_person_raw || '-',
+          ag_pc_snapshot: inv.invoice_no,
+          detail_summary:
+            remarkText ||
+            `สถานะใบแจ้งหนี้ ${inv.invoice_no}: ${inv.payment_status || '-'} (${formatMoney(
+              inv.net_amount ?? inv.gross_amount
+            )})`,
+          source_tag: `ใบแจ้งหนี้ ${inv.invoice_no}`,
+        };
+      });
+
+    return [...directCare, ...invoiceCareRows];
+  }, [careLogs, salesInvoices, activeUnit, todayStr]);
 
   const summaryCounts = useMemo(() => {
     const counts: Record<string, number> = {
@@ -787,7 +914,6 @@ export default function BHubAssistantPage() {
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#2596BE]"
               />
 
-              {/* ช่องค้นหาแบบเดือน (เลือกเดือนหรือพิมพ์ YYYY-MM) */}
               <div className="grid grid-cols-12 gap-2 text-xs">
                 <select
                   value={monthField}
@@ -1177,7 +1303,7 @@ export default function BHubAssistantPage() {
                           ไทม์ไลน์รอบสัญญาและการเปลี่ยนมือ
                         </h3>
                         <p className="text-slate-400 mt-0.5">
-                          เก็บข้อมูลย้อนหลังทุกปีโดยไม่เขียนทับของเดิม
+                          รวมประวัติรอบสัญญาจากระบบและใบแจ้งหนี้ที่เก็บเงินแล้วโดยไม่เขียนทับของเดิม
                         </p>
                       </div>
                       <button
@@ -1345,7 +1471,14 @@ export default function BHubAssistantPage() {
                             className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/70 space-y-1.5"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-bold text-slate-800">{lh.lease_type}</span>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-bold text-slate-800">{lh.lease_type}</span>
+                                {lh.source_tag && (
+                                  <span className="px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-[10px] font-semibold text-sky-800">
+                                    {lh.source_tag}
+                                  </span>
+                                )}
+                              </div>
                               <span className="font-semibold text-[#0B2545]">
                                 ค่าเช่า {formatMoney(lh.new_rent)}
                                 {lh.rent_diff_amount !== null &&
@@ -1362,6 +1495,7 @@ export default function BHubAssistantPage() {
                             </div>
                             <div className="text-slate-500">
                               เจ้าของ: {lh.owner_in_period || '-'} • ผู้เช่า: {lh.tenant_in_period || '-'}
+                              {lh.ag_case_owner ? ` • ผู้รับผิดชอบ: ${lh.ag_case_owner}` : ''}
                             </div>
                             {lh.remarks && (
                               <div className="text-slate-400 pt-1">หมายเหตุ: {lh.remarks}</div>
@@ -1381,7 +1515,7 @@ export default function BHubAssistantPage() {
                           แฟ้มการดูแล ส่งมอบ ซ่อมแซม และเอกสาร
                         </h3>
                         <p className="text-slate-400 mt-0.5">
-                          บันทึกหลักฐานการทำงานเพื่อส่งให้เจ้าของห้องและ AG เจ้าของเคส
+                          รวมบันทึกการดูแลและหมายเหตุค่าใช้จ่าย/การชำระเงิน/การยกเลิกจากใบแจ้งหนี้
                         </p>
                       </div>
                       <button
@@ -1534,8 +1668,15 @@ export default function BHubAssistantPage() {
                             key={cl.id}
                             className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/70 space-y-1.5"
                           >
-                            <div className="flex items-center justify-between">
-                              <span className="font-bold text-slate-800">{cl.category}</span>
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-bold text-slate-800">{cl.category}</span>
+                                {cl.source_tag && (
+                                  <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
+                                    {cl.source_tag}
+                                  </span>
+                                )}
+                              </div>
                               <span className="text-slate-400">{cl.event_date}</span>
                             </div>
                             {cl.detail_summary && (
