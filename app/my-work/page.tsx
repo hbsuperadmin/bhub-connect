@@ -4,6 +4,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '../../src/utils/supabase';
+import NotificationBell, { BellNotificationItem } from '../../src/components/NotificationBell';
 
 const TIME_SLOTS = [
   { id: 'รอบเช้า 1', label: 'รอบเช้า 1', time: '09:00 - 10:30' },
@@ -459,7 +460,6 @@ export default function AgentDashboardPage() {
         trimmedNote || 'อัปเดตข้อมูลแก้ไขเรียบร้อยแล้ว',
       ].filter(Boolean);
 
-      // แท็กนี้จะถูกกระดิ่งแจ้งเตือนหน้า /queue จับว่า AG แก้ไขเสร็จแล้ว
       const bellReadyTag = `[AG แก้ไขเสร็จแล้ว: ${actorName} • ${detailParts.join(' • ')}]`;
 
       const existingAdmin = extractAdminAssignee(trackingTarget.notes);
@@ -493,7 +493,6 @@ export default function AgentDashboardPage() {
         if (fallbackRes.error) throw fallbackRes.error;
       }
 
-      // ซิงก์แจ้งเตือนกลับไปที่ task_queue ของธุรการด้วยเพื่อให้กระดิ่งหน้า /queue ขึ้นทันที
       const { data: linkedQueueRows } = await supabase
         .from('task_queue')
         .select('id, notes')
@@ -778,6 +777,73 @@ export default function AgentDashboardPage() {
     });
   }, [appointments, myCandidateNames]);
 
+  // รายการแจ้งเตือนใหม่สำหรับกระดิ่งฝั่ง AG
+  const agentBellItems = useMemo<BellNotificationItem[]>(() => {
+    return relatedBookings
+      .filter((item) => item.status !== 'ยกเลิก')
+      .map((item) => {
+        const roomTitle = `${item.project_name || 'โครงการ'} (${item.room_no || '-'})`;
+        const adminName = extractAdminAssignee(item.notes);
+        const leaseUrl =
+          item.lease_contract_url || extractLeaseContractUrlFromNotes(item.notes);
+        const trackingNo =
+          item.tracking_number || extractTrackingFromNotes(item.notes);
+
+        if (item.doc_status === 'ต้องแก้ไขเอกสาร') {
+          return {
+            id: `${item.id}:issue:${item.doc_status}`,
+            title: `⚠️ ${roomTitle} — ต้องแก้ไขเอกสาร`,
+            subtitle: `ธุรการแจ้งให้แก้ไข/ส่งเอกสารเพิ่ม • นัด ${formatDisplayDate(item.date)}`,
+            badgeText: 'แก้ไข',
+            onSelect: () => {
+              setStatusFilter('ALL');
+              setSearchTerm(item.room_no || item.project_name || '');
+            },
+          };
+        }
+
+        if (leaseUrl || trackingNo || item.doc_status === 'ทำสัญญาเรียบร้อย') {
+          return {
+            id: `${item.id}:doc:${item.doc_status || ''}:${leaseUrl || trackingNo || ''}`,
+            title: `📑 ${roomTitle} — ${item.doc_status || 'อัปเดตเอกสาร'}`,
+            subtitle: [
+              leaseUrl ? 'มีไฟล์ PDF สัญญาเช่าแล้ว' : '',
+              trackingNo ? `พัสดุ ${trackingNo}` : '',
+              `นัด ${formatDisplayDate(item.date)}`,
+            ]
+              .filter(Boolean)
+              .join(' • '),
+            badgeText: 'อัปเดต',
+            onSelect: () => {
+              setStatusFilter('ALL');
+              setSearchTerm(item.room_no || item.project_name || '');
+            },
+          };
+        }
+
+        if (adminName || item.field_officer) {
+          return {
+            id: `${item.id}:assigned:${adminName}:${item.field_officer || ''}`,
+            title: `✓ ${roomTitle} — มีการรับงานแล้ว`,
+            subtitle: [
+              adminName ? `ธุรการ: ${adminName}` : '',
+              item.field_officer ? `ภาคสนาม: ${item.field_officer}` : '',
+            ]
+              .filter(Boolean)
+              .join(' • '),
+            badgeText: 'ใหม่',
+            onSelect: () => {
+              setStatusFilter('IN_PROGRESS');
+              setSearchTerm(item.room_no || item.project_name || '');
+            },
+          };
+        }
+
+        return null;
+      })
+      .filter(Boolean) as BellNotificationItem[];
+  }, [relatedBookings]);
+
   const monthlySummary = useMemo(() => {
     const monthItems = relatedBookings.filter(
       (item) =>
@@ -929,6 +995,14 @@ export default function AgentDashboardPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <NotificationBell
+              roleScope="agent"
+              storageKey={currentUser ? `bhub_bell_agent_${currentUser.id}` : 'bhub_bell_agent'}
+              panelTitle="🔔 แจ้งเตือนอัปเดตงานของ AG"
+              items={agentBellItems}
+              emptyText="ยังไม่มีรายการอัปเดตใหม่ในเคสของคุณ"
+            />
+
             {isContractUser && (
               <Link
                 href="/queue"
