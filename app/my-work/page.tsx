@@ -778,6 +778,11 @@ export default function AgentDashboardPage() {
   }, [appointments, myCandidateNames]);
 
   const agentBellItems = useMemo<BellNotificationItem[]>(() => {
+    const resetToAllOverview = () => {
+      setStatusFilter('ALL');
+      setSearchTerm('');
+    };
+
     return relatedBookings
       .filter((item) => item.status !== 'ยกเลิก')
       .map((item) => {
@@ -794,10 +799,7 @@ export default function AgentDashboardPage() {
             title: `⚠️ ${roomTitle} — ต้องแก้ไขเอกสาร`,
             subtitle: `ธุรการแจ้งให้แก้ไข/ส่งเอกสารเพิ่ม • นัด ${formatDisplayDate(item.date)}`,
             badgeText: 'แก้ไข',
-            onSelect: () => {
-              setStatusFilter('ALL');
-              setSearchTerm(item.room_no || item.project_name || '');
-            },
+            onSelect: resetToAllOverview,
           };
         }
 
@@ -813,10 +815,7 @@ export default function AgentDashboardPage() {
               .filter(Boolean)
               .join(' • '),
             badgeText: 'อัปเดต',
-            onSelect: () => {
-              setStatusFilter('ALL');
-              setSearchTerm(item.room_no || item.project_name || '');
-            },
+            onSelect: resetToAllOverview,
           };
         }
 
@@ -831,10 +830,7 @@ export default function AgentDashboardPage() {
               .filter(Boolean)
               .join(' • '),
             badgeText: 'ใหม่',
-            onSelect: () => {
-              setStatusFilter('IN_PROGRESS');
-              setSearchTerm(item.room_no || item.project_name || '');
-            },
+            onSelect: resetToAllOverview,
           };
         }
 
@@ -1158,14 +1154,26 @@ export default function AgentDashboardPage() {
           </button>
         </div>
 
-        <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
+        <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row gap-2.5">
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="ค้นหาชื่อโครงการ, เลขห้อง, ประเภทงาน, ผู้รับงานธุรการ, หรือผู้รับงานภาคสนาม..."
-            className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900"
+            className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900"
           />
+          {(searchTerm.trim() || statusFilter !== 'ALL') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchTerm('');
+                setStatusFilter('ALL');
+              }}
+              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold transition cursor-pointer whitespace-nowrap"
+            >
+              ล้างตัวกรอง (ดูทั้งหมด)
+            </button>
+          )}
         </div>
 
         <div className="space-y-4">
