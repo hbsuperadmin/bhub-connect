@@ -14,6 +14,7 @@ const TIME_SLOTS = [
 ];
 
 const DASHBOARD_ROLES = new Set(['superadmin', 'admin', 'bhubadmin', 'bhub']);
+const CONTRACT_ROLES = new Set(['bhub_contract', 'contract_admin', 'admin_staff', 'staff']);
 
 interface Appointment {
   id: string;
@@ -702,10 +703,17 @@ export default function AgentDashboardPage() {
     return `${parts[2]}/${parts[1]}/${parts[0]}`;
   }
 
-  const canAccessDashboard = useMemo(() => {
-    const normalizedRole = String(currentUser?.role || '').trim().toLowerCase();
-    return DASHBOARD_ROLES.has(normalizedRole);
+  const normalizedUserRole = useMemo(() => {
+    return String(currentUser?.role || '').trim().toLowerCase();
   }, [currentUser]);
+
+  const isContractUser = useMemo(() => {
+    return CONTRACT_ROLES.has(normalizedUserRole);
+  }, [normalizedUserRole]);
+
+  const canAccessDashboard = useMemo(() => {
+    return DASHBOARD_ROLES.has(normalizedUserRole);
+  }, [normalizedUserRole]);
 
   const myCandidateNames = useMemo(() => {
     if (!currentUser) return [];
@@ -899,6 +907,14 @@ export default function AgentDashboardPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {isContractUser && (
+              <Link
+                href="/queue"
+                className="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold transition"
+              >
+                ← กลับคิวงานธุรการ
+              </Link>
+            )}
             {canAccessDashboard && (
               <Link
                 href="/"
@@ -1520,7 +1536,7 @@ export default function AgentDashboardPage() {
                         key={item.id}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
                       >
-                        • {officer} ({slotText}) • โซน: {zoneText}
+- {officer} ({slotText}) • โซน: {zoneText}
                       </span>
                     );
                   })}
