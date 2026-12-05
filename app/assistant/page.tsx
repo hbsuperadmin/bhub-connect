@@ -128,6 +128,7 @@ interface SalesInvoiceRow {
 
 const PORTFOLIO_STATUS_OPTIONS = [
   'เช่าปกติ',
+  'เจ้าของอยู่เอง',
   'ครบกำหนดแล้วย้ายออก',
   'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)',
   'หลุดจากสต็อก',
@@ -206,6 +207,8 @@ function getStatusBadgeStyle(status: string): string {
   switch (status) {
     case 'เช่าปกติ':
       return 'bg-emerald-100/90 text-emerald-800 border-emerald-300';
+    case 'เจ้าของอยู่เอง':
+      return 'bg-indigo-100 text-indigo-900 border-indigo-300';
     case 'ครบกำหนดแล้วย้ายออก':
       return 'bg-slate-200/80 text-slate-800 border-slate-300';
     case 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)':
@@ -221,6 +224,8 @@ function getStatusSelectStyle(status: string): string {
   switch (status) {
     case 'เช่าปกติ':
       return 'bg-emerald-50 text-emerald-900 border-emerald-300 font-bold';
+    case 'เจ้าของอยู่เอง':
+      return 'bg-indigo-50 text-indigo-950 border-indigo-300 font-bold';
     case 'ครบกำหนดแล้วย้ายออก':
       return 'bg-slate-100 text-slate-800 border-slate-300 font-bold';
     case 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)':
@@ -288,7 +293,6 @@ export default function BHubAssistantPage() {
   const [showAddLeaseForm, setShowAddLeaseForm] = useState(false);
   const [showAddCareForm, setShowAddCareForm] = useState(false);
 
-  // ช่องค้นหาและเลือกชื่อโครงการมาตรฐานจากฝั่ง Booking
   const [projectNameInput, setProjectNameInput] = useState('');
   const [selectedMasterProject, setSelectedMasterProject] = useState<ProjectOption | null>(null);
   const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
@@ -483,7 +487,6 @@ export default function BHubAssistantPage() {
     }
   }
 
-  // แสดงรายการโครงการทั้งหมดจากตาราง projects ทันทีเมื่อคลิก และกรองเฉพาะเมื่อผู้ใช้เริ่มพิมพ์ค้นหาใหม่
   const filteredMasterProjects = useMemo(() => {
     if (!hasTypedProjectFilter || !projectNameInput.trim()) {
       return masterProjects;
@@ -738,7 +741,6 @@ export default function BHubAssistantPage() {
     );
   }, [filteredUnits, units, selectedUnitId]);
 
-  // ดึงข้อมูลจากฝั่ง Booking (appointments) ที่ตรงกับเลขห้องนี้มาแสดงให้กดเทียบ/ซิงก์ได้ทันที
   const matchingBookingsForRoom = useMemo(() => {
     if (!activeUnit) return [];
     const targetRoom = (roomNoInput || activeUnit.room_no || '').trim().toLowerCase();
@@ -1013,6 +1015,7 @@ export default function BHubAssistantPage() {
   const summaryCounts = useMemo(() => {
     const counts: Record<string, number> = {
       'เช่าปกติ': 0,
+      'เจ้าของอยู่เอง': 0,
       'ครบกำหนดแล้วย้ายออก': 0,
       'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)': 0,
       'หลุดจากสต็อก': 0,
@@ -1837,7 +1840,6 @@ export default function BHubAssistantPage() {
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* คอลัมน์ซ้าย: ค้นหาและเลือกห้อง */}
           <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
             <div className="p-3.5 border-b border-slate-100 bg-slate-50/70 space-y-2.5">
               <input
@@ -1992,7 +1994,6 @@ export default function BHubAssistantPage() {
             )}
           </div>
 
-          {/* คอลัมน์ขวา: รายละเอียดห้อง & กล่องบันทึกด้านขวามือ */}
           <div className="lg:col-span-8 space-y-5">
             {!activeUnit ? (
               <div className="bg-white rounded-2xl border border-slate-200/80 p-16 text-center text-sm text-slate-400">
@@ -2210,7 +2211,6 @@ export default function BHubAssistantPage() {
                   </div>
                 </div>
 
-                {/* แท็บ 1: แก้ไขข้อมูลห้องแบบ Manual ด้วยฐานรายชื่อโครงการมาตรฐานชุดเดียวกับหน้า Booking */}
                 {activeTab === 'OVERVIEW' && (
                   <form
                     onSubmit={handleSaveUnitSnapshot}
@@ -2228,7 +2228,6 @@ export default function BHubAssistantPage() {
                         )}
                       </div>
 
-                      {/* กล่องเทียบข้อมูลจากฝั่ง Booking สำหรับเลขห้องนี้โดยเฉพาะ */}
                       {matchingBookingsForRoom.length > 0 && (
                         <div className="p-3 rounded-xl bg-emerald-50/80 border border-emerald-200 space-y-1.5">
                           <div className="font-bold text-emerald-950">
@@ -2245,7 +2244,8 @@ export default function BHubAssistantPage() {
                                     {bk.project_name}
                                   </span>
                                   <span className="text-[11px] text-slate-500 ml-2">
-                                    ({bk.case_type || '-'} • {bk.date || '-'} • AG: {bk.agent_name || '-'})
+                                    ({bk.case_type || '-'} • {bk.date || '-'} • AG:{' '}
+                                    {bk.agent_name || '-'})
                                   </span>
                                 </div>
                                 <button
@@ -2261,7 +2261,6 @@ export default function BHubAssistantPage() {
                         </div>
                       )}
 
-                      {/* ช่องพิมพ์ค้นหาชื่อโครงการ (ไทย หรือ อังกฤษ) แบบเดียวกับ app/booking/page.tsx */}
                       <div ref={projectDropdownRef} className="relative">
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                           <label className="block font-bold text-slate-700">
@@ -2571,7 +2570,7 @@ export default function BHubAssistantPage() {
                         type="text"
                         value={editReasonInput}
                         onChange={(e) => setEditReasonInput(e.target.value)}
-                        placeholder="เช่น ปรับชื่อโครงการให้ตรงกับรายชื่อโครงการมาตรฐานของหน้า Booking..."
+                        placeholder="เช่น ปรับสถานะเป็น เจ้าของอยู่เอง หรือแก้ชื่อโครงการให้ตรงกับหน้า Booking..."
                         className="w-full px-3.5 py-2.5 rounded-xl border border-amber-300 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-amber-600"
                       />
                     </div>
