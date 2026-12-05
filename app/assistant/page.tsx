@@ -10,6 +10,15 @@ interface ProjectOption {
   project_name_th?: string | null;
 }
 
+interface BookingReferenceRow {
+  id: string;
+  project_name: string;
+  room_no: string;
+  date?: string | null;
+  case_type?: string | null;
+  agent_name?: string | null;
+}
+
 interface BHubUnit {
   id: string;
   bhub_code: string;
@@ -149,6 +158,13 @@ const CARE_CATEGORY_OPTIONS = [
   'ออก TM30',
 ] as const;
 
+// ฟังก์ชันลบช่องว่างและสัญลักษณ์เพื่อให้พิมพ์ "ริชพาร์ค" เจอ "ริช พาร์ค แอท บางซ่อน สเตชั่น"
+function compactSearchText(text?: string | null): string {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[\s@/\-_.()]+/g, '');
+}
+
 function calculateDaysUntil(isoDateStr?: string | null, referenceIsoDate?: string): number | null {
   if (!isoDateStr || !referenceIsoDate) return null;
   const cleanDate = isoDateStr.slice(0, 10);
@@ -246,6 +262,7 @@ export default function BHubAssistantPage() {
 
   const [units, setUnits] = useState<BHubUnit[]>([]);
   const [masterProjects, setMasterProjects] = useState<ProjectOption[]>([]);
+  const [bookingRows, setBookingRows] = useState<BookingReferenceRow[]>([]);
   const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
   const [resignedNamesSet, setResignedNamesSet] = useState<Set<string>>(new Set());
   const [leaseHistory, setLeaseHistory] = useState<LeaseHistoryRow[]>([]);
@@ -271,10 +288,11 @@ export default function BHubAssistantPage() {
   const [showAddLeaseForm, setShowAddLeaseForm] = useState(false);
   const [showAddCareForm, setShowAddCareForm] = useState(false);
 
-  // ช่องค้นหาและเลือกชื่อโครงการมาตรฐาน 2 ภาษา (เหมือนหน้าลงคิว booking)
+  // ช่องค้นหาและเลือกชื่อโครงการมาตรฐานจากฝั่ง Booking
   const [projectNameInput, setProjectNameInput] = useState('');
   const [selectedMasterProject, setSelectedMasterProject] = useState<ProjectOption | null>(null);
   const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
+  const [hasTypedProjectFilter, setHasTypedProjectFilter] = useState(false);
 
   const [roomNoInput, setRoomNoInput] = useState('');
   const [floorNoInput, setFloorNoInput] = useState('');
@@ -380,6 +398,7 @@ export default function BHubAssistantPage() {
       const [
         { data: unitRows, error: unitErr },
         { data: projectsData },
+        { data: apptsData },
         { data: leaseRows },
         { data: careRows },
         { data: editRows },
@@ -392,6 +411,10 @@ export default function BHubAssistantPage() {
           .select('id, project_name_en, project_name_th')
           .eq('is_active', true)
           .order('project_name_en', { ascending: true }),
+        supabase
+          .from('appointments')
+          .select('id, project_name, room_no, date, case_type, agent_name')
+          .order('date', { ascending: false }),
         supabase
           .from('bhub_lease_history')
           .select('*')
@@ -415,6 +438,10 @@ export default function BHubAssistantPage() {
 
       if (projectsData) {
         setMasterProjects(projectsData as ProjectOption[]);
+      }
+
+      if (apptsData) {
+        setBookingRows(apptsData as BookingReferenceRow[]);
       }
 
       const empList = (empRows || []) as EmployeeRecord[];
@@ -456,20 +483,28 @@ export default function BHubAssistantPage() {
     }
   }
 
-  // กรองรายชื่อโครงการมาตรฐาน 2 ภาษา (ไทย หรือ อังกฤษ) สำหรับ Dropdown ค้นหาในฟอร์มแก้ไข
+  // แสดงรายการโครงการทั้งหมดจากตาราง projects ทันทีเมื่อคลิก และกรองเฉพาะเมื่อผู้ใช้เริ่มพิมพ์ค้นหาใหม่
   const filteredMasterProjects = useMemo(() => {
-    const q = projectNameInput.trim().toLowerCase();
-    if (!q) return masterProjects.slice(0, 60);
-    return masterProjects
-      .filter(
-        (p) =>
-          p.project_name_en.toLowerCase().includes(q) ||
-          (p.project_name_th && p.project_name_th.toLowerCase().includes(q))
-      )
-      .slice(0, 60);
-  }, [masterProjects, projectNameInput]);
+    if (!hasTypedProjectFilter || !projectNameInput.trim()) {
+      return masterProjects;
+    }
+    const qRaw = projectNameInput.trim().toLowerCase();
+    const qCompact = compactSearchText(projectNameInput);
 
-  // รวมรายการโครงการสำหรับตัวกรองค้นหาฝั่งซ้าย (ดึงจากตาราง projects มาตรฐาน + โครงการที่มีในห้อง)
+    return masterProjects.filter((p) => {
+      const enRaw = p.project_name_en.toLowerCase();
+      const thRaw = (p.project_name_th || '').toLowerCase();
+      const enCompact = compactSearchText(p.project_name_en);
+      const thCompact = compactSearchText(p.project_name_th);
+
+      return (
+        enRaw.includes(qRaw) ||
+        thRaw.includes(qRaw) ||
+        (qCompact.length >= 2 && (enCompact.includes(qCompact) || thCompact.includes(qCompact)))
+      );
+    });
+  }, [masterProjects, projectNameInput, hasTypedProjectFilter]);
+
   const filterProjectOptions = useMemo(() => {
     const map = new Map<string, { key: string; label: string; en: string; th: string }>();
 
@@ -528,7 +563,6 @@ export default function BHubAssistantPage() {
     const uProj = (unitProjectName || '').trim().toLowerCase();
     if (uProj.includes(query)) return true;
 
-    // หาโครงการในตาราง projects ที่ตรงกับห้องนี้ แล้วเช็กว่าคำค้นหาตรงกับชื่อไทยหรืออังกฤษของโครงการนั้นหรือไม่
     const matchedMaster = masterProjects.find(
       (p) =>
         p.project_name_en.trim().toLowerCase() === uProj ||
@@ -704,10 +738,22 @@ export default function BHubAssistantPage() {
     );
   }, [filteredUnits, units, selectedUnitId]);
 
+  // ดึงข้อมูลจากฝั่ง Booking (appointments) ที่ตรงกับเลขห้องนี้มาแสดงให้กดเทียบ/ซิงก์ได้ทันที
+  const matchingBookingsForRoom = useMemo(() => {
+    if (!activeUnit) return [];
+    const targetRoom = (roomNoInput || activeUnit.room_no || '').trim().toLowerCase();
+    if (!targetRoom) return [];
+
+    return bookingRows.filter(
+      (b) => (b.room_no || '').trim().toLowerCase() === targetRoom
+    );
+  }, [activeUnit, roomNoInput, bookingRows]);
+
   useEffect(() => {
     if (!activeUnit) return;
     const rawProj = activeUnit.project_name || '';
     setProjectNameInput(rawProj);
+    setHasTypedProjectFilter(false);
 
     const exactMaster = masterProjects.find(
       (p) =>
@@ -766,12 +812,32 @@ export default function BHubAssistantPage() {
   function handleSelectMasterProject(proj: ProjectOption) {
     setSelectedMasterProject(proj);
     setProjectNameInput(proj.project_name_en);
+    setHasTypedProjectFilter(false);
     setProjectDropdownOpen(false);
+  }
+
+  function handleApplyProjectNameFromBooking(bookingProjName: string) {
+    const clean = bookingProjName.trim();
+    setProjectNameInput(clean);
+    setHasTypedProjectFilter(false);
+    setProjectDropdownOpen(false);
+
+    const exact = masterProjects.find(
+      (p) =>
+        p.project_name_en.trim().toLowerCase() === clean.toLowerCase() ||
+        (p.project_name_th && p.project_name_th.trim().toLowerCase() === clean.toLowerCase())
+    );
+    setSelectedMasterProject(exact || null);
+    if (!editReasonInput.trim()) {
+      setEditReasonInput(`ปรับชื่อโครงการให้ตรงกับข้อมูลลงคิวฝั่ง Booking (${clean})`);
+    }
   }
 
   function handleProjectInputChange(value: string) {
     setProjectNameInput(value);
+    setHasTypedProjectFilter(true);
     setProjectDropdownOpen(true);
+
     const clean = value.trim().toLowerCase();
     const exact = masterProjects.find(
       (p) =>
@@ -779,6 +845,13 @@ export default function BHubAssistantPage() {
         (p.project_name_th && p.project_name_th.trim().toLowerCase() === clean)
     );
     setSelectedMasterProject(exact || null);
+  }
+
+  function handleClearProjectSearch() {
+    setProjectNameInput('');
+    setSelectedMasterProject(null);
+    setHasTypedProjectFilter(false);
+    setProjectDropdownOpen(true);
   }
 
   const handoverRecommendation = useMemo(() => {
@@ -2146,7 +2219,7 @@ export default function BHubAssistantPage() {
                     <div className="p-4 rounded-xl bg-sky-50/40 border border-sky-200/80 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-bold text-slate-800">
-                          ข้อมูลโครงสร้างห้อง (ใช้รายชื่อโครงการชุดเดียวกับหน้าลงคิวทำสัญญา)
+                          ข้อมูลโครงสร้างห้อง (ดึงรายชื่อโครงการมาตรฐานชุดเดียวกับหน้า Booking)
                         </span>
                         {activeUnit.project_name_raw && (
                           <span className="text-[11px] text-slate-400">
@@ -2155,21 +2228,66 @@ export default function BHubAssistantPage() {
                         )}
                       </div>
 
+                      {/* กล่องเทียบข้อมูลจากฝั่ง Booking สำหรับเลขห้องนี้โดยเฉพาะ */}
+                      {matchingBookingsForRoom.length > 0 && (
+                        <div className="p-3 rounded-xl bg-emerald-50/80 border border-emerald-200 space-y-1.5">
+                          <div className="font-bold text-emerald-950">
+                            📌 พบประวัติลงคิวฝั่ง Booking ของห้อง {roomNoInput || activeUnit.room_no}:
+                          </div>
+                          <div className="space-y-1.5">
+                            {matchingBookingsForRoom.slice(0, 3).map((bk) => (
+                              <div
+                                key={bk.id}
+                                className="flex flex-wrap items-center justify-between gap-2 bg-white px-3 py-2 rounded-lg border border-emerald-200"
+                              >
+                                <div>
+                                  <span className="font-bold text-[#0B2545]">
+                                    {bk.project_name}
+                                  </span>
+                                  <span className="text-[11px] text-slate-500 ml-2">
+                                    ({bk.case_type || '-'} • {bk.date || '-'} • AG: {bk.agent_name || '-'})
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleApplyProjectNameFromBooking(bk.project_name)}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  ใช้ชื่อนี้จาก Booking
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       {/* ช่องพิมพ์ค้นหาชื่อโครงการ (ไทย หรือ อังกฤษ) แบบเดียวกับ app/booking/page.tsx */}
                       <div ref={projectDropdownRef} className="relative">
-                        <div className="flex items-center justify-between mb-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                           <label className="block font-bold text-slate-700">
                             ชื่อโครงการ <span className="text-rose-600">*</span>
                           </label>
-                          {selectedMasterProject ? (
-                            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              ✓ ชื่อโครงการมาตรฐาน ({masterProjects.length} โครงการ)
-                            </span>
-                          ) : projectNameInput.trim() ? (
-                            <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                              ชื่อโครงการนอกลิสต์ — พิมพ์เพื่อเลือกชื่อมาตรฐานจากรายการ
-                            </span>
-                          ) : null}
+                          <div className="flex items-center gap-2">
+                            {selectedMasterProject ? (
+                              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                ✓ ชื่อโครงการมาตรฐาน ({masterProjects.length} โครงการ)
+                              </span>
+                            ) : projectNameInput.trim() ? (
+                              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                ชื่อโครงการนอกลิสต์ — คลิกช่องหรือกดล้างเพื่อเลือกชื่อจากหน้า Booking
+                              </span>
+                            ) : null}
+
+                            {projectNameInput && (
+                              <button
+                                type="button"
+                                onClick={handleClearProjectSearch}
+                                className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                              >
+                                ✕ ล้างชื่อเดิม
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         <input
@@ -2177,8 +2295,9 @@ export default function BHubAssistantPage() {
                           required
                           value={projectNameInput}
                           onFocus={() => setProjectDropdownOpen(true)}
+                          onClick={() => setProjectDropdownOpen(true)}
                           onChange={(e) => handleProjectInputChange(e.target.value)}
-                          placeholder="พิมพ์ค้นหาชื่อโครงการ (ไทย หรือ อังกฤษ)..."
+                          placeholder="คลิกเพื่อดูรายการ หรือพิมพ์ค้นหาชื่อโครงการ (ไทย หรือ อังกฤษ)..."
                           autoComplete="off"
                           className="w-full px-3.5 py-2.5 rounded-xl border border-sky-300 bg-white text-sm text-slate-900 font-bold placeholder:text-slate-400 placeholder:font-normal focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25"
                         />
@@ -2192,32 +2311,59 @@ export default function BHubAssistantPage() {
                           </div>
                         )}
 
-                        {projectDropdownOpen && filteredMasterProjects.length > 0 && (
-                          <div className="absolute z-30 mt-1.5 w-full max-h-64 overflow-y-auto rounded-xl bg-white border border-slate-300 shadow-lg divide-y divide-slate-100">
-                            {filteredMasterProjects.map((proj) => {
-                              const isCurrent = selectedMasterProject?.id === proj.id;
-                              return (
+                        {projectDropdownOpen && (
+                          <div className="absolute z-30 mt-1.5 w-full max-h-72 overflow-y-auto rounded-xl bg-white border border-slate-300 shadow-lg divide-y divide-slate-100">
+                            <div className="px-3.5 py-2 bg-slate-50 text-[11px] font-semibold text-slate-500 flex items-center justify-between sticky top-0">
+                              <span>
+                                รายชื่อโครงการมาตรฐานจากหน้า Booking ({filteredMasterProjects.length}{' '}
+                                จาก {masterProjects.length} โครงการ)
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setProjectDropdownOpen(false)}
+                                className="text-slate-600 hover:text-slate-900 cursor-pointer"
+                              >
+                                ปิด ✕
+                              </button>
+                            </div>
+
+                            {filteredMasterProjects.length === 0 ? (
+                              <div className="px-4 py-4 text-xs text-slate-500 flex items-center justify-between">
+                                <span>ไม่พบชื่อโครงการที่ตรงกับคำค้น &quot;{projectNameInput}&quot;</span>
                                 <button
-                                  key={proj.id}
                                   type="button"
-                                  onClick={() => handleSelectMasterProject(proj)}
-                                  className={`w-full text-left px-4 py-2.5 transition cursor-pointer ${
-                                    isCurrent
-                                      ? 'bg-sky-50 text-[#0B2545]'
-                                      : 'hover:bg-slate-50 text-slate-900'
-                                  }`}
+                                  onClick={handleClearProjectSearch}
+                                  className="px-2.5 py-1 rounded-lg bg-sky-100 text-[#0B2545] font-bold cursor-pointer"
                                 >
-                                  <div className="text-xs font-bold text-[#0B2545]">
-                                    {proj.project_name_en}
-                                  </div>
-                                  {proj.project_name_th && (
-                                    <div className="text-[11px] text-slate-600 mt-0.5">
-                                      {proj.project_name_th}
-                                    </div>
-                                  )}
+                                  แสดงทั้งหมด
                                 </button>
-                              );
-                            })}
+                              </div>
+                            ) : (
+                              filteredMasterProjects.map((proj) => {
+                                const isCurrent = selectedMasterProject?.id === proj.id;
+                                return (
+                                  <button
+                                    key={proj.id}
+                                    type="button"
+                                    onClick={() => handleSelectMasterProject(proj)}
+                                    className={`w-full text-left px-4 py-2.5 transition cursor-pointer ${
+                                      isCurrent
+                                        ? 'bg-sky-50 text-[#0B2545]'
+                                        : 'hover:bg-slate-50 text-slate-900'
+                                    }`}
+                                  >
+                                    <div className="text-xs font-bold text-[#0B2545]">
+                                      {proj.project_name_en}
+                                    </div>
+                                    {proj.project_name_th && (
+                                      <div className="text-[11px] text-slate-600 mt-0.5">
+                                        {proj.project_name_th}
+                                      </div>
+                                    )}
+                                  </button>
+                                );
+                              })
+                            )}
                           </div>
                         )}
                       </div>
@@ -2425,7 +2571,7 @@ export default function BHubAssistantPage() {
                         type="text"
                         value={editReasonInput}
                         onChange={(e) => setEditReasonInput(e.target.value)}
-                        placeholder="เช่น ปรับชื่อโครงการให้ตรงกับรายชื่อโครงการมาตรฐานของระบบ, อัปเดตเบอร์เจ้าของใหม่..."
+                        placeholder="เช่น ปรับชื่อโครงการให้ตรงกับรายชื่อโครงการมาตรฐานของหน้า Booking..."
                         className="w-full px-3.5 py-2.5 rounded-xl border border-amber-300 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-amber-600"
                       />
                     </div>
