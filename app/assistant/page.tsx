@@ -27,6 +27,23 @@ interface BHubUnit {
   pc_status: string;
   center_assignee?: string | null;
   tm30_ref?: string | null;
+  has_resident_group?: boolean | null;
+  resident_group_updated_at?: string | null;
+  resident_group_by?: string | null;
+  last_contact_note?: string | null;
+  last_contact_at?: string | null;
+  last_contact_by?: string | null;
+}
+
+interface UnitEditLogRow {
+  id: string;
+  unit_id?: string | null;
+  bhub_code: string;
+  room_no: string;
+  edited_by: string;
+  edit_reason: string;
+  changes_summary?: string | null;
+  edited_at: string;
 }
 
 interface EmployeeRecord {
@@ -150,6 +167,19 @@ function formatMoney(val?: number | null): string {
   return `${Number(val).toLocaleString('th-TH')} ฿`;
 }
 
+function formatThaiDateTime(isoStr?: string | null): string {
+  if (!isoStr) return '-';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return isoStr;
+  return d.toLocaleString('th-TH', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 function getStatusBadgeStyle(status: string): string {
   switch (status) {
     case 'เช่าปกติ':
@@ -189,7 +219,6 @@ function isInvoiceForUnit(inv: SalesInvoiceRow, unit: BHubUnit): boolean {
   const invProj = `${inv.project_normalized || ''} ${inv.project_raw || ''}`.toLowerCase();
   const unitProj = (unit.project_name || '').toLowerCase();
 
-  // ป้องกันการชนข้ามกันระหว่าง "พระราม 3" กับ "รัชวิภา"
   const unitIsRama3 = /พระราม\s*3|ริเวอร์ฟร้อนท์|riverfront/i.test(unitProj);
   const invIsRama3 = /พระราม\s*3|ริเวอร์ฟร้อนท์|riverfront/i.test(invProj);
   if (unitIsRama3 !== invIsRama3) return false;
@@ -212,24 +241,32 @@ export default function BHubAssistantPage() {
   const [resignedNamesSet, setResignedNamesSet] = useState<Set<string>>(new Set());
   const [leaseHistory, setLeaseHistory] = useState<LeaseHistoryRow[]>([]);
   const [careLogs, setCareLogs] = useState<UnitCareLogRow[]>([]);
+  const [editLogs, setEditLogs] = useState<UnitEditLogRow[]>([]);
   const [salesInvoices, setSalesInvoices] = useState<SalesInvoiceRow[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const [currentAccountLabel, setCurrentAccountLabel] = useState<string>('ผู้ใช้งานในระบบ');
 
   const [search, setSearch] = useState('');
   const [projectFilter, setProjectFilter] = useState<string>('ALL');
   const [employeeFilter, setEmployeeFilter] = useState<string>('ALL');
+  const [groupFilter, setGroupFilter] = useState<'ALL' | 'CREATED' | 'PENDING'>('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [monthFilter, setMonthFilter] = useState<string>('');
   const [monthField, setMonthField] = useState<'LEASE_END' | 'ENTRY_DATE'>('LEASE_END');
   const [selectedUnitId, setSelectedUnitId] = useState<string>('');
   const [todayStr, setTodayStr] = useState('');
 
-  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'LEASES' | 'CARE'>('OVERVIEW');
+  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'LEASES' | 'CARE' | 'EDITS'>('OVERVIEW');
   const [showAlertsDrawer, setShowAlertsDrawer] = useState(false);
   const [showAddLeaseForm, setShowAddLeaseForm] = useState(false);
   const [showAddCareForm, setShowAddCareForm] = useState(false);
 
+  // ฟิลด์แก้ไขข้อมูลห้องแบบ Manual
   const [projectNameInput, setProjectNameInput] = useState('');
+  const [roomNoInput, setRoomNoInput] = useState('');
+  const [floorNoInput, setFloorNoInput] = useState('');
+  const [agPcInput, setAgPcInput] = useState('');
   const [portfolioStatus, setPortfolioStatus] = useState<string>(PORTFOLIO_STATUS_OPTIONS[0]);
   const [ownerMode, setOwnerMode] = useState<string>(OWNER_MODE_OPTIONS[0]);
   const [currentOwnerName, setCurrentOwnerName] = useState('');
@@ -241,7 +278,17 @@ export default function BHubAssistantPage() {
   const [pcStatus, setPcStatus] = useState<string>(PC_STATUS_OPTIONS[0]);
   const [centerAssignee, setCenterAssignee] = useState('');
   const [tm30Ref, setTm30Ref] = useState('');
+
+  // ข้อ 1: เหตุผลในการแก้ไขข้อมูล (บังคับกรอกเมื่อแก้ไขข้อมูลสำคัญ)
+  const [editReasonInput, setEditReasonInput] = useState('');
   const [savingUnit, setSavingUnit] = useState(false);
+
+  // ข้อ 2: สถานะสร้างกลุ่มลูกบ้านด้านขวามือ
+  const [savingGroupFlag, setSavingGroupFlag] = useState(false);
+
+  // ข้อ 4: บันทึกการติดต่อล่าสุด + ระบบระบุบัญชีผู้ติดต่ออัตโนมัติ
+  const [lastContactNoteInput, setLastContactNoteInput] = useState('');
+  const [savingContactNote, setSavingContactNote] = useState(false);
 
   const [leaseType, setLeaseType] = useState<string>(LEASE_TYPE_OPTIONS[0]);
   const [contractDate, setContractDate] = useState('');
@@ -268,6 +315,7 @@ export default function BHubAssistantPage() {
 
   const [copied, setCopied] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     const now = new Date();
@@ -277,8 +325,32 @@ export default function BHubAssistantPage() {
     const todayIso = `${yyyy}-${mm}-${dd}`;
     setTodayStr(todayIso);
     setEventDate(todayIso);
+    detectCurrentAccount();
     loadAllTables();
   }, []);
+
+  async function detectCurrentAccount() {
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) return;
+      const email = user.email || '';
+      const { data: userRow } = await supabase
+        .from('bhub_users')
+        .select('full_name, role')
+        .eq('email', email)
+        .maybeSingle();
+
+      if (userRow?.full_name) {
+        setCurrentAccountLabel(`${userRow.full_name} (${email})`);
+      } else if (email) {
+        setCurrentAccountLabel(email);
+      }
+    } catch {
+      // ignore
+    }
+  }
 
   async function loadAllTables() {
     setLoading(true);
@@ -287,6 +359,7 @@ export default function BHubAssistantPage() {
         { data: unitRows, error: unitErr },
         { data: leaseRows },
         { data: careRows },
+        { data: editRows },
         { data: invRows },
         { data: empRows },
       ] = await Promise.all([
@@ -299,6 +372,10 @@ export default function BHubAssistantPage() {
           .from('bhub_unit_care_logs')
           .select('*')
           .order('event_date', { ascending: false }),
+        supabase
+          .from('bhub_unit_edit_logs')
+          .select('*')
+          .order('edited_at', { ascending: false }),
         supabase
           .from('bhub_sales_invoices')
           .select('*')
@@ -340,6 +417,7 @@ export default function BHubAssistantPage() {
       }
       if (leaseRows) setLeaseHistory(leaseRows as LeaseHistoryRow[]);
       if (careRows) setCareLogs(careRows as UnitCareLogRow[]);
+      if (editRows) setEditLogs(editRows as UnitEditLogRow[]);
       if (invRows) setSalesInvoices(invRows as SalesInvoiceRow[]);
     } finally {
       setLoading(false);
@@ -432,6 +510,9 @@ export default function BHubAssistantPage() {
     return units.filter((u) => {
       if (statusFilter !== 'ALL' && u.portfolio_status !== statusFilter) return false;
 
+      if (groupFilter === 'CREATED' && !u.has_resident_group) return false;
+      if (groupFilter === 'PENDING' && u.has_resident_group) return false;
+
       if (projectFilter !== 'ALL') {
         const uProj = (u.project_name || '').trim().toLowerCase();
         if (uProj !== projectFilter.trim().toLowerCase()) return false;
@@ -471,11 +552,39 @@ export default function BHubAssistantPage() {
     search,
     projectFilter,
     employeeFilter,
+    groupFilter,
     statusFilter,
     monthFilter,
     monthField,
     employeeNameGroups,
   ]);
+
+  // ข้อ 3: รายงานสรุปผลการค้นหาแบบดูง่าย (จำนวนห้องทั้งหมด + แยกตามโครงการ + แยกตามพนักงาน + รายชื่อห้อง)
+  const searchReportSummary = useMemo(() => {
+    const projectMap = new Map<string, number>();
+    const employeeMap = new Map<string, number>();
+    let groupCreatedCount = 0;
+
+    filteredUnits.forEach((u) => {
+      const pName = (u.project_name || 'ไม่ระบุโครงการ').trim();
+      projectMap.set(pName, (projectMap.get(pName) || 0) + 1);
+
+      const empName = (u.ag_pc || 'ไม่ระบุ AG').trim();
+      employeeMap.set(empName, (employeeMap.get(empName) || 0) + 1);
+
+      if (u.has_resident_group) groupCreatedCount += 1;
+    });
+
+    const byProject = Array.from(projectMap.entries()).sort((a, b) => b[1] - a[1]);
+    const byEmployee = Array.from(employeeMap.entries()).sort((a, b) => b[1] - a[1]);
+
+    return {
+      totalRooms: filteredUnits.length,
+      groupCreatedCount,
+      byProject,
+      byEmployee,
+    };
+  }, [filteredUnits]);
 
   const activeUnit = useMemo(() => {
     return (
@@ -489,6 +598,9 @@ export default function BHubAssistantPage() {
   useEffect(() => {
     if (!activeUnit) return;
     setProjectNameInput(activeUnit.project_name || '');
+    setRoomNoInput(activeUnit.room_no || '');
+    setFloorNoInput(activeUnit.floor_no || '');
+    setAgPcInput(activeUnit.ag_pc || '');
     setPortfolioStatus(activeUnit.portfolio_status || PORTFOLIO_STATUS_OPTIONS[0]);
     setOwnerMode(activeUnit.owner_mode || OWNER_MODE_OPTIONS[0]);
     setCurrentOwnerName(activeUnit.current_owner_name || '');
@@ -501,6 +613,8 @@ export default function BHubAssistantPage() {
         : ''
     );
     setLatestLeaseEnd(activeUnit.latest_lease_end || '');
+    setEditReasonInput('');
+    setLastContactNoteInput('');
 
     const agKey = (activeUnit.ag_pc || '').trim().toLowerCase();
     const isResigned =
@@ -532,7 +646,7 @@ export default function BHubAssistantPage() {
   const handoverRecommendation = useMemo(() => {
     if (!activeUnit) return null;
 
-    const agKey = (activeUnit.ag_pc || '').trim().toLowerCase();
+    const agKey = (agPcInput || activeUnit.ag_pc || '').trim().toLowerCase();
     const isResigned =
       pcStatus === 'ลาออก (ส่งคลังกลาง)' || (agKey && resignedNamesSet.has(agKey));
 
@@ -558,8 +672,8 @@ export default function BHubAssistantPage() {
       'Center (ทีมดูแลกลาง)';
 
     const reasons: string[] = [];
-    if (activeUnit.ag_pc) {
-      reasons.push(`ผู้ดูแลเดิม (${activeUnit.ag_pc}) อยู่ในสถานะลาออก/พ้นหน้าที่`);
+    if (agPcInput || activeUnit.ag_pc) {
+      reasons.push(`ผู้ดูแลเดิม (${agPcInput || activeUnit.ag_pc}) อยู่ในสถานะลาออก/พ้นหน้าที่`);
     } else {
       reasons.push('ห้องยังไม่มีผู้ดูแลหลักในระบบ');
     }
@@ -572,48 +686,11 @@ export default function BHubAssistantPage() {
       reasons.push('ครบกำหนดย้ายออกแล้ว ต้องติดตามตรวจรับห้อง คืนเงินประกัน และหาผู้เช่ารอบใหม่');
     }
 
-    const daysLeft = calculateDaysUntil(latestLeaseEnd || activeUnit.latest_lease_end, todayStr);
-    if (daysLeft !== null && daysLeft >= 0 && daysLeft <= 60) {
-      reasons.push(`สัญญาจะครบกำหนดในอีก ${daysLeft} วัน`);
-    }
-
-    const notes: string[] = [];
-    if (
-      (currentTenantName || '').includes(',') ||
-      (currentTenantName || '').includes('และ') ||
-      ((currentTenantName || '').includes('คุณ') &&
-        (currentTenantName || '').split('คุณ').length > 2)
-    ) {
-      notes.push(
-        'ช่องผู้เช่าปัจจุบันมีหลายชื่อ — ควรแยกชื่อผู้เช่าหลักและผู้ร่วมเช่าให้ชัดเจนก่อนส่งต่อ'
-      );
-    }
-    if (!currentOwnerPhone) {
-      notes.push(
-        'ยังไม่พบเบอร์ติดต่อเจ้าของในแฟ้ม — ควรตรวจเบอร์เจ้าของจากสัญญาหรือใบแจ้งหนี้ก่อนโทร'
-      );
-    }
-    if (!tm30Ref || tm30Ref.includes('ยังไม่ได้')) {
-      notes.push('ข้อมูล TM30 / รหัสผ่านยังไม่ได้บันทึกหรือยังไม่สมบูรณ์');
-    }
-
     return {
       suggestedAssignee: topActiveAg,
       reasons,
-      notes,
     };
-  }, [
-    activeUnit,
-    pcStatus,
-    resignedNamesSet,
-    units,
-    portfolioStatus,
-    latestLeaseEnd,
-    todayStr,
-    currentTenantName,
-    currentOwnerPhone,
-    tm30Ref,
-  ]);
+  }, [activeUnit, agPcInput, pcStatus, resignedNamesSet, units, portfolioStatus]);
 
   function handlePcStatusChange(nextStatus: string) {
     setPcStatus(nextStatus);
@@ -715,6 +792,13 @@ export default function BHubAssistantPage() {
     return [...directCare, ...invoiceCareRows];
   }, [careLogs, salesInvoices, activeUnit, todayStr]);
 
+  const activeUnitEditLogs = useMemo(() => {
+    if (!activeUnit) return [];
+    return editLogs.filter(
+      (r) => r.unit_id === activeUnit.id || r.bhub_code === activeUnit.bhub_code
+    );
+  }, [editLogs, activeUnit]);
+
   const summaryCounts = useMemo(() => {
     const counts: Record<string, number> = {
       'เช่าปกติ': 0,
@@ -745,71 +829,232 @@ export default function BHubAssistantPage() {
     return { alert45List: list45, alert30List: list30 };
   }, [units, todayStr]);
 
-  const agSummaryText = useMemo(() => {
-    if (!activeUnit) return '';
-    const yearsStr = calculateYearsInSystem(activeUnit.system_entry_date, todayStr);
-    const daysLeft = calculateDaysUntil(activeUnit.latest_lease_end, todayStr);
-    const recentCare = activeUnitCareLogs
-      .slice(0, 3)
-      .map((c) => `- [${c.event_date}] ${c.category}: ${c.detail_summary || '-'}`)
-      .join('\n');
+  // ข้อ 2: บันทึกติ๊กถูก "สร้างกลุ่มลูกบ้านเรียบร้อยแล้ว" ด้านขวามือทันที
+  async function handleToggleResidentGroup(nextVal: boolean) {
+    if (!activeUnit) return;
+    setSavingGroupFlag(true);
+    setStatusMessage(null);
+    setErrorMessage(null);
 
-    return [
-      `[BHub Assistant • แฟ้มประวัติห้อง & ส่งกลับ AG เจ้าของเคส]`,
-      `โครงการ: ${projectNameInput.trim() || activeUnit.project_name} | ห้อง ${activeUnit.room_no}${
-        activeUnit.floor_no ? ` ชั้น ${activeUnit.floor_no}` : ''
-      }`,
-      `โซน: ${activeUnit.zone_location || '-'} | อยู่ในระบบ: ${yearsStr}`,
-      `สถานะ: ${portfolioStatus} | ค่าเช่าปัจจุบัน: ${formatMoney(Number(currentRent || 0))}`,
-      `เจ้าของ: ${currentOwnerName || '-'} (${currentOwnerPhone || '-'}) • ${ownerMode}`,
-      `ผู้เช่า: ${currentTenantName || '-'} (${currentTenantPhone || '-'})`,
-      `AG(PC): ${activeUnit.ag_pc || '-'} (${pcStatus})${
-        centerAssignee.trim() ? ` -> Center จัดสรร: ${centerAssignee.trim()}` : ''
-      }`,
-      latestLeaseEnd
-        ? `วันสิ้นสุดสัญญา: ${latestLeaseEnd}${daysLeft !== null ? ` (เหลืออีก ${daysLeft} วัน)` : ''}`
-        : '',
-      recentCare ? `ประวัติการดูแลล่าสุดโดย BHub:\n${recentCare}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-  }, [
-    activeUnit,
-    projectNameInput,
-    todayStr,
-    activeUnitCareLogs,
-    portfolioStatus,
-    currentRent,
-    currentOwnerName,
-    currentOwnerPhone,
-    ownerMode,
-    currentTenantName,
-    currentTenantPhone,
-    pcStatus,
-    centerAssignee,
-    latestLeaseEnd,
-  ]);
+    try {
+      const nowIso = new Date().toISOString();
+      const { data, error } = await supabase
+        .from('bhub_units')
+        .update({
+          has_resident_group: nextVal,
+          resident_group_updated_at: nowIso,
+          resident_group_by: currentAccountLabel,
+          updated_at: nowIso,
+        })
+        .eq('id', activeUnit.id)
+        .select('*')
+        .single();
 
+      if (error) throw error;
+      if (data) {
+        setUnits((prev) => prev.map((u) => (u.id === activeUnit.id ? (data as BHubUnit) : u)));
+      }
+
+      // บันทึกประวัติการติ๊กสถานะกลุ่มลูกบ้านลง Audit Log ด้วย
+      const { data: logData } = await supabase
+        .from('bhub_unit_edit_logs')
+        .insert([
+          {
+            unit_id: activeUnit.id,
+            bhub_code: activeUnit.bhub_code,
+            room_no: activeUnit.room_no,
+            edited_by: currentAccountLabel,
+            edit_reason: nextVal
+              ? 'ยืนยันสร้างกลุ่มลูกบ้านเรียบร้อยแล้ว'
+              : 'ยกเลิกเครื่องหมายสร้างกลุ่มลูกบ้าน',
+            changes_summary: `สถานะกลุ่มลูกบ้าน: ${nextVal ? 'สร้างกลุ่มแล้ว ✓' : 'ยังไม่สร้างกลุ่ม'}`,
+            edited_at: nowIso,
+          },
+        ])
+        .select('*')
+        .single();
+
+      if (logData) {
+        setEditLogs((prev) => [logData as UnitEditLogRow, ...prev]);
+      }
+
+      setStatusMessage(
+        nextVal
+          ? 'บันทึกสถานะ "สร้างกลุ่มลูกบ้านเรียบร้อยแล้ว" ✓'
+          : 'อัปเดตสถานะกลุ่มลูกบ้านเรียบร้อยแล้ว'
+      );
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'อัปเดตสถานะกลุ่มลูกบ้านไม่สำเร็จ');
+    } finally {
+      setSavingGroupFlag(false);
+    }
+  }
+
+  // ข้อ 4: บันทึกการติดต่อล่าสุด + ระบบระบุบัญชีผู้ติดต่ออัตโนมัติ
+  async function handleSaveLatestContact() {
+    if (!activeUnit) return;
+    if (!lastContactNoteInput.trim()) {
+      setErrorMessage('กรุณาระบุรายละเอียดการติดต่อก่อนกดบันทึกค่ะ');
+      return;
+    }
+
+    setSavingContactNote(true);
+    setStatusMessage(null);
+    setErrorMessage(null);
+
+    try {
+      const nowIso = new Date().toISOString();
+      const noteText = lastContactNoteInput.trim();
+
+      const { data, error } = await supabase
+        .from('bhub_units')
+        .update({
+          last_contact_note: noteText,
+          last_contact_at: nowIso,
+          last_contact_by: currentAccountLabel,
+          updated_at: nowIso,
+        })
+        .eq('id', activeUnit.id)
+        .select('*')
+        .single();
+
+      if (error) throw error;
+      if (data) {
+        setUnits((prev) => prev.map((u) => (u.id === activeUnit.id ? (data as BHubUnit) : u)));
+      }
+
+      // บันทึกลงประวัติการดูแลหน้างานด้วยเพื่อให้ไล่ดูย้อนหลังได้ทุกครั้งที่ติดต่อ
+      const { data: careData } = await supabase
+        .from('bhub_unit_care_logs')
+        .insert([
+          {
+            unit_id: activeUnit.id,
+            bhub_code: activeUnit.bhub_code,
+            room_no: activeUnit.room_no,
+            event_date: todayStr || nowIso.slice(0, 10),
+            category: 'บันทึกการติดต่อลูกค้า/เจ้าของ',
+            inspector_or_staff: currentAccountLabel,
+            ag_pc_snapshot: `${activeUnit.ag_pc || '-'} (${pcStatus})`,
+            detail_summary: `${noteText} [บันทึกโดยบัญชี: ${currentAccountLabel}]`,
+          },
+        ])
+        .select('*')
+        .single();
+
+      if (careData) {
+        setCareLogs((prev) => [careData as UnitCareLogRow, ...prev]);
+      }
+
+      setLastContactNoteInput('');
+      setStatusMessage(`บันทึกการติดต่อล่าสุดเรียบร้อย (โดยบัญชี ${currentAccountLabel})`);
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'บันทึกการติดต่อไม่สำเร็จ');
+    } finally {
+      setSavingContactNote(false);
+    }
+  }
+
+  // ข้อ 1: บันทึกการแก้ไขข้อมูลแฟ้มแบบ Manual พร้อมบังคับระบุเหตุผลและเก็บประวัติใครแก้เมื่อไหร่
   async function handleSaveUnitSnapshot(e: React.FormEvent) {
     e.preventDefault();
     if (!activeUnit) return;
-    setSavingUnit(true);
     setStatusMessage(null);
+    setErrorMessage(null);
 
+    const cleanProjectName = projectNameInput.trim() || activeUnit.project_name;
+    const cleanRoomNo = roomNoInput.trim() || activeUnit.room_no;
+    const cleanFloorNo = floorNoInput.trim() || null;
+    const cleanAgPc = agPcInput.trim() || null;
+    const rentNumber = currentRent.trim() === '' ? null : Number(currentRent);
+    const effectiveAssignee =
+      pcStatus === 'ลาออก (ส่งคลังกลาง)'
+        ? centerAssignee.trim() ||
+          handoverRecommendation?.suggestedAssignee ||
+          'Center (ทีมดูแลกลาง)'
+        : centerAssignee.trim() || null;
+
+    // ตรวจสอบจุดที่มีการเปลี่ยนแปลงจริง
+    const diffs: string[] = [];
+    if (cleanProjectName !== (activeUnit.project_name || '')) {
+      diffs.push(`โครงการ: "${activeUnit.project_name || '-'}" → "${cleanProjectName}"`);
+    }
+    if (cleanRoomNo !== (activeUnit.room_no || '')) {
+      diffs.push(`เลขห้อง: "${activeUnit.room_no || '-'}" → "${cleanRoomNo}"`);
+    }
+    if ((cleanFloorNo || '') !== (activeUnit.floor_no || '')) {
+      diffs.push(`ชั้น: "${activeUnit.floor_no || '-'}" → "${cleanFloorNo || '-'}"`);
+    }
+    if ((cleanAgPc || '') !== (activeUnit.ag_pc || '')) {
+      diffs.push(`AG(PC): "${activeUnit.ag_pc || '-'}" → "${cleanAgPc || '-'}"`);
+    }
+    if (portfolioStatus !== (activeUnit.portfolio_status || '')) {
+      diffs.push(`สถานะพอร์ท: "${activeUnit.portfolio_status || '-'}" → "${portfolioStatus}"`);
+    }
+    if ((currentOwnerName.trim() || '') !== (activeUnit.current_owner_name || '')) {
+      diffs.push(
+        `เจ้าของ: "${activeUnit.current_owner_name || '-'}" → "${currentOwnerName.trim() || '-'}"`
+      );
+    }
+    if ((currentOwnerPhone.trim() || '') !== (activeUnit.current_owner_phone || '')) {
+      diffs.push(
+        `เบอร์เจ้าของ: "${activeUnit.current_owner_phone || '-'}" → "${
+          currentOwnerPhone.trim() || '-'
+        }"`
+      );
+    }
+    if ((currentTenantName.trim() || '') !== (activeUnit.current_tenant_name || '')) {
+      diffs.push(
+        `ผู้เช่า: "${activeUnit.current_tenant_name || '-'}" → "${currentTenantName.trim() || '-'}"`
+      );
+    }
+    if ((currentTenantPhone.trim() || '') !== (activeUnit.current_tenant_phone || '')) {
+      diffs.push(
+        `เบอร์ผู้เช่า: "${activeUnit.current_tenant_phone || '-'}" → "${
+          currentTenantPhone.trim() || '-'
+        }"`
+      );
+    }
+    if ((rentNumber ?? null) !== (activeUnit.current_rent ?? null)) {
+      diffs.push(
+        `ค่าเช่า: "${formatMoney(activeUnit.current_rent)}" → "${formatMoney(rentNumber)}"`
+      );
+    }
+    if ((latestLeaseEnd || '') !== (activeUnit.latest_lease_end || '')) {
+      diffs.push(
+        `วันหมดสัญญา: "${activeUnit.latest_lease_end || '-'}" → "${latestLeaseEnd || '-'}"`
+      );
+    }
+    if (pcStatus !== (activeUnit.pc_status || '')) {
+      diffs.push(`สถานะ AG: "${activeUnit.pc_status || '-'}" → "${pcStatus}"`);
+    }
+    if ((effectiveAssignee || '') !== (activeUnit.center_assignee || '')) {
+      diffs.push(
+        `ผู้ดูแลรับช่วงต่อ: "${activeUnit.center_assignee || '-'}" → "${effectiveAssignee || '-'}"`
+      );
+    }
+    if ((tm30Ref.trim() || '') !== (activeUnit.tm30_ref || '')) {
+      diffs.push(`TM30/รหัส: "${activeUnit.tm30_ref || '-'}" → "${tm30Ref.trim() || '-'}"`);
+    }
+
+    if (diffs.length === 0 && !editReasonInput.trim()) {
+      setErrorMessage('ยังไม่มีข้อมูลส่วนใดถูกแก้ไขค่ะ');
+      return;
+    }
+
+    if (!editReasonInput.trim()) {
+      setErrorMessage('กรุณาระบุ "เหตุผลในการแก้ไขข้อมูล" ก่อนกดบันทึก เพื่อเก็บประวัติตรวจสอบย้อนหลังค่ะ');
+      return;
+    }
+
+    setSavingUnit(true);
     try {
-      const rentNumber = currentRent.trim() === '' ? null : Number(currentRent);
-      const effectiveAssignee =
-        pcStatus === 'ลาออก (ส่งคลังกลาง)'
-          ? centerAssignee.trim() ||
-            handoverRecommendation?.suggestedAssignee ||
-            'Center (ทีมดูแลกลาง)'
-          : centerAssignee.trim() || null;
-
-      const cleanProjectName = projectNameInput.trim() || activeUnit.project_name;
-
+      const nowIso = new Date().toISOString();
       const payload = {
         project_name: cleanProjectName,
         project_name_raw: activeUnit.project_name_raw || activeUnit.project_name,
+        room_no: cleanRoomNo,
+        floor_no: cleanFloorNo,
+        ag_pc: cleanAgPc,
         portfolio_status: portfolioStatus,
         owner_mode: ownerMode,
         current_owner_name: currentOwnerName.trim() || null,
@@ -821,7 +1066,7 @@ export default function BHubAssistantPage() {
         pc_status: pcStatus,
         center_assignee: effectiveAssignee,
         tm30_ref: tm30Ref.trim() || null,
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       };
 
       const { data, error } = await supabase
@@ -836,9 +1081,34 @@ export default function BHubAssistantPage() {
         setCenterAssignee(effectiveAssignee || '');
         setUnits((prev) => prev.map((u) => (u.id === activeUnit.id ? (data as BHubUnit) : u)));
       }
-      setStatusMessage('บันทึกการอัปเดตข้อมูลและชื่อโครงการเรียบร้อยแล้ว');
+
+      // บันทึกประวัติการแก้ไขลงตาราง bhub_unit_edit_logs
+      const { data: logData, error: logErr } = await supabase
+        .from('bhub_unit_edit_logs')
+        .insert([
+          {
+            unit_id: activeUnit.id,
+            bhub_code: activeUnit.bhub_code,
+            room_no: cleanRoomNo,
+            edited_by: currentAccountLabel,
+            edit_reason: editReasonInput.trim(),
+            changes_summary: diffs.length > 0 ? diffs.join(' | ') : 'ยืนยันตรวจสอบข้อมูลห้อง',
+            edited_at: nowIso,
+          },
+        ])
+        .select('*')
+        .single();
+
+      if (!logErr && logData) {
+        setEditLogs((prev) => [logData as UnitEditLogRow, ...prev]);
+      }
+
+      setEditReasonInput('');
+      setStatusMessage(
+        `บันทึกการแก้ไขและเก็บประวัติเรียบร้อยแล้ว (แก้ไขโดย: ${currentAccountLabel})`
+      );
     } catch (err: any) {
-      setStatusMessage(err?.message || 'อัปเดตข้อมูลห้องไม่สำเร็จ');
+      setErrorMessage(err?.message || 'อัปเดตข้อมูลห้องไม่สำเร็จ');
     } finally {
       setSavingUnit(false);
     }
@@ -849,6 +1119,7 @@ export default function BHubAssistantPage() {
     if (!activeUnit) return;
     setSavingLease(true);
     setStatusMessage(null);
+    setErrorMessage(null);
 
     try {
       const prevNum = prevRent.trim() === '' ? 0 : Number(prevRent);
@@ -911,7 +1182,7 @@ export default function BHubAssistantPage() {
       setShowAddLeaseForm(false);
       setStatusMessage('เพิ่มประวัติรอบสัญญาใหม่เรียบร้อยแล้ว');
     } catch (err: any) {
-      setStatusMessage(err?.message || 'บันทึกประวัติรอบสัญญาไม่สำเร็จ');
+      setErrorMessage(err?.message || 'บันทึกประวัติรอบสัญญาไม่สำเร็จ');
     } finally {
       setSavingLease(false);
     }
@@ -922,6 +1193,7 @@ export default function BHubAssistantPage() {
     if (!activeUnit) return;
     setSavingCare(true);
     setStatusMessage(null);
+    setErrorMessage(null);
 
     try {
       const { data, error } = await supabase
@@ -933,7 +1205,7 @@ export default function BHubAssistantPage() {
             room_no: activeUnit.room_no,
             event_date: eventDate || todayStr,
             category: careCategory,
-            inspector_or_staff: inspectorOrStaff.trim() || null,
+            inspector_or_staff: inspectorOrStaff.trim() || currentAccountLabel,
             ag_pc_snapshot: `${activeUnit.ag_pc || '-'} (${pcStatus})`,
             tm30_or_access_ref: careTm30Ref.trim() || null,
             handover_date: handoverDate || null,
@@ -955,11 +1227,64 @@ export default function BHubAssistantPage() {
       setShowAddCareForm(false);
       setStatusMessage('เพิ่มบันทึกการดูแลเรียบร้อยแล้ว');
     } catch (err: any) {
-      setStatusMessage(err?.message || 'บันทึกประวัติการดูแลไม่สำเร็จ');
+      setErrorMessage(err?.message || 'บันทึกประวัติการดูแลไม่สำเร็จ');
     } finally {
       setSavingCare(false);
     }
   }
+
+  const agSummaryText = useMemo(() => {
+    if (!activeUnit) return '';
+    const yearsStr = calculateYearsInSystem(activeUnit.system_entry_date, todayStr);
+    const daysLeft = calculateDaysUntil(activeUnit.latest_lease_end, todayStr);
+    const recentCare = activeUnitCareLogs
+      .slice(0, 3)
+      .map((c) => `- [${c.event_date}] ${c.category}: ${c.detail_summary || '-'}`)
+      .join('\n');
+
+    return [
+      `[BHub Assistant • แฟ้มประวัติห้อง & ส่งกลับ AG เจ้าของเคส]`,
+      `โครงการ: ${projectNameInput.trim() || activeUnit.project_name} | ห้อง ${
+        roomNoInput.trim() || activeUnit.room_no
+      }${floorNoInput.trim() ? ` ชั้น ${floorNoInput.trim()}` : ''}`,
+      `กลุ่มลูกบ้าน: ${activeUnit.has_resident_group ? 'สร้างกลุ่มเรียบร้อยแล้ว ✓' : 'ยังไม่สร้างกลุ่ม'}`,
+      `สถานะ: ${portfolioStatus} | ค่าเช่าปัจจุบัน: ${formatMoney(Number(currentRent || 0))}`,
+      `เจ้าของ: ${currentOwnerName || '-'} (${currentOwnerPhone || '-'}) • ${ownerMode}`,
+      `ผู้เช่า: ${currentTenantName || '-'} (${currentTenantPhone || '-'})`,
+      `AG(PC): ${agPcInput || activeUnit.ag_pc || '-'} (${pcStatus})${
+        centerAssignee.trim() ? ` -> Center จัดสรร: ${centerAssignee.trim()}` : ''
+      }`,
+      latestLeaseEnd
+        ? `วันสิ้นสุดสัญญา: ${latestLeaseEnd}${daysLeft !== null ? ` (เหลืออีก ${daysLeft} วัน)` : ''}`
+        : '',
+      activeUnit.last_contact_note
+        ? `ติดต่อล่าสุด (${formatThaiDateTime(activeUnit.last_contact_at)} โดย ${
+            activeUnit.last_contact_by || '-'
+          }): ${activeUnit.last_contact_note}`
+        : '',
+      recentCare ? `ประวัติการดูแลล่าสุดโดย BHub:\n${recentCare}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }, [
+    activeUnit,
+    projectNameInput,
+    roomNoInput,
+    floorNoInput,
+    agPcInput,
+    todayStr,
+    activeUnitCareLogs,
+    portfolioStatus,
+    currentRent,
+    currentOwnerName,
+    currentOwnerPhone,
+    ownerMode,
+    currentTenantName,
+    currentTenantPhone,
+    pcStatus,
+    centerAssignee,
+    latestLeaseEnd,
+  ]);
 
   function handleCopySummary() {
     if (!agSummaryText) return;
@@ -975,6 +1300,7 @@ export default function BHubAssistantPage() {
     Boolean(search.trim()) ||
     projectFilter !== 'ALL' ||
     employeeFilter !== 'ALL' ||
+    groupFilter !== 'ALL' ||
     Boolean(monthFilter);
 
   return (
@@ -988,12 +1314,12 @@ export default function BHubAssistantPage() {
                 แฟ้มประวัติห้อง (BHub Assistant)
               </h1>
               <p className="text-xs text-slate-500">
-                ฐานข้อมูลพอร์ทห้องเช่า • ประวัติสัญญา • บันทึกการดูแลหลังการเช่า
+                บัญชีที่ใช้งานอยู่: <strong className="text-slate-700">{currentAccountLabel}</strong>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <button
               type="button"
               onClick={() => setShowAlertsDrawer((prev) => !prev)}
@@ -1042,6 +1368,7 @@ export default function BHubAssistantPage() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-8 py-6 space-y-5">
+        {/* แถบตัวกรองสถานะพอร์ท */}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -1068,6 +1395,116 @@ export default function BHubAssistantPage() {
               {st} ({summaryCounts[st] ?? 0})
             </button>
           ))}
+        </div>
+
+        {/* ข้อ 3: รายงานสรุปผลการค้นหาที่ดูง่ายในหน้าแฟ้ม (จำนวนห้อง + รายชื่อห้องแยกตามพนักงาน/โครงการ) */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-bold text-[#0B2545] text-sm">
+                📋 สรุปผลการค้นหาปัจจุบัน: พบ {searchReportSummary.totalRooms} ห้อง
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
+                สร้างกลุ่มลูกบ้านแล้ว {searchReportSummary.groupCreatedCount} /{' '}
+                {searchReportSummary.totalRooms} ห้อง
+              </span>
+            </div>
+
+            {hasAnyFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setProjectFilter('ALL');
+                  setEmployeeFilter('ALL');
+                  setGroupFilter('ALL');
+                  setMonthFilter('');
+                }}
+                className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+              >
+                ล้างตัวกรองทั้งหมด ✕
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+            {/* สรุปแยกตามโครงการ */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 space-y-1.5">
+              <div className="font-bold text-slate-700">
+                🏢 แยกตามโครงการ ({searchReportSummary.byProject.length} โครงการ)
+              </div>
+              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                {searchReportSummary.byProject.map(([projName, count]) => (
+                  <button
+                    key={projName}
+                    type="button"
+                    onClick={() =>
+                      setProjectFilter(projectFilter === projName ? 'ALL' : projName)
+                    }
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer ${
+                      projectFilter === projName
+                        ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-sky-50'
+                    }`}
+                  >
+                    {projName} <strong>({count} ห้อง)</strong>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* สรุปแยกตามพนักงาน */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 space-y-1.5">
+              <div className="font-bold text-slate-700">
+                👤 แยกตามพนักงานดูแล ({searchReportSummary.byEmployee.length} คน)
+              </div>
+              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                {searchReportSummary.byEmployee.map(([empName, count]) => (
+                  <button
+                    key={empName}
+                    type="button"
+                    onClick={() =>
+                      setEmployeeFilter(employeeFilter === empName ? 'ALL' : empName)
+                    }
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer ${
+                      employeeFilter === empName
+                        ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-sky-50'
+                    }`}
+                  >
+                    {empName} <strong>({count} ห้อง)</strong>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* แสดงรายชื่อเลขห้องทั้งหมดในกลุ่มที่กรองอยู่ (เมื่อมีการกรองเฉพาะโครงการหรือพนักงาน) */}
+          {(projectFilter !== 'ALL' || employeeFilter !== 'ALL' || search.trim() !== '') &&
+            filteredUnits.length > 0 && (
+              <div className="pt-2 border-t border-slate-100">
+                <div className="text-[11px] font-semibold text-slate-500 mb-1.5">
+                  รายชื่อห้องที่พบ ({filteredUnits.length} ห้อง) — คลิกเลขห้องเพื่อเปิดแฟ้ม:
+                </div>
+                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                  {filteredUnits.map((u) => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => setSelectedUnitId(u.id)}
+                      className={`px-2 py-0.5 rounded-md border text-[11px] cursor-pointer transition ${
+                        activeUnit?.id === u.id
+                          ? 'bg-sky-600 text-white border-sky-600 font-bold'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {u.project_name} • ห้อง {u.room_no}
+                      {u.has_resident_group ? ' ✓' : ''}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
         </div>
 
         {showAlertsDrawer && (
@@ -1177,7 +1614,21 @@ export default function BHubAssistantPage() {
           </div>
         )}
 
+        {errorMessage && (
+          <div className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800 flex items-center justify-between">
+            <span>⚠️ {errorMessage}</span>
+            <button
+              type="button"
+              onClick={() => setErrorMessage(null)}
+              className="text-rose-600 hover:text-rose-900 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* คอลัมน์ซ้าย: ค้นหาและเลือกห้อง */}
           <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
             <div className="p-3.5 border-b border-slate-100 bg-slate-50/70 space-y-2.5">
               <input
@@ -1218,6 +1669,18 @@ export default function BHubAssistantPage() {
                     </option>
                   ))}
                 </select>
+
+                <select
+                  value={groupFilter}
+                  onChange={(e) =>
+                    setGroupFilter(e.target.value as 'ALL' | 'CREATED' | 'PENDING')
+                  }
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 font-medium focus:outline-none focus:border-[#2596BE]"
+                >
+                  <option value="ALL">💬 สถานะกลุ่มลูกบ้าน: ทั้งหมด</option>
+                  <option value="CREATED">✓ สร้างกลุ่มลูกบ้านเรียบร้อยแล้ว</option>
+                  <option value="PENDING">⏳ ยังไม่สร้างกลุ่มลูกบ้าน</option>
+                </select>
               </div>
 
               <div className="grid grid-cols-12 gap-2 text-xs">
@@ -1239,26 +1702,6 @@ export default function BHubAssistantPage() {
                 />
               </div>
 
-              {availableMonths.length > 0 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-[11px]">
-                  <span className="text-slate-400 shrink-0">เดือนในพอร์ท:</span>
-                  {availableMonths.slice(0, 6).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setMonthFilter(monthFilter === m ? '' : m)}
-                      className={`px-2 py-0.5 rounded-md border shrink-0 cursor-pointer transition ${
-                        monthFilter === m
-                          ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  ))}
-                </div>
-              )}
-
               <div className="flex items-center justify-between text-xs text-slate-500 px-1">
                 <span>พบทั้งหมด {filteredUnits.length} ห้อง</span>
                 {hasAnyFilter && (
@@ -1268,6 +1711,7 @@ export default function BHubAssistantPage() {
                       setSearch('');
                       setProjectFilter('ALL');
                       setEmployeeFilter('ALL');
+                      setGroupFilter('ALL');
                       setMonthFilter('');
                     }}
                     className="text-[#2596BE] hover:underline cursor-pointer"
@@ -1311,14 +1755,21 @@ export default function BHubAssistantPage() {
                         <span>ค่าเช่า {formatMoney(u.current_rent)}</span>
                         <span>PC: {u.ag_pc || '-'}</span>
                       </div>
-                      <div className="mt-1.5 flex items-center justify-between gap-2">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${getStatusBadgeStyle(
-                            u.portfolio_status
-                          )}`}
-                        >
-                          {u.portfolio_status}
-                        </span>
+                      <div className="mt-1.5 flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${getStatusBadgeStyle(
+                              u.portfolio_status
+                            )}`}
+                          >
+                            {u.portfolio_status}
+                          </span>
+                          {u.has_resident_group && (
+                            <span className="inline-block px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200">
+                              ✓ กลุ่มลูกบ้าน
+                            </span>
+                          )}
+                        </div>
                         {u.latest_lease_end && (
                           <span className="text-[11px] text-slate-400 shrink-0">
                             หมด {u.latest_lease_end}
@@ -1332,6 +1783,7 @@ export default function BHubAssistantPage() {
             )}
           </div>
 
+          {/* คอลัมน์ขวา: รายละเอียดห้อง & กล่องบันทึกด้านขวามือ */}
           <div className="lg:col-span-8 space-y-5">
             {!activeUnit ? (
               <div className="bg-white rounded-2xl border border-slate-200/80 p-16 text-center text-sm text-slate-400">
@@ -1340,7 +1792,7 @@ export default function BHubAssistantPage() {
             ) : (
               <>
                 <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                       <div className="text-xs font-medium text-slate-400">
                         {activeUnit.zone_location || 'กรุงเทพฯ และปริมณฑล'} • อยู่ในระบบ{' '}
@@ -1349,26 +1801,97 @@ export default function BHubAssistantPage() {
                       <h2 className="text-xl font-bold text-slate-900 mt-1">
                         {projectNameInput.trim() || activeUnit.project_name}{' '}
                         <span className="text-[#0B2545]">
-                          • ห้อง {activeUnit.room_no}
-                          {activeUnit.floor_no ? ` (ชั้น ${activeUnit.floor_no})` : ''}
+                          • ห้อง {roomNoInput.trim() || activeUnit.room_no}
+                          {floorNoInput.trim() ? ` (ชั้น ${floorNoInput.trim()})` : ''}
                         </span>
                       </h2>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`px-3 py-1 rounded-full text-xs font-semibold border ${getStatusBadgeStyle(
-                          portfolioStatus
-                        )}`}
+                    {/* ข้อ 2: ช่องด้านขวามือ ติ๊กถูกยืนยัน "สร้างกลุ่มลูกบ้านเรียบร้อยแล้ว" */}
+                    <div className="flex flex-col items-end gap-2">
+                      <label
+                        className={`flex items-center gap-2.5 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer transition select-none ${
+                          activeUnit.has_resident_group
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                            : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
                       >
-                        {portfolioStatus}
+                        <input
+                          type="checkbox"
+                          checked={Boolean(activeUnit.has_resident_group)}
+                          disabled={savingGroupFlag}
+                          onChange={(e) => handleToggleResidentGroup(e.target.checked)}
+                          className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                        />
+                        <span>สร้างกลุ่มลูกบ้านเรียบร้อยแล้ว</span>
+                      </label>
+
+                      {activeUnit.has_resident_group && activeUnit.resident_group_by && (
+                        <div className="text-[11px] text-emerald-700">
+                          ยืนยันโดย {activeUnit.resident_group_by} •{' '}
+                          {formatThaiDateTime(activeUnit.resident_group_updated_at)}
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-3 py-1 rounded-full text-xs font-semibold border ${getStatusBadgeStyle(
+                            portfolioStatus
+                          )}`}
+                        >
+                          {portfolioStatus}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleCopySummary}
+                          className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer"
+                        >
+                          {copied ? '✓ คัดลอกแล้ว' : 'คัดลอกสรุปส่ง AG'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* ข้อ 4: กล่องบันทึกการติดต่อล่าสุด + แสดงบัญชีผู้ติดต่ออัตโนมัติ */}
+                  <div className="p-4 rounded-xl bg-indigo-50/50 border border-indigo-200/80 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-indigo-950">
+                        📞 บันทึกการติดต่อล่าสุด (ระบบบันทึกชื่อบัญชีผู้ติดต่ออัตโนมัติ)
                       </span>
+                      {activeUnit.last_contact_by ? (
+                        <span className="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-900 font-semibold text-[11px]">
+                          ผู้ติดต่อล่าสุด: {activeUnit.last_contact_by} •{' '}
+                          {formatThaiDateTime(activeUnit.last_contact_at)}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">
+                          ยังไม่มีบันทึกการติดต่อในแฟ้มนี้
+                        </span>
+                      )}
+                    </div>
+
+                    {activeUnit.last_contact_note && (
+                      <div className="p-2.5 rounded-lg bg-white border border-indigo-100 text-slate-800">
+                        <span className="font-semibold text-indigo-900">ข้อความล่าสุด: </span>
+                        {activeUnit.last_contact_note}
+                      </div>
+                    )}
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={lastContactNoteInput}
+                        onChange={(e) => setLastContactNoteInput(e.target.value)}
+                        placeholder={`พิมพ์บันทึกการติดต่อใหม่ (ระบบจะบันทึกในนามบัญชี ${currentAccountLabel})...`}
+                        className="flex-1 px-3.5 py-2 rounded-xl border border-indigo-200 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
+                      />
                       <button
                         type="button"
-                        onClick={handleCopySummary}
-                        className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer"
+                        disabled={savingContactNote}
+                        onClick={handleSaveLatestContact}
+                        className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-semibold transition cursor-pointer shrink-0 disabled:opacity-50"
                       >
-                        {copied ? '✓ คัดลอกแล้ว' : 'คัดลอกสรุปส่ง AG'}
+                        {savingContactNote ? 'กำลังบันทึก...' : 'บันทึกการติดต่อ'}
                       </button>
                     </div>
                   </div>
@@ -1390,32 +1913,15 @@ export default function BHubAssistantPage() {
                           ใช้ชื่อที่แนะนำ
                         </button>
                       </div>
-
-                      <div className="text-rose-800 space-y-1">
-                        <div className="font-semibold">เหตุผลที่ต้องโยก:</div>
-                        <ul className="list-disc list-inside space-y-0.5 text-rose-900/90">
-                          {handoverRecommendation.reasons.map((r, idx) => (
-                            <li key={idx}>{r}</li>
-                          ))}
-                        </ul>
-                      </div>
-
-                      {handoverRecommendation.notes.length > 0 && (
-                        <div className="pt-1.5 border-t border-rose-200/80 text-amber-950 bg-amber-50/90 p-2.5 rounded-lg">
-                          <div className="font-bold text-amber-900 mb-1">
-                            จุดสังเกตก่อนส่งต่อ:
-                          </div>
-                          <ul className="list-disc list-inside space-y-0.5">
-                            {handoverRecommendation.notes.map((n, idx) => (
-                              <li key={idx}>{n}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
+                      <ul className="list-disc list-inside space-y-0.5 text-rose-900/90">
+                        {handoverRecommendation.reasons.map((r, idx) => (
+                          <li key={idx}>{r}</li>
+                        ))}
+                      </ul>
                     </div>
                   )}
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
                     <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
                       <div className="text-[11px] text-slate-400">ค่าเช่าปัจจุบัน</div>
                       <div className="text-sm font-bold text-slate-800 mt-0.5">
@@ -1431,18 +1937,19 @@ export default function BHubAssistantPage() {
                     <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
                       <div className="text-[11px] text-slate-400">AG(PC) ผู้ดูแล</div>
                       <div className="text-sm font-bold text-slate-800 mt-0.5 truncate">
-                        {activeUnit.ag_pc || '-'}
+                        {agPcInput || activeUnit.ag_pc || '-'}
                       </div>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
-                      <div className="text-[11px] text-slate-400">ประวัติสัญญา / ดูแล</div>
+                      <div className="text-[11px] text-slate-400">ประวัติสัญญา / แก้ไขแฟ้ม</div>
                       <div className="text-sm font-bold text-slate-800 mt-0.5">
-                        {activeUnitLeases.length} รอบ / {activeUnitCareLogs.length} ครั้ง
+                        {activeUnitLeases.length} รอบ / {activeUnitEditLogs.length} ครั้ง
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex border-b border-slate-200 pt-2 gap-6 text-xs font-semibold">
+                  {/* แถบเมนู 4 แท็บ */}
+                  <div className="flex flex-wrap border-b border-slate-200 pt-2 gap-6 text-xs font-semibold">
                     <button
                       type="button"
                       onClick={() => setActiveTab('OVERVIEW')}
@@ -1452,7 +1959,7 @@ export default function BHubAssistantPage() {
                           : 'border-transparent text-slate-400 hover:text-slate-700'
                       }`}
                     >
-                      1. ข้อมูลห้อง & ผู้ติดต่อ
+                      1. ข้อมูลห้อง & แก้ไขแฟ้ม
                     </button>
                     <button
                       type="button"
@@ -1476,48 +1983,103 @@ export default function BHubAssistantPage() {
                     >
                       3. ประวัติการดูแลหน้างาน ({activeUnitCareLogs.length})
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('EDITS')}
+                      className={`pb-3 border-b-2 transition cursor-pointer ${
+                        activeTab === 'EDITS'
+                          ? 'border-[#0B2545] text-[#0B2545]'
+                          : 'border-transparent text-slate-400 hover:text-slate-700'
+                      }`}
+                    >
+                      4. ประวัติการแก้ไขแฟ้ม ({activeUnitEditLogs.length})
+                    </button>
                   </div>
                 </div>
 
+                {/* แท็บ 1: แก้ไขข้อมูลห้องแบบ Manual + บันทึกเหตุผลการแก้ไข */}
                 {activeTab === 'OVERVIEW' && (
                   <form
                     onSubmit={handleSaveUnitSnapshot}
                     className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-5 text-xs"
                   >
-                    {/* ช่องแก้ไขชื่อโครงการโดยตรง (พิมพ์เองหรือเลือกชื่อมาตรฐานได้) */}
-                    <div className="p-4 rounded-xl bg-sky-50/40 border border-sky-200/80 space-y-2">
+                    <div className="p-4 rounded-xl bg-sky-50/40 border border-sky-200/80 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="font-bold text-slate-700">
-                          ชื่อโครงการ (แก้ไขหรือเลือกชื่อให้ถูกต้องได้ทันที)
-                        </label>
+                        <span className="font-bold text-slate-800">
+                          ข้อมูลโครงสร้างห้อง (แก้ไขชื่อโครงการ / เลขห้อง / ชั้น / AG ผู้ดูแล)
+                        </span>
                         {activeUnit.project_name_raw && (
                           <span className="text-[11px] text-slate-400">
-                            ชื่อต้นฉบับ: {activeUnit.project_name_raw}
+                            ชื่อโครงการต้นฉบับ: {activeUnit.project_name_raw}
                           </span>
                         )}
                       </div>
+
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                        <input
-                          type="text"
-                          value={projectNameInput}
-                          onChange={(e) => setProjectNameInput(e.target.value)}
-                          placeholder="ระบุชื่อโครงการที่ถูกต้อง"
-                          className="sm:col-span-7 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-800 font-semibold focus:outline-none focus:border-[#2596BE]"
-                        />
-                        <select
-                          value=""
-                          onChange={(e) => {
-                            if (e.target.value) setProjectNameInput(e.target.value);
-                          }}
-                          className="sm:col-span-5 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none focus:border-[#2596BE]"
-                        >
-                          <option value="">-- เลือกจากรายชื่อโครงการมาตรฐาน --</option>
-                          {availableProjects.map((proj) => (
-                            <option key={proj} value={proj}>
-                              {proj}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="sm:col-span-7">
+                          <label className="block font-semibold text-slate-600 mb-1">
+                            ชื่อโครงการ
+                          </label>
+                          <input
+                            type="text"
+                            value={projectNameInput}
+                            onChange={(e) => setProjectNameInput(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-800 font-semibold focus:outline-none focus:border-[#2596BE]"
+                          />
+                        </div>
+                        <div className="sm:col-span-5">
+                          <label className="block font-semibold text-slate-600 mb-1">
+                            เลือกชื่อโครงการมาตรฐาน
+                          </label>
+                          <select
+                            value=""
+                            onChange={(e) => {
+                              if (e.target.value) setProjectNameInput(e.target.value);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none focus:border-[#2596BE]"
+                          >
+                            <option value="">-- เลือกชื่อโครงการ --</option>
+                            {availableProjects.map((proj) => (
+                              <option key={proj} value={proj}>
+                                {proj}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">
+                            เลขที่ห้อง
+                          </label>
+                          <input
+                            type="text"
+                            value={roomNoInput}
+                            onChange={(e) => setRoomNoInput(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-800 font-semibold focus:outline-none focus:border-[#2596BE]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">ชั้น</label>
+                          <input
+                            type="text"
+                            value={floorNoInput}
+                            onChange={(e) => setFloorNoInput(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:border-[#2596BE]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">
+                            AG(PC) ผู้ดูแล
+                          </label>
+                          <input
+                            type="text"
+                            value={agPcInput}
+                            onChange={(e) => setAgPcInput(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-800 font-semibold focus:outline-none focus:border-[#2596BE]"
+                          />
+                        </div>
                       </div>
                     </div>
 
@@ -1680,18 +2242,34 @@ export default function BHubAssistantPage() {
                       />
                     </div>
 
-                    <div className="flex justify-end pt-2">
+                    {/* ข้อ 1: ช่องกรอกเหตุผลในการแก้ไขข้อมูล (บังคับระบุเพื่อเก็บประวัติตรวจสอบ) */}
+                    <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-300 space-y-2">
+                      <label className="block font-bold text-amber-950">
+                        ✍️ เหตุผลในการแก้ไขข้อมูลแฟ้ม (บังคับระบุก่อนบันทึก • ระบบจะบันทึกชื่อ{' '}
+                        {currentAccountLabel} และวันเวลาอัตโนมัติ)
+                      </label>
+                      <input
+                        type="text"
+                        value={editReasonInput}
+                        onChange={(e) => setEditReasonInput(e.target.value)}
+                        placeholder="เช่น แก้ชื่อโครงการให้ตรงกับโฉนด/เลขห้องจริง, อัปเดตเบอร์เจ้าของใหม่..."
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-amber-300 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-amber-600"
+                      />
+                    </div>
+
+                    <div className="flex justify-end pt-1">
                       <button
                         type="submit"
                         disabled={savingUnit}
                         className="px-5 py-2.5 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white font-semibold transition cursor-pointer disabled:opacity-50"
                       >
-                        {savingUnit ? 'กำลังบันทึก...' : 'บันทึกการเปลี่ยนแปลง'}
+                        {savingUnit ? 'กำลังบันทึก...' : 'บันทึกการแก้ไขและเก็บประวัติ'}
                       </button>
                     </div>
                   </form>
                 )}
 
+                {/* แท็บ 2: ประวัติรอบสัญญา */}
                 {activeTab === 'LEASES' && (
                   <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-5 text-xs">
                     <div className="flex items-center justify-between">
@@ -1878,13 +2456,6 @@ export default function BHubAssistantPage() {
                               </div>
                               <span className="font-semibold text-[#0B2545]">
                                 ค่าเช่า {formatMoney(lh.new_rent)}
-                                {lh.rent_diff_amount !== null &&
-                                lh.rent_diff_amount !== undefined &&
-                                Number(lh.rent_diff_amount) !== 0
-                                  ? ` (${Number(lh.rent_diff_amount) > 0 ? '+' : ''}${Number(
-                                      lh.rent_diff_amount
-                                    ).toLocaleString('th-TH')} ฿)`
-                                  : ''}
                               </span>
                             </div>
                             <div className="text-slate-600">
@@ -1905,15 +2476,16 @@ export default function BHubAssistantPage() {
                   </div>
                 )}
 
+                {/* แท็บ 3: ประวัติการดูแลหน้างาน */}
                 {activeTab === 'CARE' && (
                   <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-5 text-xs">
                     <div className="flex items-center justify-between">
                       <div>
                         <h3 className="text-sm font-bold text-slate-800">
-                          แฟ้มการดูแล ส่งมอบ ซ่อมแซม และเอกสาร
+                          แฟ้มการดูแล ส่งมอบ ซ่อมแซม และบันทึกการติดต่อ
                         </h3>
                         <p className="text-slate-400 mt-0.5">
-                          รวมบันทึกการดูแลและหมายเหตุค่าใช้จ่าย/การชำระเงิน/การยกเลิกจากใบแจ้งหนี้
+                          รวมบันทึกการดูแลหน้างาน การติดต่อลูกค้า และหมายเหตุจากใบแจ้งหนี้
                         </p>
                       </div>
                       <button
@@ -2081,10 +2653,56 @@ export default function BHubAssistantPage() {
                               <div className="text-slate-700">{cl.detail_summary}</div>
                             )}
                             <div className="text-[11px] text-slate-500">
-                              ผู้ดูแล: {cl.inspector_or_staff || '-'}
+                              ผู้ดูแล/ผู้บันทึก: {cl.inspector_or_staff || '-'}
                               {cl.handover_date ? ` • ส่งมอบ: ${cl.handover_date}` : ''}
                               {cl.return_date ? ` • รับคืน: ${cl.return_date}` : ''}
                             </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ข้อ 1: แท็บ 4 ประวัติการแก้ไขแฟ้ม (ใครแก้ไข / วันเวลาใด / เหตุผล / จุดที่เปลี่ยน) */}
+                {activeTab === 'EDITS' && (
+                  <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-4 text-xs">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-800">
+                        ประวัติการแก้ไขข้อมูลแฟ้มห้อง (Audit Log)
+                      </h3>
+                      <p className="text-slate-400 mt-0.5">
+                        บันทึกทุกครั้งที่มีการแก้ไขชื่อโครงการ เลขห้อง ผู้ติดต่อ หรือสถานะกลุ่มลูกบ้าน
+                      </p>
+                    </div>
+
+                    {activeUnitEditLogs.length === 0 ? (
+                      <div className="py-10 text-center text-slate-400">
+                        ยังไม่มีประวัติการแก้ไขข้อมูลในห้องนี้
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {activeUnitEditLogs.map((log) => (
+                          <div
+                            key={log.id}
+                            className="p-4 rounded-xl bg-amber-50/40 border border-amber-200/80 space-y-1.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold text-slate-900">
+                                👤 แก้ไขโดย: {log.edited_by}
+                              </span>
+                              <span className="text-[11px] font-semibold text-slate-500">
+                                🕒 {formatThaiDateTime(log.edited_at)}
+                              </span>
+                            </div>
+                            <div className="text-amber-950 font-semibold">
+                              เหตุผล: {log.edit_reason}
+                            </div>
+                            {log.changes_summary && (
+                              <div className="text-[11px] text-slate-600 bg-white p-2.5 rounded-lg border border-amber-100">
+                                รายละเอียดที่เปลี่ยน: {log.changes_summary}
+                              </div>
+                            )}
                           </div>
                         ))}
                       </div>
