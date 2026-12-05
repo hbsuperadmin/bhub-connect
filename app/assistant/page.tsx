@@ -8,6 +8,7 @@ interface BHubUnit {
   id: string;
   bhub_code: string;
   project_name: string;
+  project_name_raw?: string | null;
   zone_location?: string | null;
   room_no: string;
   floor_no?: string | null;
@@ -187,10 +188,16 @@ function isInvoiceForUnit(inv: SalesInvoiceRow, unit: BHubUnit): boolean {
 
   const invProj = `${inv.project_normalized || ''} ${inv.project_raw || ''}`.toLowerCase();
   const unitProj = (unit.project_name || '').toLowerCase();
+
+  // ป้องกันการชนข้ามกันระหว่าง "พระราม 3" กับ "รัชวิภา"
+  const unitIsRama3 = /พระราม\s*3|ริเวอร์ฟร้อนท์|riverfront/i.test(unitProj);
+  const invIsRama3 = /พระราม\s*3|ริเวอร์ฟร้อนท์|riverfront/i.test(invProj);
+  if (unitIsRama3 !== invIsRama3) return false;
+
   if (!unitProj) return true;
 
   const unitTokens = unitProj
-    .replace(/คอนโด|โครงการ|อาคาร|ตึก/gi, ' ')
+    .replace(/คอนโด|โครงการ|อาคาร|ตึก|เรสซิเดนซ์|ยู\s*ดี\s*ไลท์|ยูดีไลท์/gi, ' ')
     .split(/\s+/)
     .map((t) => t.trim())
     .filter((t) => t.length >= 2);
@@ -222,6 +229,7 @@ export default function BHubAssistantPage() {
   const [showAddLeaseForm, setShowAddLeaseForm] = useState(false);
   const [showAddCareForm, setShowAddCareForm] = useState(false);
 
+  const [projectNameInput, setProjectNameInput] = useState('');
   const [portfolioStatus, setPortfolioStatus] = useState<string>(PORTFOLIO_STATUS_OPTIONS[0]);
   const [ownerMode, setOwnerMode] = useState<string>(OWNER_MODE_OPTIONS[0]);
   const [currentOwnerName, setCurrentOwnerName] = useState('');
@@ -338,9 +346,11 @@ export default function BHubAssistantPage() {
     }
   }
 
-  // รวมชื่อโครงการที่มีอยู่จริงในพอร์ทสำหรับตัวกรองรายโครงการ
   const availableProjects = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>([
+      'ยู ดีไลท์ เรสซิเดนซ์ ริเวอร์ฟร้อนท์ พระราม 3',
+      'ยู ดีไลท์ รัชวิภา',
+    ]);
     units.forEach((u) => {
       const p = (u.project_name || '').trim();
       if (p) set.add(p);
@@ -348,7 +358,6 @@ export default function BHubAssistantPage() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
   }, [units]);
 
-  // รวมชื่อพนักงาน (จากตาราง bhub_employees และจากผู้ดูแลใน bhub_units) สำหรับตัวกรองรายพนักงาน
   const availableEmployees = useMemo(() => {
     const set = new Set<string>();
     employees.forEach((emp) => {
@@ -363,7 +372,6 @@ export default function BHubAssistantPage() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
   }, [employees, units]);
 
-  // สร้างกลุ่มชื่อที่เกี่ยวข้องของพนักงานแต่ละคน (ชื่อจริง + ชื่อเล่น + aliases) เพื่อให้ค้นหาด้วยชื่อไหนก็เจอ
   const employeeNameGroups = useMemo(() => {
     const groups: string[][] = [];
     employees.forEach((emp) => {
@@ -396,7 +404,6 @@ export default function BHubAssistantPage() {
       return true;
     }
 
-    // ตรวจว่าคำค้นหาตรงกับชื่อจริง/ชื่อเล่น/alias ของพนักงานคนใด แล้วดึงทุกชื่อของคนนั้นมาเทียบกับห้อง
     for (const grp of employeeNameGroups) {
       if (grp.some((alias) => alias.includes(q))) {
         if (grp.some((alias) => unitStaffFields.some((f) => f.includes(alias)))) {
@@ -481,6 +488,7 @@ export default function BHubAssistantPage() {
 
   useEffect(() => {
     if (!activeUnit) return;
+    setProjectNameInput(activeUnit.project_name || '');
     setPortfolioStatus(activeUnit.portfolio_status || PORTFOLIO_STATUS_OPTIONS[0]);
     setOwnerMode(activeUnit.owner_mode || OWNER_MODE_OPTIONS[0]);
     setCurrentOwnerName(activeUnit.current_owner_name || '');
@@ -748,7 +756,7 @@ export default function BHubAssistantPage() {
 
     return [
       `[BHub Assistant • แฟ้มประวัติห้อง & ส่งกลับ AG เจ้าของเคส]`,
-      `โครงการ: ${activeUnit.project_name} | ห้อง ${activeUnit.room_no}${
+      `โครงการ: ${projectNameInput.trim() || activeUnit.project_name} | ห้อง ${activeUnit.room_no}${
         activeUnit.floor_no ? ` ชั้น ${activeUnit.floor_no}` : ''
       }`,
       `โซน: ${activeUnit.zone_location || '-'} | อยู่ในระบบ: ${yearsStr}`,
@@ -767,6 +775,7 @@ export default function BHubAssistantPage() {
       .join('\n');
   }, [
     activeUnit,
+    projectNameInput,
     todayStr,
     activeUnitCareLogs,
     portfolioStatus,
@@ -796,7 +805,11 @@ export default function BHubAssistantPage() {
             'Center (ทีมดูแลกลาง)'
           : centerAssignee.trim() || null;
 
+      const cleanProjectName = projectNameInput.trim() || activeUnit.project_name;
+
       const payload = {
+        project_name: cleanProjectName,
+        project_name_raw: activeUnit.project_name_raw || activeUnit.project_name,
         portfolio_status: portfolioStatus,
         owner_mode: ownerMode,
         current_owner_name: currentOwnerName.trim() || null,
@@ -823,7 +836,7 @@ export default function BHubAssistantPage() {
         setCenterAssignee(effectiveAssignee || '');
         setUnits((prev) => prev.map((u) => (u.id === activeUnit.id ? (data as BHubUnit) : u)));
       }
-      setStatusMessage('บันทึกการอัปเดตสถานะห้องเรียบร้อยแล้ว');
+      setStatusMessage('บันทึกการอัปเดตข้อมูลและชื่อโครงการเรียบร้อยแล้ว');
     } catch (err: any) {
       setStatusMessage(err?.message || 'อัปเดตข้อมูลห้องไม่สำเร็จ');
     } finally {
@@ -1175,14 +1188,15 @@ export default function BHubAssistantPage() {
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#2596BE]"
               />
 
-              {/* ค้นหาโดยชื่อโครงการ และ ค้นหาโดยพนักงาน */}
               <div className="grid grid-cols-1 gap-2 text-xs">
                 <select
                   value={projectFilter}
                   onChange={(e) => setProjectFilter(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 font-medium focus:outline-none focus:border-[#2596BE]"
                 >
-                  <option value="ALL">🏢 ค้นหาโดยชื่อโครงการ: ทั้งหมด ({availableProjects.length})</option>
+                  <option value="ALL">
+                    🏢 ค้นหาโดยชื่อโครงการ: ทั้งหมด ({availableProjects.length})
+                  </option>
                   {availableProjects.map((proj) => (
                     <option key={proj} value={proj}>
                       {proj}
@@ -1195,7 +1209,9 @@ export default function BHubAssistantPage() {
                   onChange={(e) => setEmployeeFilter(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 font-medium focus:outline-none focus:border-[#2596BE]"
                 >
-                  <option value="ALL">👤 ค้นหาโดยพนักงาน: ทั้งหมด ({availableEmployees.length})</option>
+                  <option value="ALL">
+                    👤 ค้นหาโดยพนักงาน: ทั้งหมด ({availableEmployees.length})
+                  </option>
                   {availableEmployees.map((empName) => (
                     <option key={empName} value={empName}>
                       {empName}
@@ -1331,7 +1347,7 @@ export default function BHubAssistantPage() {
                         {calculateYearsInSystem(activeUnit.system_entry_date, todayStr)}
                       </div>
                       <h2 className="text-xl font-bold text-slate-900 mt-1">
-                        {activeUnit.project_name}{' '}
+                        {projectNameInput.trim() || activeUnit.project_name}{' '}
                         <span className="text-[#0B2545]">
                           • ห้อง {activeUnit.room_no}
                           {activeUnit.floor_no ? ` (ชั้น ${activeUnit.floor_no})` : ''}
@@ -1468,6 +1484,43 @@ export default function BHubAssistantPage() {
                     onSubmit={handleSaveUnitSnapshot}
                     className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-5 text-xs"
                   >
+                    {/* ช่องแก้ไขชื่อโครงการโดยตรง (พิมพ์เองหรือเลือกชื่อมาตรฐานได้) */}
+                    <div className="p-4 rounded-xl bg-sky-50/40 border border-sky-200/80 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="font-bold text-slate-700">
+                          ชื่อโครงการ (แก้ไขหรือเลือกชื่อให้ถูกต้องได้ทันที)
+                        </label>
+                        {activeUnit.project_name_raw && (
+                          <span className="text-[11px] text-slate-400">
+                            ชื่อต้นฉบับ: {activeUnit.project_name_raw}
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                        <input
+                          type="text"
+                          value={projectNameInput}
+                          onChange={(e) => setProjectNameInput(e.target.value)}
+                          placeholder="ระบุชื่อโครงการที่ถูกต้อง"
+                          className="sm:col-span-7 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-800 font-semibold focus:outline-none focus:border-[#2596BE]"
+                        />
+                        <select
+                          value=""
+                          onChange={(e) => {
+                            if (e.target.value) setProjectNameInput(e.target.value);
+                          }}
+                          className="sm:col-span-5 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none focus:border-[#2596BE]"
+                        >
+                          <option value="">-- เลือกจากรายชื่อโครงการมาตรฐาน --</option>
+                          {availableProjects.map((proj) => (
+                            <option key={proj} value={proj}>
+                              {proj}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <div>
                         <label className="block font-semibold text-slate-600 mb-1.5">
