@@ -28,6 +28,13 @@ interface BHubUnit {
   tm30_ref?: string | null;
 }
 
+interface EmployeeRecord {
+  display_name?: string | null;
+  thai_nickname?: string | null;
+  aliases?: string[] | null;
+  employment_status?: string | null;
+}
+
 interface LeaseHistoryRow {
   id: string;
   unit_id?: string | null;
@@ -194,12 +201,16 @@ function isInvoiceForUnit(inv: SalesInvoiceRow, unit: BHubUnit): boolean {
 
 export default function BHubAssistantPage() {
   const [units, setUnits] = useState<BHubUnit[]>([]);
+  const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
   const [resignedNamesSet, setResignedNamesSet] = useState<Set<string>>(new Set());
   const [leaseHistory, setLeaseHistory] = useState<LeaseHistoryRow[]>([]);
   const [careLogs, setCareLogs] = useState<UnitCareLogRow[]>([]);
   const [salesInvoices, setSalesInvoices] = useState<SalesInvoiceRow[]>([]);
   const [loading, setLoading] = useState(true);
+
   const [search, setSearch] = useState('');
+  const [projectFilter, setProjectFilter] = useState<string>('ALL');
+  const [employeeFilter, setEmployeeFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [monthFilter, setMonthFilter] = useState<string>('');
   const [monthField, setMonthField] = useState<'LEASE_END' | 'ENTRY_DATE'>('LEASE_END');
@@ -284,15 +295,20 @@ export default function BHubAssistantPage() {
           .from('bhub_sales_invoices')
           .select('*')
           .order('invoice_date', { ascending: false }),
-        supabase.from('bhub_employees').select('display_name, thai_nickname, aliases, employment_status'),
+        supabase
+          .from('bhub_employees')
+          .select('display_name, thai_nickname, aliases, employment_status'),
       ]);
 
+      const empList = (empRows || []) as EmployeeRecord[];
+      setEmployees(empList);
+
       const resignedSet = new Set<string>();
-      (empRows || []).forEach((emp: any) => {
+      empList.forEach((emp) => {
         if (emp.employment_status === 'ลาออก') {
           if (emp.display_name) resignedSet.add(String(emp.display_name).trim().toLowerCase());
           if (emp.thai_nickname) resignedSet.add(String(emp.thai_nickname).trim().toLowerCase());
-          (emp.aliases || []).forEach((al: string) => {
+          (emp.aliases || []).forEach((al) => {
             if (al) resignedSet.add(String(al).trim().toLowerCase());
           });
         }
@@ -302,7 +318,8 @@ export default function BHubAssistantPage() {
       if (!unitErr && unitRows) {
         const list = (unitRows as BHubUnit[]).map((u) => {
           const agKey = (u.ag_pc || '').trim().toLowerCase();
-          const isResigned = u.pc_status === 'ลาออก (ส่งคลังกลาง)' || (agKey && resignedSet.has(agKey));
+          const isResigned =
+            u.pc_status === 'ลาออก (ส่งคลังกลาง)' || (agKey && resignedSet.has(agKey));
           return {
             ...u,
             pc_status: isResigned ? 'ลาออก (ส่งคลังกลาง)' : u.pc_status || 'ยังทำงานอยู่',
@@ -319,6 +336,76 @@ export default function BHubAssistantPage() {
     } finally {
       setLoading(false);
     }
+  }
+
+  // รวมชื่อโครงการที่มีอยู่จริงในพอร์ทสำหรับตัวกรองรายโครงการ
+  const availableProjects = useMemo(() => {
+    const set = new Set<string>();
+    units.forEach((u) => {
+      const p = (u.project_name || '').trim();
+      if (p) set.add(p);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [units]);
+
+  // รวมชื่อพนักงาน (จากตาราง bhub_employees และจากผู้ดูแลใน bhub_units) สำหรับตัวกรองรายพนักงาน
+  const availableEmployees = useMemo(() => {
+    const set = new Set<string>();
+    employees.forEach((emp) => {
+      if (emp.display_name && emp.display_name.trim()) set.add(emp.display_name.trim());
+      if (emp.thai_nickname && emp.thai_nickname.trim()) set.add(emp.thai_nickname.trim());
+    });
+    units.forEach((u) => {
+      if (u.ag_pc && u.ag_pc.trim()) set.add(u.ag_pc.trim());
+      if (u.ag_fo && u.ag_fo.trim()) set.add(u.ag_fo.trim());
+      if (u.field_inspector && u.field_inspector.trim()) set.add(u.field_inspector.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [employees, units]);
+
+  // สร้างกลุ่มชื่อที่เกี่ยวข้องของพนักงานแต่ละคน (ชื่อจริง + ชื่อเล่น + aliases) เพื่อให้ค้นหาด้วยชื่อไหนก็เจอ
+  const employeeNameGroups = useMemo(() => {
+    const groups: string[][] = [];
+    employees.forEach((emp) => {
+      const names = [
+        emp.display_name || '',
+        emp.thai_nickname || '',
+        ...(emp.aliases || []),
+      ]
+        .map((n) => String(n).trim().toLowerCase())
+        .filter(Boolean);
+      if (names.length > 0) {
+        groups.push(Array.from(new Set(names)));
+      }
+    });
+    return groups;
+  }, [employees]);
+
+  function matchesEmployeeQuery(unit: BHubUnit, rawQuery: string): boolean {
+    const q = rawQuery.trim().toLowerCase();
+    if (!q) return true;
+
+    const unitStaffFields = [
+      unit.ag_pc || '',
+      unit.ag_fo || '',
+      unit.field_inspector || '',
+      unit.center_assignee || '',
+    ].map((s) => s.toLowerCase());
+
+    if (unitStaffFields.some((f) => f.includes(q))) {
+      return true;
+    }
+
+    // ตรวจว่าคำค้นหาตรงกับชื่อจริง/ชื่อเล่น/alias ของพนักงานคนใด แล้วดึงทุกชื่อของคนนั้นมาเทียบกับห้อง
+    for (const grp of employeeNameGroups) {
+      if (grp.some((alias) => alias.includes(q))) {
+        if (grp.some((alias) => unitStaffFields.some((f) => f.includes(alias)))) {
+          return true;
+        }
+      }
+    }
+
+    return false;
   }
 
   const availableMonths = useMemo(() => {
@@ -338,6 +425,15 @@ export default function BHubAssistantPage() {
     return units.filter((u) => {
       if (statusFilter !== 'ALL' && u.portfolio_status !== statusFilter) return false;
 
+      if (projectFilter !== 'ALL') {
+        const uProj = (u.project_name || '').trim().toLowerCase();
+        if (uProj !== projectFilter.trim().toLowerCase()) return false;
+      }
+
+      if (employeeFilter !== 'ALL') {
+        if (!matchesEmployeeQuery(u, employeeFilter)) return false;
+      }
+
       if (monthFilter.trim()) {
         const targetField =
           monthField === 'LEASE_END' ? u.latest_lease_end : u.system_entry_date;
@@ -348,21 +444,31 @@ export default function BHubAssistantPage() {
 
       if (search.trim()) {
         const q = search.toLowerCase();
-        return (
+        const basicMatch =
           (u.bhub_code || '').toLowerCase().includes(q) ||
           (u.project_name || '').toLowerCase().includes(q) ||
           (u.zone_location || '').toLowerCase().includes(q) ||
           (u.room_no || '').toLowerCase().includes(q) ||
           (u.current_owner_name || '').toLowerCase().includes(q) ||
           (u.current_tenant_name || '').toLowerCase().includes(q) ||
-          (u.ag_pc || '').toLowerCase().includes(q) ||
-          (u.ag_fo || '').toLowerCase().includes(q) ||
-          (u.latest_lease_end || '').toLowerCase().includes(q)
-        );
+          (u.latest_lease_end || '').toLowerCase().includes(q);
+
+        if (!basicMatch && !matchesEmployeeQuery(u, q)) {
+          return false;
+        }
       }
       return true;
     });
-  }, [units, search, statusFilter, monthFilter, monthField]);
+  }, [
+    units,
+    search,
+    projectFilter,
+    employeeFilter,
+    statusFilter,
+    monthFilter,
+    monthField,
+    employeeNameGroups,
+  ]);
 
   const activeUnit = useMemo(() => {
     return (
@@ -467,12 +573,17 @@ export default function BHubAssistantPage() {
     if (
       (currentTenantName || '').includes(',') ||
       (currentTenantName || '').includes('และ') ||
-      ((currentTenantName || '').includes('คุณ') && (currentTenantName || '').split('คุณ').length > 2)
+      ((currentTenantName || '').includes('คุณ') &&
+        (currentTenantName || '').split('คุณ').length > 2)
     ) {
-      notes.push('ช่องผู้เช่าปัจจุบันมีหลายชื่อ — ควรแยกชื่อผู้เช่าหลักและผู้ร่วมเช่าให้ชัดเจนก่อนส่งต่อ');
+      notes.push(
+        'ช่องผู้เช่าปัจจุบันมีหลายชื่อ — ควรแยกชื่อผู้เช่าหลักและผู้ร่วมเช่าให้ชัดเจนก่อนส่งต่อ'
+      );
     }
     if (!currentOwnerPhone) {
-      notes.push('ยังไม่พบเบอร์ติดต่อเจ้าของในแฟ้ม — ควรตรวจเบอร์เจ้าของจากสัญญาหรือใบแจ้งหนี้ก่อนโทร');
+      notes.push(
+        'ยังไม่พบเบอร์ติดต่อเจ้าของในแฟ้ม — ควรตรวจเบอร์เจ้าของจากสัญญาหรือใบแจ้งหนี้ก่อนโทร'
+      );
     }
     if (!tm30Ref || tm30Ref.includes('ยังไม่ได้')) {
       notes.push('ข้อมูล TM30 / รหัสผ่านยังไม่ได้บันทึกหรือยังไม่สมบูรณ์');
@@ -563,9 +674,8 @@ export default function BHubAssistantPage() {
       )
       .map((inv) => {
         const remarkText = (inv.remarks || '').trim();
-        const isRepairOrCost = /ซ่อม|แอร์|ม่าน|แม่บ้าน|ฟูก|กลอน|ไฟ|ทำความสะอาด|กรมที่ดิน/i.test(
-          remarkText
-        );
+        const isRepairOrCost =
+          /ซ่อม|แอร์|ม่าน|แม่บ้าน|ฟูก|กลอน|ไฟ|ทำความสะอาด|กรมที่ดิน/i.test(remarkText);
         const isDirectOwner = /เจ้าของ|โอนตรง|ชำระผ่านบัญชีเจ้าของ/i.test(remarkText);
         const category =
           inv.payment_status === 'ยกเลิก'
@@ -681,7 +791,9 @@ export default function BHubAssistantPage() {
       const rentNumber = currentRent.trim() === '' ? null : Number(currentRent);
       const effectiveAssignee =
         pcStatus === 'ลาออก (ส่งคลังกลาง)'
-          ? centerAssignee.trim() || handoverRecommendation?.suggestedAssignee || 'Center (ทีมดูแลกลาง)'
+          ? centerAssignee.trim() ||
+            handoverRecommendation?.suggestedAssignee ||
+            'Center (ทีมดูแลกลาง)'
           : centerAssignee.trim() || null;
 
       const payload = {
@@ -846,6 +958,11 @@ export default function BHubAssistantPage() {
   }
 
   const totalAlerts = alert30List.length + alert45List.length;
+  const hasAnyFilter =
+    Boolean(search.trim()) ||
+    projectFilter !== 'ALL' ||
+    employeeFilter !== 'ALL' ||
+    Boolean(monthFilter);
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-800 antialiased">
@@ -1054,9 +1171,38 @@ export default function BHubAssistantPage() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="ค้นหาเลขห้อง, โครงการ, เจ้าของ, ผู้เช่า, AG..."
+                placeholder="ค้นหาเลขห้อง, โครงการ, เจ้าของ, ผู้เช่า, พนักงาน..."
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#2596BE]"
               />
+
+              {/* ค้นหาโดยชื่อโครงการ และ ค้นหาโดยพนักงาน */}
+              <div className="grid grid-cols-1 gap-2 text-xs">
+                <select
+                  value={projectFilter}
+                  onChange={(e) => setProjectFilter(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 font-medium focus:outline-none focus:border-[#2596BE]"
+                >
+                  <option value="ALL">🏢 ค้นหาโดยชื่อโครงการ: ทั้งหมด ({availableProjects.length})</option>
+                  {availableProjects.map((proj) => (
+                    <option key={proj} value={proj}>
+                      {proj}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={employeeFilter}
+                  onChange={(e) => setEmployeeFilter(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 font-medium focus:outline-none focus:border-[#2596BE]"
+                >
+                  <option value="ALL">👤 ค้นหาโดยพนักงาน: ทั้งหมด ({availableEmployees.length})</option>
+                  {availableEmployees.map((empName) => (
+                    <option key={empName} value={empName}>
+                      {empName}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
               <div className="grid grid-cols-12 gap-2 text-xs">
                 <select
@@ -1099,11 +1245,13 @@ export default function BHubAssistantPage() {
 
               <div className="flex items-center justify-between text-xs text-slate-500 px-1">
                 <span>พบทั้งหมด {filteredUnits.length} ห้อง</span>
-                {(search || monthFilter) && (
+                {hasAnyFilter && (
                   <button
                     type="button"
                     onClick={() => {
                       setSearch('');
+                      setProjectFilter('ALL');
+                      setEmployeeFilter('ALL');
                       setMonthFilter('');
                     }}
                     className="text-[#2596BE] hover:underline cursor-pointer"
@@ -1213,11 +1361,14 @@ export default function BHubAssistantPage() {
                     <div className="p-4 rounded-xl bg-rose-50/70 border border-rose-200 text-xs space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="font-bold text-rose-900">
-                          ⚠️ บัญชีนี้ต้องโยกผู้ดูแล — แนะนำให้ส่งต่อ: {handoverRecommendation.suggestedAssignee}
+                          ⚠️ บัญชีนี้ต้องโยกผู้ดูแล — แนะนำให้ส่งต่อ:{' '}
+                          {handoverRecommendation.suggestedAssignee}
                         </div>
                         <button
                           type="button"
-                          onClick={() => setCenterAssignee(handoverRecommendation.suggestedAssignee)}
+                          onClick={() =>
+                            setCenterAssignee(handoverRecommendation.suggestedAssignee)
+                          }
                           className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
                         >
                           ใช้ชื่อที่แนะนำ
@@ -1235,7 +1386,9 @@ export default function BHubAssistantPage() {
 
                       {handoverRecommendation.notes.length > 0 && (
                         <div className="pt-1.5 border-t border-rose-200/80 text-amber-950 bg-amber-50/90 p-2.5 rounded-lg">
-                          <div className="font-bold text-amber-900 mb-1">จุดสังเกตก่อนส่งต่อ:</div>
+                          <div className="font-bold text-amber-900 mb-1">
+                            จุดสังเกตก่อนส่งต่อ:
+                          </div>
                           <ul className="list-disc list-inside space-y-0.5">
                             {handoverRecommendation.notes.map((n, idx) => (
                               <li key={idx}>{n}</li>
@@ -1685,7 +1838,8 @@ export default function BHubAssistantPage() {
                               ระยะเวลา: {lh.lease_start_date || '-'} ถึง {lh.lease_end_date || '-'}
                             </div>
                             <div className="text-slate-500">
-                              เจ้าของ: {lh.owner_in_period || '-'} • ผู้เช่า: {lh.tenant_in_period || '-'}
+                              เจ้าของ: {lh.owner_in_period || '-'} • ผู้เช่า:{' '}
+                              {lh.tenant_in_period || '-'}
                               {lh.ag_case_owner ? ` • ผู้รับผิดชอบ: ${lh.ag_case_owner}` : ''}
                             </div>
                             {lh.remarks && (
