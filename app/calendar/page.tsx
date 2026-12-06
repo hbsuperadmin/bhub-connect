@@ -529,6 +529,7 @@ function getCaseTypeAccent(caseType?: string | null) {
       label: caseType?.trim() || 'ต่อสัญญา',
       borderLeftClass: 'border-l-4 border-l-sky-500',
       badgeClass: 'bg-sky-100 text-sky-900 border border-sky-300',
+      tableCellClass: 'bg-sky-50/90 text-sky-950',
     };
   }
   if (kind === 'return') {
@@ -537,13 +538,15 @@ function getCaseTypeAccent(caseType?: string | null) {
       label: caseType?.trim() || 'คืนห้อง',
       borderLeftClass: 'border-l-4 border-l-pink-500',
       badgeClass: 'bg-pink-100 text-pink-900 border border-pink-300',
+      tableCellClass: 'bg-pink-50/90 text-pink-950',
     };
   }
   return {
     kind,
-    label: caseType?.trim() || 'ไม่ระบุประเภท',
-    borderLeftClass: 'border-l-4 border-l-slate-300',
-    badgeClass: 'bg-slate-100 text-slate-700 border border-slate-200',
+    label: caseType?.trim() || 'ทำสัญญาใหม่',
+    borderLeftClass: 'border-l-4 border-l-emerald-500',
+    badgeClass: 'bg-emerald-50 text-emerald-900 border border-emerald-200',
+    tableCellClass: 'bg-emerald-50/75 text-emerald-950',
   };
 }
 
@@ -1266,6 +1269,9 @@ export default function CalendarPage() {
 
                 <div className="flex flex-wrap items-center gap-2 font-semibold">
                   <span className="text-slate-500">ประเภทเคส:</span>
+                  <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-900 border-l-2 border-l-emerald-500">
+                    สัญญาใหม่ (เขียวมินต์)
+                  </span>
                   <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-900 border-l-2 border-l-sky-500">
                     ต่อสัญญา (สีฟ้า)
                   </span>
@@ -1361,7 +1367,7 @@ export default function CalendarPage() {
                                 ? 'bg-sky-50/90 text-sky-950 border-sky-200'
                                 : caseAccent.kind === 'return'
                                 ? 'bg-pink-50/90 text-pink-950 border-pink-200'
-                                : 'bg-slate-50 text-slate-800 border-slate-200';
+                                : 'bg-emerald-50/85 text-emerald-950 border-emerald-200';
 
                             return (
                               <div
@@ -1504,78 +1510,88 @@ export default function CalendarPage() {
                             </span>
                           </div>
 
-                          <div className="overflow-hidden rounded-lg border border-slate-400 text-xs">
+                          <div className="overflow-hidden rounded-lg border border-slate-300 text-xs">
                             <table className="w-full border-collapse text-center">
                               <tbody>
                                 <tr>
-                                  <th className="w-28 px-2 py-1.5 bg-[#8f644b] text-white font-bold border border-slate-400">
+                                  <th className="w-28 px-2 py-1.5 bg-[#8f644b] text-white font-bold border border-slate-300">
                                     Date
                                   </th>
-                                  <td className="px-2 py-1.5 bg-[#8f644b] text-white font-bold border border-slate-400">
+                                  <td className="px-2 py-1.5 bg-[#8f644b] text-white font-bold border border-slate-300">
                                     {summary.weekdayText}
                                   </td>
                                 </tr>
                                 <tr>
-                                  <th className="px-2 py-1.5 bg-[#8f644b] text-white font-bold border border-slate-400">
+                                  <th className="px-2 py-1.5 bg-[#8f644b] text-white font-bold border border-slate-300">
                                     Time
                                   </th>
-                                  <td className="px-2 py-1.5 bg-[#8f644b] text-white font-bold border border-slate-400">
+                                  <td className="px-2 py-1.5 bg-[#8f644b] text-white font-bold border border-slate-300">
                                     {summary.fullDateText}
                                   </td>
                                 </tr>
                                 <tr>
-                                  <td className="px-2 py-1.5 bg-[#fff2cc] text-slate-950 font-semibold border border-slate-400">
+                                  <td className="px-2 py-1.5 bg-amber-50 text-slate-900 font-semibold border border-slate-300">
                                     {summary.slotText}
                                   </td>
-                                  <td className="px-2 py-1.5 bg-[#fff2cc] text-slate-950 font-semibold border border-slate-400">
+                                  <td className="px-2 py-1.5 bg-amber-50 text-slate-900 font-semibold border border-slate-300">
                                     {summary.slotText}
                                   </td>
                                 </tr>
                                 <tr>
-                                  <th className="px-2 py-1.5 bg-white text-slate-950 font-semibold text-left border border-slate-400">
+                                  <th className="px-2 py-1.5 bg-white text-slate-800 font-semibold text-left border border-slate-300">
                                     Project
                                   </th>
-                                  <td className="px-2 py-1.5 bg-[#c6ff8c] text-slate-950 font-semibold border border-slate-400">
+                                  <td
+                                    className={`px-2 py-1.5 font-semibold border border-slate-300 ${summary.caseAccent.tableCellClass}`}
+                                  >
                                     {summary.projectDisplay}
                                   </td>
                                 </tr>
                                 <tr>
-                                  <th className="px-2 py-1.5 bg-white text-slate-950 font-semibold text-left border border-slate-400">
+                                  <th className="px-2 py-1.5 bg-white text-slate-800 font-semibold text-left border border-slate-300">
                                     Team
                                   </th>
-                                  <td className="px-2 py-1.5 bg-[#c6ff8c] text-slate-950 font-semibold border border-slate-400">
+                                  <td
+                                    className={`px-2 py-1.5 font-semibold border border-slate-300 ${summary.caseAccent.tableCellClass}`}
+                                  >
                                     {summary.teamDisplay}
                                   </td>
                                 </tr>
                                 <tr>
-                                  <th className="px-2 py-1.5 bg-white text-slate-950 font-semibold text-left border border-slate-400">
+                                  <th className="px-2 py-1.5 bg-white text-slate-800 font-semibold text-left border border-slate-300">
                                     Room No.
                                   </th>
-                                  <td className="px-2 py-1.5 bg-[#c6ff8c] text-slate-950 font-semibold border border-slate-400">
+                                  <td
+                                    className={`px-2 py-1.5 font-semibold border border-slate-300 ${summary.caseAccent.tableCellClass}`}
+                                  >
                                     {summary.roomDisplay}
                                   </td>
                                 </tr>
                                 <tr>
-                                  <th className="px-2 py-1.5 bg-white text-slate-950 font-semibold text-left border border-slate-400">
+                                  <th className="px-2 py-1.5 bg-white text-slate-800 font-semibold text-left border border-slate-300">
                                     Lessee / Lessor
                                   </th>
-                                  <td className="px-2 py-1.5 bg-[#c6ff8c] text-slate-950 font-semibold border border-slate-400">
+                                  <td
+                                    className={`px-2 py-1.5 font-semibold border border-slate-300 ${summary.caseAccent.tableCellClass}`}
+                                  >
                                     {summary.lesseeLessorDisplay}
                                   </td>
                                 </tr>
                                 <tr>
-                                  <th className="px-2 py-1.5 bg-white text-slate-950 font-semibold text-left border border-slate-400">
+                                  <th className="px-2 py-1.5 bg-white text-slate-800 font-semibold text-left border border-slate-300">
                                     AGENT Name
                                   </th>
-                                  <td className="px-2 py-1.5 bg-[#c6ff8c] text-slate-950 font-semibold border border-slate-400">
+                                  <td
+                                    className={`px-2 py-1.5 font-semibold border border-slate-300 ${summary.caseAccent.tableCellClass}`}
+                                  >
                                     {summary.agentDisplay}
                                   </td>
                                 </tr>
                                 <tr>
-                                  <th className="px-2 py-1.5 bg-white text-slate-950 font-semibold text-left border border-slate-400">
+                                  <th className="px-2 py-1.5 bg-white text-slate-800 font-semibold text-left border border-slate-300">
                                     ผู้รับผิดชอบ
                                   </th>
-                                  <td className="px-2 py-1.5 bg-[#fff2cc] text-slate-950 font-semibold border border-slate-400">
+                                  <td className="px-2 py-1.5 bg-amber-50 text-slate-900 font-semibold border border-slate-300">
                                     {summary.assigneeBase}
                                   </td>
                                 </tr>
