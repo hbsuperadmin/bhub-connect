@@ -1840,6 +1840,13 @@ export default function BHubAssistantPage() {
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
+            <Link
+              href="/care-tracker"
+              className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition"
+            >
+              🛠️ ติดตามงาน &amp; คิดค่าน้ำ/ประกัน
+            </Link>
+
             <div className="relative">
               <button
                 type="button"
