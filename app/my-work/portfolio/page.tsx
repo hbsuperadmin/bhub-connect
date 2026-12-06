@@ -45,9 +45,25 @@ interface UserProfile {
   aliases: string[];
 }
 
+interface AgPortfolioBellItem {
+  id: string;
+  unitId: string;
+  title: string;
+  subtitle: string;
+  badgeText: string;
+  isUnread: boolean;
+}
+
 type PortfolioFilterType = 'ALL' | 'EXPIRING_45' | 'ISSUE' | 'ACTIVE_CARE' | 'TRANSFERRED_IN';
 
 const PAGE_SIZE = 15;
+
+const AG_ACTION_OPTIONS = [
+  'ต่อสัญญา (ยืนยันต่ออายุ)',
+  'ไม่ต่อสัญญา (แจ้งย้ายออกเมื่อครบกำหนด)',
+  'ขอทำหนังสือยกเลิกสัญญา',
+  'แจ้งปัญหา / ซ่อมแซม / ปรึกษาแอดมิน',
+] as const;
 
 function getTodayIso(): string {
   const now = new Date();
@@ -82,9 +98,13 @@ export default function AgPortfolioPage() {
   const [projectFilter, setProjectFilter] = useState<string>('ALL');
   const [searchText, setSearchText] = useState('');
   const [page, setPage] = useState(1);
+  const [highlightedUnitId, setHighlightedUnitId] = useState<string | null>(null);
+
+  const [bellOpen, setBellOpen] = useState(false);
+  const [ackedBellIds, setAckedBellIds] = useState<string[]>([]);
 
   const [noteTarget, setNoteTarget] = useState<BHubUnit | null>(null);
-  const [noteCategory, setNoteCategory] = useState<string>('ติดตามต่อสัญญา');
+  const [noteCategory, setNoteCategory] = useState<string>(AG_ACTION_OPTIONS[0]);
   const [noteDetail, setNoteDetail] = useState<string>('');
   const [savingNote, setSavingNote] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -93,6 +113,16 @@ export default function AgPortfolioPage() {
     setTodayStr(getTodayIso());
     loadPortfolioData();
   }, []);
+
+  useEffect(() => {
+    if (!currentUser?.id || typeof window === 'undefined') return;
+    try {
+      const saved = localStorage.getItem(`bhub_portfolio_bell_ack_${currentUser.id}`);
+      if (saved) setAckedBellIds(JSON.parse(saved));
+    } catch {
+      // ignore
+    }
+  }, [currentUser?.id]);
 
   function showToast(type: 'success' | 'error', text: string) {
     setToast({ type, text });
@@ -184,6 +214,100 @@ export default function AgPortfolioPage() {
       );
     });
   }, [units, currentUser]);
+
+  const agBellItems = useMemo<AgPortfolioBellItem[]>(() => {
+    const myUnitIds = new Set(myUnits.map((u) => u.id));
+    const myCodes = new Set(
+      myUnits.map((u) => String(u.bhub_code || '').trim().toLowerCase()).filter(Boolean)
+    );
+    const unitById = new Map(myUnits.map((u) => [u.id, u]));
+    const unitByCode = new Map(
+      myUnits.map((u) => [String(u.bhub_code || '').trim().toLowerCase(), u])
+    );
+
+    const items: AgPortfolioBellItem[] = [];
+
+    careLogs.forEach((log) => {
+      const matchedUnit =
+        (log.unit_id && myUnitIds.has(log.unit_id) ? unitById.get(log.unit_id) : null) ||
+        (log.bhub_code
+          ? unitByCode.get(String(log.bhub_code).trim().toLowerCase()) || null
+          : null);
+
+      const belongsToMyPortfolio =
+        Boolean(matchedUnit) ||
+        (log.unit_id && myUnitIds.has(log.unit_id)) ||
+        (log.bhub_code && myCodes.has(String(log.bhub_code).trim().toLowerCase()));
+
+      if (!belongsToMyPortfolio || !matchedUnit) return;
+
+      const summary = String(log.detail_summary || '');
+      const isBhubAction =
+        /ดำเนินการโดย\s*(แอดมิน|bhub|admin|ธุรการ)|ออกหนังสือยกเลิก|ยืนยันต่อสัญญา|อัปเดตโดย\s*bhub/i.test(
+          summary
+        ) && !/แจ้ง\s*BHub\s*โดย\s*AG/i.test(summary);
+
+      if (!isBhubAction) return;
+
+      const notifId = `bhub-action:${log.id}:${log.event_date || ''}`;
+      items.push({
+        id: notifId,
+        unitId: matchedUnit.id,
+        title: `${matchedUnit.project_name} ห้อง ${matchedUnit.room_no} — ${
+          log.category || 'BHub อัปเดตแล้ว'
+        }`,
+        subtitle: `${summary} (${log.event_date || '-'})`,
+        badgeText: 'BHub ทำแล้ว',
+        isUnread: !ackedBellIds.includes(notifId),
+      });
+    });
+
+    myUnits.forEach((u) => {
+      const note = String(u.last_contact_note || '');
+      if (
+        /\[BHub ดำเนินการแล้ว:/i.test(note) &&
+        !items.some((it) => it.unitId === u.id)
+      ) {
+        const notifId = `unit-bhub:${u.id}:${note}`;
+        items.push({
+          id: notifId,
+          unitId: u.id,
+          title: `${u.project_name} ห้อง ${u.room_no} — BHub อัปเดตสถานะแล้ว`,
+          subtitle: note,
+          badgeText: 'อัปเดต',
+          isUnread: !ackedBellIds.includes(notifId),
+        });
+      }
+    });
+
+    return items;
+  }, [careLogs, myUnits, ackedBellIds]);
+
+  const unreadBellCount = useMemo(
+    () => agBellItems.filter((i) => i.isUnread).length,
+    [agBellItems]
+  );
+
+  function markBellIdsRead(ids: string[]) {
+    const next = Array.from(new Set([...ackedBellIds, ...ids]));
+    setAckedBellIds(next);
+    if (currentUser?.id && typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(`bhub_portfolio_bell_ack_${currentUser.id}`, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  function handleClickBellItem(item: AgPortfolioBellItem) {
+    markBellIdsRead([item.id]);
+    setBellOpen(false);
+    setCardFilter('ALL');
+    setProjectFilter('ALL');
+    setSearchText('');
+    setHighlightedUnitId(item.unitId);
+  }
 
   const issueKeys = useMemo(() => {
     const set = new Set<string>();
@@ -288,7 +412,14 @@ export default function AgPortfolioPage() {
   }, [myUnits, cardFilter, projectFilter, searchText, metrics]);
 
   const totalPages = Math.max(1, Math.ceil(filteredUnits.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
+  const safePage = useMemo(() => {
+    if (highlightedUnitId) {
+      const idx = filteredUnits.findIndex((u) => u.id === highlightedUnitId);
+      if (idx >= 0) return Math.floor(idx / PAGE_SIZE) + 1;
+    }
+    return Math.min(page, totalPages);
+  }, [highlightedUnitId, filteredUnits, page, totalPages]);
+
   const pagedUnits = useMemo(() => {
     const start = (safePage - 1) * PAGE_SIZE;
     return filteredUnits.slice(start, start + PAGE_SIZE);
@@ -302,7 +433,8 @@ export default function AgPortfolioPage() {
     try {
       const actor = currentUser?.full_name || currentUser?.name || 'AG';
       const nowIso = new Date().toISOString();
-      const summaryLine = `[${noteCategory}] ${noteDetail.trim()} (${actor})`;
+      const cleanDetail = noteDetail.trim();
+      const summaryLine = `[แจ้ง BHub: ${noteCategory}] ${cleanDetail} (โดย AG: ${actor})`;
 
       const { error: unitErr } = await supabase
         .from('bhub_units')
@@ -322,19 +454,19 @@ export default function AgPortfolioPage() {
           room_no: noteTarget.room_no || null,
           event_date: getTodayIso(),
           category: noteCategory,
-          detail_summary: `${noteDetail.trim()} • บันทึกโดย AG: ${actor}`,
+          detail_summary: `${cleanDetail} • แจ้ง BHub โดย AG: ${actor} (${noteTarget.project_name} ห้อง ${noteTarget.room_no})`,
         },
       ]);
 
       showToast(
         'success',
-        `บันทึกโน้ต ${noteTarget.project_name} ห้อง ${noteTarget.room_no} และซิงก์ไป BHub Assistant แล้ว`
+        `แจ้งอัปเดต "${noteCategory}" สำหรับ ${noteTarget.project_name} ห้อง ${noteTarget.room_no} ไปยังแอดมิน BHub เรียบร้อยแล้ว`
       );
       setNoteTarget(null);
       setNoteDetail('');
       await loadPortfolioData();
     } catch (err: any) {
-      showToast('error', err?.message || 'บันทึกโน้ตไม่สำเร็จ');
+      showToast('error', err?.message || 'บันทึกการแจ้งอัปเดตไม่สำเร็จ');
     } finally {
       setSavingNote(false);
     }
@@ -342,21 +474,21 @@ export default function AgPortfolioPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600 text-sm">
+      <div className="min-h-screen flex items-center justify-center bg-slate-100 text-slate-800 text-sm font-semibold">
         กำลังโหลดพอร์ทลูกค้าเก่าและสัญญาใกล้ครบกำหนด...
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 p-4 md:p-8">
+    <div className="min-h-screen bg-slate-100 p-4 md:p-8 text-slate-900">
       <div className="max-w-5xl mx-auto space-y-6">
         {toast && (
           <div
-            className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-lg text-xs sm:text-sm font-medium border ${
+            className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-lg text-xs sm:text-sm font-bold border ${
               toast.type === 'success'
-                ? 'bg-emerald-600 text-white border-emerald-500'
-                : 'bg-rose-600 text-white border-rose-500'
+                ? 'bg-emerald-700 text-white border-emerald-600'
+                : 'bg-rose-700 text-white border-rose-600'
             }`}
           >
             {toast.text}
@@ -365,34 +497,100 @@ export default function AgPortfolioPage() {
 
         <div className="bg-slate-900 text-white p-6 rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1">
-            <div className="text-xs font-bold text-amber-400">
-              AG Portfolio &amp; Renewal Alert • เชื่อมข้อมูลกับ BHub Assistant
+            <div className="text-xs font-bold text-amber-300">
+              AG Portfolio &amp; Renewal Alert • แจ้งสถานะต่อสัญญา / ขอยกเลิกสัญญาให้แอดมิน BHub
             </div>
-            <h1 className="text-xl md:text-2xl font-bold">
+            <h1 className="text-xl md:text-2xl font-extrabold text-white">
               พอร์ทลูกค้าเก่า &amp; แจ้งเตือนสัญญาใกล้ครบกำหนด
             </h1>
-            <div className="text-xs text-slate-300">
+            <div className="text-xs text-slate-200">
               ผู้ใช้งาน: <strong className="text-white">{currentUser?.full_name || currentUser?.name}</strong>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setBellOpen((prev) => !prev)}
+                title="แจ้งเตือนเมื่อ BHub มี Action กับข้อมูลลูกค้า"
+                className="relative inline-flex items-center justify-center w-10 h-10 rounded-xl bg-white text-slate-900 hover:bg-amber-100 border border-slate-300 transition cursor-pointer font-bold"
+              >
+                <span className="text-base">🔔</span>
+                {unreadBellCount > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-rose-600 text-white text-[11px] font-extrabold flex items-center justify-center border-2 border-slate-900">
+                    {unreadBellCount}
+                  </span>
+                )}
+              </button>
+
+              {bellOpen && (
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-300 z-40 overflow-hidden">
+                  <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-white">
+                      🔔 BHub อัปเดตข้อมูลลูกค้า ({agBellItems.length})
+                    </span>
+                    {unreadBellCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => markBellIdsRead(agBellItems.map((i) => i.id))}
+                        className="text-[11px] font-bold text-amber-300 hover:underline cursor-pointer"
+                      >
+                        อ่านทั้งหมด
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-200">
+                    {agBellItems.length === 0 ? (
+                      <div className="p-5 text-center text-xs font-medium text-slate-600">
+                        ยังไม่มีรายการอัปเดตจาก BHub ในพอร์ทของคุณ
+                      </div>
+                    ) : (
+                      agBellItems.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleClickBellItem(item)}
+                          className={`w-full text-left p-3.5 hover:bg-sky-50 transition cursor-pointer space-y-1 ${
+                            item.isUnread ? 'bg-amber-50' : 'bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold text-slate-900 truncate">
+                              {item.title}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-700 text-white text-[10px] font-bold shrink-0">
+                              {item.badgeText}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-medium text-slate-700">
+                            {item.subtitle}
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <Link
               href="/my-work"
-              className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold transition"
+              className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition"
             >
               📋 คิวงานที่เพิ่งลงระบบ
             </Link>
             <Link
               href="/assistant"
-              className="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold transition"
+              className="px-4 py-2.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 text-xs font-extrabold transition"
             >
               🤖 BHub Assistant
             </Link>
             <button
               type="button"
               onClick={loadPortfolioData}
-              className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium cursor-pointer"
+              className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 text-xs font-semibold cursor-pointer"
             >
               รีเฟรช
             </button>
@@ -404,20 +602,21 @@ export default function AgPortfolioPage() {
             type="button"
             onClick={() => {
               setCardFilter(cardFilter === 'EXPIRING_45' ? 'ALL' : 'EXPIRING_45');
+              setHighlightedUnitId(null);
               setPage(1);
             }}
             className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
               cardFilter === 'EXPIRING_45'
-                ? 'bg-amber-50 border-amber-500 ring-2 ring-amber-500/20'
-                : 'bg-white border-amber-200 hover:border-amber-400'
+                ? 'bg-amber-100 border-amber-600 ring-2 ring-amber-500/30'
+                : 'bg-white border-amber-300 hover:border-amber-500'
             }`}
           >
-            <div className="text-xs font-bold text-amber-900">1. สัญญาใกล้ครบกำหนด</div>
-            <div className="text-2xl font-extrabold text-amber-700 mt-1">
-              {metrics.expiring45.length} <span className="text-xs font-semibold">ห้อง (≤45 วัน)</span>
+            <div className="text-xs font-extrabold text-slate-900">1. สัญญาใกล้ครบกำหนด</div>
+            <div className="text-2xl font-extrabold text-amber-800 mt-1">
+              {metrics.expiring45.length} <span className="text-xs font-bold text-slate-800">ห้อง (≤45 วัน)</span>
             </div>
-            <div className="text-[11px] text-amber-800 mt-1">
-              เร่งด่วน ≤30 วัน: <strong>{metrics.urgent30}</strong> ห้อง
+            <div className="text-[11px] font-semibold text-slate-700 mt-1">
+              เร่งด่วน ≤30 วัน: <strong className="text-rose-700">{metrics.urgent30}</strong> ห้อง
             </div>
           </button>
 
@@ -425,69 +624,73 @@ export default function AgPortfolioPage() {
             type="button"
             onClick={() => {
               setCardFilter(cardFilter === 'ISSUE' ? 'ALL' : 'ISSUE');
+              setHighlightedUnitId(null);
               setPage(1);
             }}
             className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
               cardFilter === 'ISSUE'
-                ? 'bg-rose-50 border-rose-500 ring-2 ring-rose-500/20'
-                : 'bg-white border-rose-200 hover:border-rose-400'
+                ? 'bg-rose-100 border-rose-600 ring-2 ring-rose-500/30'
+                : 'bg-white border-rose-300 hover:border-rose-500'
             }`}
           >
-            <div className="text-xs font-bold text-rose-900">2. ห้องที่มีปัญหา</div>
+            <div className="text-xs font-extrabold text-slate-900">2. ห้องที่มีปัญหา</div>
             <div className="text-2xl font-extrabold text-rose-700 mt-1">
-              {metrics.issueUnits.length} <span className="text-xs font-semibold">ห้อง</span>
+              {metrics.issueUnits.length} <span className="text-xs font-bold text-slate-800">ห้อง</span>
             </div>
-            <div className="text-[11px] text-rose-800 mt-1">ต้องติดตาม / ซ่อม / ร้องเรียน</div>
+            <div className="text-[11px] font-semibold text-slate-700 mt-1">ต้องติดตาม / ซ่อม / ร้องเรียน</div>
           </button>
 
           <button
             type="button"
             onClick={() => {
               setCardFilter(cardFilter === 'ACTIVE_CARE' ? 'ALL' : 'ACTIVE_CARE');
+              setHighlightedUnitId(null);
               setPage(1);
             }}
             className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
               cardFilter === 'ACTIVE_CARE'
-                ? 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-500/20'
-                : 'bg-white border-emerald-200 hover:border-emerald-400'
+                ? 'bg-emerald-100 border-emerald-600 ring-2 ring-emerald-500/30'
+                : 'bg-white border-emerald-300 hover:border-emerald-500'
             }`}
           >
-            <div className="text-xs font-bold text-emerald-900">3. ลูกค้าเก่าที่ดูแลอยู่</div>
-            <div className="text-2xl font-extrabold text-emerald-700 mt-1">
-              {metrics.activeCare.length} <span className="text-xs font-semibold">ห้อง</span>
+            <div className="text-xs font-extrabold text-slate-900">3. ลูกค้าเก่าที่ดูแลอยู่</div>
+            <div className="text-2xl font-extrabold text-emerald-800 mt-1">
+              {metrics.activeCare.length} <span className="text-xs font-bold text-slate-800">ห้อง</span>
             </div>
-            <div className="text-[11px] text-emerald-800 mt-1">จากทั้งหมด {metrics.total} ห้องในพอร์ท</div>
+            <div className="text-[11px] font-semibold text-slate-700 mt-1">จากทั้งหมด {metrics.total} ห้องในพอร์ท</div>
           </button>
 
           <button
             type="button"
             onClick={() => {
               setCardFilter(cardFilter === 'TRANSFERRED_IN' ? 'ALL' : 'TRANSFERRED_IN');
+              setHighlightedUnitId(null);
               setPage(1);
             }}
             className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
               cardFilter === 'TRANSFERRED_IN'
-                ? 'bg-sky-50 border-sky-500 ring-2 ring-sky-500/20'
-                : 'bg-white border-sky-200 hover:border-sky-400'
+                ? 'bg-sky-100 border-sky-600 ring-2 ring-sky-500/30'
+                : 'bg-white border-sky-300 hover:border-sky-500'
             }`}
           >
-            <div className="text-xs font-bold text-sky-900">4. ลูกค้าที่โอนมาดูแลต่อ</div>
-            <div className="text-2xl font-extrabold text-sky-700 mt-1">
-              {metrics.transferredIn.length} <span className="text-xs font-semibold">ห้อง</span>
+            <div className="text-xs font-extrabold text-slate-900">4. ลูกค้าที่โอนมาดูแลต่อ</div>
+            <div className="text-2xl font-extrabold text-sky-800 mt-1">
+              {metrics.transferredIn.length} <span className="text-xs font-bold text-slate-800">ห้อง</span>
             </div>
-            <div className="text-[11px] text-sky-800 mt-1">รับโอนจากคลังกลางหรือทีม</div>
+            <div className="text-[11px] font-semibold text-slate-700 mt-1">รับโอนจากคลังกลางหรือทีม</div>
           </button>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-4">
+        <div className="bg-white rounded-2xl border border-slate-300 p-4 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row gap-2.5">
             <select
               value={projectFilter}
               onChange={(e) => {
                 setProjectFilter(e.target.value);
+                setHighlightedUnitId(null);
                 setPage(1);
               }}
-              className="px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs sm:text-sm font-bold text-slate-800"
+              className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
             >
               <option value="ALL">ทุกโครงการ ({myUnits.length} ห้อง)</option>
               {projectList.map(([proj, count]) => (
@@ -502,49 +705,58 @@ export default function AgPortfolioPage() {
               value={searchText}
               onChange={(e) => {
                 setSearchText(e.target.value);
+                setHighlightedUnitId(null);
                 setPage(1);
               }}
               placeholder="ค้นหาเลขห้อง, ผู้เช่า, เจ้าของ..."
-              className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm text-slate-900"
+              className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-medium text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-900"
             />
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <div className="overflow-x-auto rounded-xl border border-slate-300">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
-                  <th className="py-2.5 px-3 font-bold">โครงการ / ห้อง</th>
-                  <th className="py-2.5 px-3 font-bold text-right">ค่าเช่า</th>
-                  <th className="py-2.5 px-3 font-bold">วันหมดสัญญา</th>
-                  <th className="py-2.5 px-3 font-bold">ลูกค้า &amp; การติดต่อล่าสุด</th>
-                  <th className="py-2.5 px-3 font-bold text-right">อัปเดต</th>
+                <tr className="bg-slate-900 text-white border-b border-slate-900">
+                  <th className="py-2.5 px-3 font-bold text-white">โครงการ / ห้อง</th>
+                  <th className="py-2.5 px-3 font-bold text-white text-right">ค่าเช่า</th>
+                  <th className="py-2.5 px-3 font-bold text-white">วันหมดสัญญา</th>
+                  <th className="py-2.5 px-3 font-bold text-white">ลูกค้า &amp; สถานะแจ้ง BHub ล่าสุด</th>
+                  <th className="py-2.5 px-3 font-bold text-white text-right">แจ้งอัปเดต</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 bg-white">
+              <tbody className="divide-y divide-slate-200 bg-white">
                 {pagedUnits.map((u) => {
                   const daysLeft =
                     u.portfolio_status === 'เช่าปกติ'
                       ? calculateDaysUntil(u.latest_lease_end, todayStr)
                       : null;
+                  const isHighlighted = highlightedUnitId === u.id;
                   return (
-                    <tr key={u.id} className="hover:bg-slate-50">
+                    <tr
+                      key={u.id}
+                      className={
+                        isHighlighted
+                          ? 'bg-amber-100/90 transition'
+                          : 'hover:bg-slate-50 transition'
+                      }
+                    >
                       <td className="py-2.5 px-3">
-                        <div className="font-bold text-slate-900">{u.project_name}</div>
-                        <div className="text-[11px] text-slate-500">
-                          ห้อง <strong>{u.room_no}</strong> • {u.portfolio_status}
+                        <div className="font-extrabold text-slate-900">{u.project_name}</div>
+                        <div className="text-[11px] font-medium text-slate-700">
+                          ห้อง <strong className="text-slate-900">{u.room_no}</strong> • {u.portfolio_status}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 text-right font-semibold whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-right font-bold text-slate-900 whitespace-nowrap">
                         {formatMoney(u.current_rent)}
                       </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
+                      <td className="py-2.5 px-3 whitespace-nowrap font-semibold text-slate-900">
                         <div>{u.latest_lease_end || '-'}</div>
                         {daysLeft !== null && daysLeft >= 0 && daysLeft <= 45 && (
                           <span
-                            className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                            className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
                               daysLeft <= 30
-                                ? 'bg-rose-100 text-rose-800'
-                                : 'bg-amber-100 text-amber-900'
+                                ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                                : 'bg-amber-100 text-amber-900 border border-amber-300'
                             }`}
                           >
                             เหลือ {daysLeft} วัน
@@ -552,15 +764,15 @@ export default function AgPortfolioPage() {
                         )}
                       </td>
                       <td className="py-2.5 px-3">
-                        <div className="text-slate-800">
+                        <div className="text-slate-900 font-medium">
                           ผู้เช่า: <strong>{u.current_tenant_name || '-'}</strong>{' '}
-                          <span className="text-slate-500">{u.current_tenant_phone || ''}</span>
+                          <span className="text-slate-700">{u.current_tenant_phone || ''}</span>
                         </div>
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-[11px] font-medium text-slate-700">
                           เจ้าของ: {u.current_owner_name || '-'} {u.current_owner_phone || ''}
                         </div>
                         {u.last_contact_note && (
-                          <div className="text-[11px] text-indigo-900 bg-indigo-50 px-2 py-0.5 rounded mt-1">
+                          <div className="text-[11px] font-semibold text-slate-900 bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-lg mt-1">
                             {u.last_contact_note}
                           </div>
                         )}
@@ -570,12 +782,12 @@ export default function AgPortfolioPage() {
                           type="button"
                           onClick={() => {
                             setNoteTarget(u);
-                            setNoteCategory('ติดตามต่อสัญญา');
+                            setNoteCategory(AG_ACTION_OPTIONS[0]);
                             setNoteDetail('');
                           }}
-                          className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 font-bold cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer"
                         >
-                          + บันทึกโน้ต
+                          + แจ้งสถานะ BHub
                         </button>
                       </td>
                     </tr>
@@ -585,7 +797,7 @@ export default function AgPortfolioPage() {
             </table>
           </div>
 
-          <div className="flex items-center justify-between text-xs text-slate-600">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
             <span>
               ทั้งหมด {filteredUnits.length} ห้อง • หน้า {safePage} / {totalPages}
             </span>
@@ -593,16 +805,22 @@ export default function AgPortfolioPage() {
               <button
                 type="button"
                 disabled={safePage <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="px-3 py-1 rounded-lg border border-slate-300 disabled:opacity-40 cursor-pointer"
+                onClick={() => {
+                  setHighlightedUnitId(null);
+                  setPage((p) => Math.max(1, p - 1));
+                }}
+                className="px-3 py-1 rounded-lg border border-slate-300 bg-white text-slate-900 font-bold disabled:opacity-40 cursor-pointer"
               >
                 ← ก่อนหน้า
               </button>
               <button
                 type="button"
                 disabled={safePage >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="px-3 py-1 rounded-lg border border-slate-300 disabled:opacity-40 cursor-pointer"
+                onClick={() => {
+                  setHighlightedUnitId(null);
+                  setPage((p) => Math.min(totalPages, p + 1));
+                }}
+                className="px-3 py-1 rounded-lg border border-slate-300 bg-white text-slate-900 font-bold disabled:opacity-40 cursor-pointer"
               >
                 ถัดไป →
               </button>
@@ -612,45 +830,48 @@ export default function AgPortfolioPage() {
       </div>
 
       {noteTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveCareNote}
-            className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl"
+            className="bg-white text-slate-900 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-300"
           >
             <div>
-              <h3 className="text-base font-bold text-slate-900">
-                บันทึกการติดต่อลูกค้า (เชื่อม BHub Assistant)
+              <h3 className="text-base font-extrabold text-slate-900">
+                แจ้งอัปเดตสถานะลูกค้าให้แอดมิน BHub
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs font-semibold text-slate-700 mt-0.5">
                 {noteTarget.project_name} ห้อง {noteTarget.room_no}
               </p>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">ประเภทการบันทึก</label>
+              <label className="block text-xs font-extrabold text-slate-900 mb-1">
+                สถานะ / สิ่งที่ต้องการแจ้งแอดมิน BHub
+              </label>
               <select
                 value={noteCategory}
                 onChange={(e) => setNoteCategory(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
               >
-                <option value="ติดตามต่อสัญญา">ติดตามต่อสัญญา</option>
-                <option value="แจ้งเตือนใกล้ครบกำหนด">แจ้งเตือนใกล้ครบกำหนด</option>
-                <option value="อัปเดตข้อมูลผู้เช่า/เจ้าของ">อัปเดตข้อมูลผู้เช่า/เจ้าของ</option>
-                <option value="แจ้งปัญหา/ซ่อมแซม">แจ้งปัญหา/ซ่อมแซม</option>
+                {AG_ACTION_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt} className="text-slate-900 bg-white">
+                    {opt}
+                  </option>
+                ))}
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                รายละเอียดการติดต่อ / สถานะล่าสุด
+              <label className="block text-xs font-extrabold text-slate-900 mb-1">
+                รายละเอียดเพิ่มเติม (เช่น ยืนยันต่อสัญญาอีก 1 ปี / แจ้งย้ายออก / ขอทำหนังสือยกเลิกสัญญา)
               </label>
               <textarea
                 rows={3}
                 required
                 value={noteDetail}
                 onChange={(e) => setNoteDetail(e.target.value)}
-                placeholder="เช่น ผู้เช่าแจ้งยืนยันต่อสัญญาอีก 1 ปี รอทำสัญญา..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                placeholder="พิมพ์รายละเอียดแจ้งแอดมิน BHub..."
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-900"
               />
             </div>
 
@@ -658,14 +879,14 @@ export default function AgPortfolioPage() {
               <button
                 type="submit"
                 disabled={savingNote}
-                className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
-                {savingNote ? 'กำลังบันทึก...' : '✓ บันทึกและส่งไป BHub Assistant'}
+                {savingNote ? 'กำลังส่งแจ้งเตือน...' : '✓ ส่งแจ้งแอดมิน BHub'}
               </button>
               <button
                 type="button"
                 onClick={() => setNoteTarget(null)}
-                className="px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold cursor-pointer"
+                className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-900 text-xs font-bold cursor-pointer"
               >
                 ปิด
               </button>
