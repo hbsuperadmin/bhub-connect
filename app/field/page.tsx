@@ -12,6 +12,7 @@ interface Appointment {
   date: string;
   time_slot?: string;
   time?: string;
+  actual_time?: string | null;
   case_type: string;
   agent_name?: string;
   ag_pc?: string | null;
@@ -24,6 +25,8 @@ interface Appointment {
   inspection_file_url?: string | null;
   lease_contract_url?: string | null;
   contract_location?: string | null;
+  doc_return_location?: string | null;
+  equipment_return_location?: string | null;
   need_postal_delivery?: boolean | null;
   postal_recipient_note?: string | null;
   lat?: number | null;
@@ -111,6 +114,15 @@ const DOC_STORAGE_BRANCH_OPTIONS = [
   'สแกนเก็บในระบบแล้ว + รอปริ้นสำเนาเก็บสาขา',
 ] as const;
 
+const EQUIPMENT_RETURN_OPTIONS = [
+  'คืนกุญแจ/คีย์การ์ดที่นิติบุคคลอาคารชุด',
+  'คืนกุญแจ/คีย์การ์ดที่สาขาริชพาร์ค @ บางซ่อน (RB)',
+  'คืนกุญแจ/คีย์การ์ดที่สาขายู ดีไลท์ รัตนาธิเบศร์',
+  'คืนกุญแจ/คีย์การ์ดที่สาขายู ดีไลท์ รัชวิภา',
+  'คืนกุญแจ/คีย์การ์ดที่สาขาศุภาลัยฯ จรัญฯ 91',
+  'ส่งต่อให้ AG / เจ้าของห้องหน้างาน',
+] as const;
+
 const ADMIN_FOLLOWUP_TAGS = [
   'ส่งไปรษณีย์ให้เจ้าของ (รอเลขพัสดุ)',
   'รอคู่สัญญาเซ็นเอกสารเพิ่ม',
@@ -168,6 +180,11 @@ const THAI_MONTHS = [
 ];
 
 const WEEK_DAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+
+function isInspectionOrReturnCase(caseType?: string): boolean {
+  const clean = String(caseType || '').trim();
+  return /ตรวจห้อง|คืนห้อง|ย้ายออก|คืนกุญแจ|ครบกำหนด|ก่อนกำหนด/i.test(clean);
+}
 
 function parseTimeToMinutes(
   rawTime?: string | null,
@@ -383,6 +400,32 @@ function requiresContractAdmin(caseType?: string): boolean {
   );
 }
 
+function extractNoteTag(rawNotes: string | null | undefined, labels: string[]): string {
+  if (!rawNotes) return '';
+  for (const label of labels) {
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`${escaped}\\s*:?\\s*([^|•\\]\\n]+)`, 'i');
+    const match = rawNotes.match(regex);
+    if (match && match[1].trim()) {
+      return match[1].trim();
+    }
+  }
+  return '';
+}
+
+function extractExactTimeFromNotesOrItem(item: Appointment): string {
+  if (item.actual_time && String(item.actual_time).trim()) {
+    return String(item.actual_time).trim();
+  }
+  const fromTag = extractNoteTag(item.notes, ['เวลานัดจริง', 'เวลานัด', 'นัดเวลา', 'Time']);
+  if (fromTag) return fromTag.replace('.', ':');
+  const rawTime = String(item.time || '').trim();
+  if (rawTime && !rawTime.includes('-') && !rawTime.includes('–')) {
+    return rawTime.slice(0, 5);
+  }
+  return '';
+}
+
 function extractInspectionFromNotes(rawNotes?: string | null): string {
   if (!rawNotes) return '';
   const match = rawNotes.match(/ไฟล์ตรวจห้อง:\s*([^\]|\n]+)/);
@@ -407,6 +450,26 @@ function extractContractLocationFromNotes(rawNotes?: string | null): string {
   return match ? match[1].trim() : '';
 }
 
+function extractDocReturnLocationFromNotes(rawNotes?: string | null): string {
+  if (!rawNotes) return '';
+  return extractNoteTag(rawNotes, [
+    'ส่งเอกสารไว้ที่ไหน',
+    'ส่งเอกสารที่ไหน',
+    'จุดส่งเอกสาร',
+    'จัดเก็บเอกสารบริษัท',
+  ]);
+}
+
+function extractEquipmentReturnFromNotes(rawNotes?: string | null): string {
+  if (!rawNotes) return '';
+  return extractNoteTag(rawNotes, [
+    'คืนอุปกรณ์ที่ไหน',
+    'จุดคืนอุปกรณ์',
+    'คืนกุญแจที่ไหน',
+    'คืนคีย์การ์ดที่ไหน',
+  ]);
+}
+
 function extractPostalNoteFromNotes(rawNotes?: string | null): string {
   if (!rawNotes) return '';
   const match = rawNotes.match(/หมายเหตุไปรษณีย์:\s*([^\]|\n]+)/);
@@ -423,9 +486,12 @@ export default function FieldOfficerDashboardPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [togglingDate, setTogglingDate] = useState<string | null>(null);
 
+  const [actualTimeInputs, setActualTimeInputs] = useState<Record<string, string>>({});
   const [inspectionInputs, setInspectionInputs] = useState<Record<string, string>>({});
   const [printBranchInputs, setPrintBranchInputs] = useState<Record<string, string>>({});
   const [contractLocInputs, setContractLocInputs] = useState<Record<string, string>>({});
+  const [docReturnLocInputs, setDocReturnLocInputs] = useState<Record<string, string>>({});
+  const [equipmentReturnInputs, setEquipmentReturnInputs] = useState<Record<string, string>>({});
   const [needPostalInputs, setNeedPostalInputs] = useState<Record<string, boolean>>({});
   const [postalNoteInputs, setPostalNoteInputs] = useState<Record<string, string>>({});
 
@@ -520,15 +586,19 @@ export default function FieldOfficerDashboardPage() {
         setAvailabilities(fallbackAvail.data || []);
       }
 
+      const initialActualTimes: Record<string, string> = {};
       const initialLinks: Record<string, string> = {};
       const initialPrints: Record<string, string> = {};
       const initialContractLocs: Record<string, string> = {};
+      const initialDocReturnLocs: Record<string, string> = {};
+      const initialEqReturnLocs: Record<string, string> = {};
       const initialPostals: Record<string, boolean> = {};
       const initialPostalNotes: Record<string, string> = {};
       const initialSignStatus: Record<string, string> = {};
       const initialDocBranch: Record<string, string> = {};
 
       rows.forEach((r) => {
+        initialActualTimes[r.id] = extractExactTimeFromNotesOrItem(r);
         initialLinks[r.id] =
           r.inspection_file_url || extractInspectionFromNotes(r.notes) || '';
         initialPrints[r.id] =
@@ -537,6 +607,14 @@ export default function FieldOfficerDashboardPage() {
           r.contract_location ||
           extractContractLocationFromNotes(r.notes) ||
           CONTRACT_LOCATION_OPTIONS[0];
+        initialDocReturnLocs[r.id] =
+          r.doc_return_location ||
+          extractDocReturnLocationFromNotes(r.notes) ||
+          '';
+        initialEqReturnLocs[r.id] =
+          r.equipment_return_location ||
+          extractEquipmentReturnFromNotes(r.notes) ||
+          EQUIPMENT_RETURN_OPTIONS[0];
         initialPostals[r.id] = Boolean(r.need_postal_delivery);
         initialPostalNotes[r.id] =
           r.postal_recipient_note || extractPostalNoteFromNotes(r.notes) || '';
@@ -547,9 +625,12 @@ export default function FieldOfficerDashboardPage() {
         initialDocBranch[r.id] = DOC_STORAGE_BRANCH_OPTIONS[0];
       });
 
+      setActualTimeInputs(initialActualTimes);
       setInspectionInputs(initialLinks);
       setPrintBranchInputs(initialPrints);
       setContractLocInputs(initialContractLocs);
+      setDocReturnLocInputs(initialDocReturnLocs);
+      setEquipmentReturnInputs(initialEqReturnLocs);
       setNeedPostalInputs(initialPostals);
       setPostalNoteInputs(initialPostalNotes);
       setSignStatusInputs(initialSignStatus);
@@ -916,6 +997,7 @@ export default function FieldOfficerDashboardPage() {
     setBusyId(job.id);
     try {
       const needsAdmin = requiresContractAdmin(job.case_type);
+      const isInspectionCase = isInspectionOrReturnCase(job.case_type);
       const assignedAdmin = extractAdminAssignee(job.notes);
       const hasAdmin = Boolean(assignedAdmin);
 
@@ -928,8 +1010,13 @@ export default function FieldOfficerDashboardPage() {
         return;
       }
 
+      const exactTime = (actualTimeInputs[job.id] || '').trim();
       const contractLoc =
         contractLocInputs[job.id] || CONTRACT_LOCATION_OPTIONS[0];
+      const docReturnLoc = (docReturnLocInputs[job.id] || '').trim();
+      const eqReturnLoc =
+        (equipmentReturnInputs[job.id] || '').trim() ||
+        EQUIPMENT_RETURN_OPTIONS[0];
       const needPostal = Boolean(needPostalInputs[job.id]);
       const postalNote = (postalNoteInputs[job.id] || '').trim();
       const printBranch =
@@ -947,12 +1034,18 @@ export default function FieldOfficerDashboardPage() {
 
       const handoverParts = [
         `ผู้ส่งงาน: ${displayName}`,
-        `การเซ็นสัญญา: ${signStatus}`,
-        `จัดเก็บเอกสารบริษัท: ${docBranch}`,
-        `สัญญาฉบับจริง: ${contractLoc}`,
-        `ส่งไปรษณีย์ให้เจ้าของ: ${needPostal ? 'ต้องส่ง' : 'ไม่ต้องส่ง'}`,
+        exactTime ? `เวลานัดจริง: ${exactTime}` : '',
+        isInspectionCase
+          ? `คืนอุปกรณ์ที่ไหน: ${eqReturnLoc}`
+          : `การเซ็นสัญญา: ${signStatus}`,
+        !isInspectionCase ? `จัดเก็บเอกสารบริษัท: ${docBranch}` : '',
+        !isInspectionCase ? `สัญญาฉบับจริง: ${contractLoc}` : '',
+        docReturnLoc ? `ส่งเอกสารไว้ที่ไหน: ${docReturnLoc}` : '',
+        !isInspectionCase
+          ? `ส่งไปรษณีย์ให้เจ้าของ: ${needPostal ? 'ต้องส่ง' : 'ไม่ต้องส่ง'}`
+          : '',
         postalNote ? `หมายเหตุไปรษณีย์: ${postalNote}` : '',
-        `จุดปริ้นสัญญา: ${printBranch}`,
+        !isInspectionCase ? `จุดปริ้นสัญญา: ${printBranch}` : '',
         followupTags.length > 0 ? `ต้องตามต่อ (แอดมิน): ${followupTags.join(', ')}` : '',
         followupNote ? `โน้ตตามงาน: ${followupNote}` : '',
         fileLink ? `ไฟล์ตรวจห้อง: ${fileLink}` : '',
@@ -979,8 +1072,11 @@ export default function FieldOfficerDashboardPage() {
         doc_status: nextDocStatus,
         status: nextStatus,
         notes: updatedNotes,
-        contract_location: contractLoc,
-        need_postal_delivery: needPostal,
+        actual_time: exactTime || null,
+        contract_location: isInspectionCase ? null : contractLoc,
+        doc_return_location: docReturnLoc || null,
+        equipment_return_location: isInspectionCase ? eqReturnLoc : null,
+        need_postal_delivery: isInspectionCase ? false : needPostal,
         postal_recipient_note: postalNote || null,
         inspection_file_url: fileLink || null,
         handover_at: new Date().toISOString(),
@@ -1011,8 +1107,11 @@ export default function FieldOfficerDashboardPage() {
                 doc_status: nextDocStatus,
                 status: nextStatus,
                 notes: updatedNotes,
-                contract_location: contractLoc,
-                need_postal_delivery: needPostal,
+                actual_time: exactTime || null,
+                contract_location: isInspectionCase ? null : contractLoc,
+                doc_return_location: docReturnLoc || null,
+                equipment_return_location: isInspectionCase ? eqReturnLoc : null,
+                need_postal_delivery: isInspectionCase ? false : needPostal,
                 postal_recipient_note: postalNote || null,
                 inspection_file_url: fileLink || null,
               }
@@ -1024,8 +1123,6 @@ export default function FieldOfficerDashboardPage() {
         'success',
         markCompleted
           ? `🎉 ปิดจ๊อบ ${job.project_name} ห้อง ${job.room_no} เรียบร้อยแล้ว`
-          : needsAdmin && !hasAdmin
-          ? `ส่งงานภาคสนามแล้ว (${contractLoc} • ${needPostal ? 'ต้องส่งไปรษณีย์' : 'ไม่ส่งไปรษณีย์'}) — รอธุรการรับงานต่อ`
           : `บันทึกข้อมูลส่งงานภาคสนามเรียบร้อยแล้ว`
       );
     } catch (err: any) {
@@ -1465,6 +1562,7 @@ export default function FieldOfficerDashboardPage() {
               {myJobs.map((job) => {
                 const isJobDone = job.doc_status === 'ทำสัญญาเรียบร้อย';
                 const needsAdmin = requiresContractAdmin(job.case_type);
+                const isInspectionCase = isInspectionOrReturnCase(job.case_type);
                 const assignedAdmin = extractAdminAssignee(job.notes);
                 const hasAdmin = Boolean(assignedAdmin);
                 const canDirectClose = canFieldCloseCaseDirectly(job);
@@ -1493,6 +1591,11 @@ export default function FieldOfficerDashboardPage() {
                           <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white border border-[#2596BE]/30 text-[#0B2545]">
                             {job.case_type}
                           </span>
+                          {actualTimeInputs[job.id] && (
+                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-950 border border-amber-300">
+                              🕒 นัดจริง {actualTimeInputs[job.id]} น.
+                            </span>
+                          )}
                           {needsAdmin && !hasAdmin && !isJobDone && (
                             <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
                               ⏳ รอธุรการรับงาน
@@ -1505,7 +1608,7 @@ export default function FieldOfficerDashboardPage() {
                           )}
                         </div>
                         <div className="text-xs text-slate-600">
-                          📅 {formatDisplayDate(job.date)} • ⏰{' '}
+                          📅 {formatDisplayDate(job.date)} • ⏰ รอบ{' '}
                           {job.time_slot || job.time || '-'} • ผู้ลงคิว:{' '}
                           <span className="font-semibold text-[#0B2545]">
                             {job.agent_name || '-'}
@@ -1574,58 +1677,42 @@ export default function FieldOfficerDashboardPage() {
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                            1. สัญญาฉบับจริงอยู่ที่ไหน
+                            🕒 เวลานัดจริง / เวลาเริ่มปฏิบัติงาน (แยกจากกรอบรอบ)
                           </label>
-                          <select
-                            value={
-                              contractLocInputs[job.id] ||
-                              CONTRACT_LOCATION_OPTIONS[0]
-                            }
+                          <input
+                            type="time"
+                            value={actualTimeInputs[job.id] || ''}
                             onChange={(e) =>
-                              setContractLocInputs((prev) => ({
+                              setActualTimeInputs((prev) => ({
                                 ...prev,
                                 [job.id]: e.target.value,
                               }))
                             }
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
-                          >
-                            {CONTRACT_LOCATION_OPTIONS.map((loc) => (
-                              <option key={loc} value={loc}>
-                                {loc}
-                              </option>
-                            ))}
-                          </select>
+                            className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-semibold text-slate-900"
+                          />
                         </div>
 
                         <div>
                           <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                            2. การส่งไปรษณีย์ให้เจ้าของ
+                            📍 จุดที่นำไปส่งมอบ/เก็บเอกสารหลังเซ็นเสร็จ
                           </label>
-                          <div className="flex items-center gap-2 pt-1">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setNeedPostalInputs((prev) => ({
-                                  ...prev,
-                                  [job.id]: !prev[job.id],
-                                }))
-                              }
-                              className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
-                                needPostalInputs[job.id]
-                                  ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
-                                  : 'bg-white text-slate-700 border-slate-300'
-                              }`}
-                            >
-                              {needPostalInputs[job.id]
-                                ? '📮 ต้องส่งไปรษณีย์ให้เจ้าของ'
-                                : 'ไม่ต้องส่งไปรษณีย์'}
-                            </button>
-                          </div>
+                          <input
+                            type="text"
+                            value={docReturnLocInputs[job.id] || ''}
+                            onChange={(e) =>
+                              setDocReturnLocInputs((prev) => ({
+                                ...prev,
+                                [job.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="เช่น เก็บเล่มจริงที่สาขารัตนาธิเบศร์ / ส่งกลับบริษัท..."
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
+                          />
                         </div>
 
                         <div>
                           <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                            3. ลิงก์ / ไฟล์ใบตรวจห้อง
+                            📄 ลิงก์ / ไฟล์ใบตรวจห้อง
                           </label>
                           <input
                             type="text"
@@ -1642,50 +1729,150 @@ export default function FieldOfficerDashboardPage() {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                            🖨️ แจ้งสาขาที่ปริ้นสัญญา / จัดเก็บสำเนา
-                          </label>
-                          <select
-                            value={
-                              printBranchInputs[job.id] ||
-                              PRINT_BRANCH_OPTIONS[0]
-                            }
-                            onChange={(e) =>
-                              setPrintBranchInputs((prev) => ({
-                                ...prev,
-                                [job.id]: e.target.value,
-                              }))
-                            }
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
-                          >
-                            {PRINT_BRANCH_OPTIONS.map((b) => (
-                              <option key={b} value={b}>
-                                {b}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                      {isInspectionCase ? (
+                        <div className="p-3.5 rounded-xl bg-pink-50/80 border border-pink-200 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-bold text-pink-950 mb-1">
+                              🔑 จุดคืนอุปกรณ์ (กุญแจ / คีย์การ์ด / อุปกรณ์ต่างๆ)
+                            </label>
+                            <select
+                              value={
+                                equipmentReturnInputs[job.id] ||
+                                EQUIPMENT_RETURN_OPTIONS[0]
+                              }
+                              onChange={(e) =>
+                                setEquipmentReturnInputs((prev) => ({
+                                  ...prev,
+                                  [job.id]: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-2 rounded-xl border border-pink-300 bg-white text-xs font-semibold text-slate-900"
+                            >
+                              {EQUIPMENT_RETURN_OPTIONS.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
 
-                        <div>
-                          <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                            รายละเอียดการส่งไปรษณีย์ / หมายเหตุเพิ่มเติม
-                          </label>
-                          <input
-                            type="text"
-                            value={postalNoteInputs[job.id] || ''}
-                            onChange={(e) =>
-                              setPostalNoteInputs((prev) => ({
-                                ...prev,
-                                [job.id]: e.target.value,
-                              }))
-                            }
-                            placeholder="เช่น รอส่ง EMS ให้เจ้าของ / ฝากเอกสารไว้ที่นิติฯ..."
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
-                          />
+                          <div>
+                            <label className="block text-[11px] font-bold text-pink-950 mb-1">
+                              รายละเอียดการคืนกุญแจ / คีย์การ์ด / อุปกรณ์เพิ่มเติม
+                            </label>
+                            <input
+                              type="text"
+                              value={postalNoteInputs[job.id] || ''}
+                              onChange={(e) =>
+                                setPostalNoteInputs((prev) => ({
+                                  ...prev,
+                                  [job.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="เช่น ฝากกุญแจ 2 ดอก + คีย์การ์ด 2 ใบ ที่นิติฯ..."
+                              className="w-full px-3 py-2 rounded-xl border border-pink-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
+                            />
+                          </div>
                         </div>
-                      </div>
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                                1. สัญญาฉบับจริงอยู่ที่ไหน
+                              </label>
+                              <select
+                                value={
+                                  contractLocInputs[job.id] ||
+                                  CONTRACT_LOCATION_OPTIONS[0]
+                                }
+                                onChange={(e) =>
+                                  setContractLocInputs((prev) => ({
+                                    ...prev,
+                                    [job.id]: e.target.value,
+                                  }))
+                                }
+                                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+                              >
+                                {CONTRACT_LOCATION_OPTIONS.map((loc) => (
+                                  <option key={loc} value={loc}>
+                                    {loc}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                                2. การส่งไปรษณีย์ให้เจ้าของ
+                              </label>
+                              <div className="flex items-center gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setNeedPostalInputs((prev) => ({
+                                      ...prev,
+                                      [job.id]: !prev[job.id],
+                                    }))
+                                  }
+                                  className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                                    needPostalInputs[job.id]
+                                      ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
+                                      : 'bg-white text-slate-700 border-slate-300'
+                                  }`}
+                                >
+                                  {needPostalInputs[job.id]
+                                    ? '📮 ต้องส่งไปรษณีย์ให้เจ้าของ'
+                                    : 'ไม่ต้องส่งไปรษณีย์'}
+                                </button>
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                                🖨️ แจ้งสาขาที่ปริ้นสัญญา / จัดเก็บสำเนา
+                              </label>
+                              <select
+                                value={
+                                  printBranchInputs[job.id] ||
+                                  PRINT_BRANCH_OPTIONS[0]
+                                }
+                                onChange={(e) =>
+                                  setPrintBranchInputs((prev) => ({
+                                    ...prev,
+                                    [job.id]: e.target.value,
+                                  }))
+                                }
+                                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+                              >
+                                {PRINT_BRANCH_OPTIONS.map((b) => (
+                                  <option key={b} value={b}>
+                                    {b}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                              รายละเอียดการส่งไปรษณีย์ / หมายเหตุเพิ่มเติม
+                            </label>
+                            <input
+                              type="text"
+                              value={postalNoteInputs[job.id] || ''}
+                              onChange={(e) =>
+                                setPostalNoteInputs((prev) => ({
+                                  ...prev,
+                                  [job.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="เช่น รอส่ง EMS ให้เจ้าของ / ฝากเอกสารไว้ที่นิติฯ..."
+                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
+                            />
+                          </div>
+                        </>
+                      )}
 
                       <div className="pt-3 border-t border-sky-200/70 space-y-3 bg-white/80 p-3.5 rounded-xl">
                         <div className="text-xs font-extrabold text-[#0B2545]">
@@ -1791,9 +1978,24 @@ export default function FieldOfficerDashboardPage() {
                               rows={2}
                               value={
                                 agOwnerSummaryInputs[job.id] ??
-                                `สรุปงาน ${job.project_name} ห้อง ${job.room_no} (${job.case_type}) • เซ็น: ${
+                                `สรุปงาน ${job.project_name} ห้อง ${job.room_no} (${job.case_type})${
+                                  actualTimeInputs[job.id]
+                                    ? ` • นัดจริง ${actualTimeInputs[job.id]} น.`
+                                    : ''
+                                } • เซ็น: ${
                                   signStatusInputs[job.id] || SIGN_STATUS_OPTIONS[0]
                                 } • เอกสาร: ${docBranchInputs[job.id] || DOC_STORAGE_BRANCH_OPTIONS[0]}${
+                                  docReturnLocInputs[job.id]
+                                    ? ` • ส่งเอกสาร: ${docReturnLocInputs[job.id]}`
+                                    : ''
+                                }${
+                                  isInspectionCase
+                                    ? ` • คืนอุปกรณ์: ${
+                                        equipmentReturnInputs[job.id] ||
+                                        EQUIPMENT_RETURN_OPTIONS[0]
+                                      }`
+                                    : ''
+                                }${
                                   (adminFollowupTagsInputs[job.id] || []).length > 0
                                     ? ` • ตามต่อ: ${(adminFollowupTagsInputs[job.id] || []).join(', ')}`
                                     : ''
