@@ -117,6 +117,12 @@ const ROLE_LABELS: Record<string, string> = {
   agent: 'Agent',
 };
 
+function isCancelledAppointment(appt: Appointment): boolean {
+  const st = String(appt.status || '').trim().toLowerCase();
+  const docSt = String(appt.doc_status || '').trim();
+  return st === 'cancelled' || st === 'ยกเลิก' || docSt === 'ยกเลิก';
+}
+
 function parseTimeToMinutes(
   rawTime?: string | null,
   fallbackDurationMins = 90
@@ -216,7 +222,7 @@ function evaluateOfficerForDay(
   const targetSlots: ScheduleSlotCandidate[] = [];
 
   for (const appt of dayAppointments) {
-    if (appt.status === 'cancelled' || appt.doc_status === 'ยกเลิก') continue;
+    if (isCancelledAppointment(appt)) continue;
     const candidate = appointmentToCandidate(appt);
     if (!candidate) continue;
 
@@ -675,7 +681,7 @@ function resolveSigningStatus(item: Appointment, todayIso: string): string {
     rawDoc.includes('เสร็จสิ้น') ||
     rawMain === 'completed';
 
-  if (rawDoc.includes('ยกเลิก') || rawMain === 'cancelled') {
+  if (isCancelledAppointment(item)) {
     return 'ยกเลิก';
   }
 
@@ -952,15 +958,19 @@ export default function CalendarPage() {
     '0'
   )}`;
 
+  const activeAppointments = useMemo(() => {
+    return appointments.filter((a) => !isCancelledAppointment(a));
+  }, [appointments]);
+
   const caseFilteredAppointments = useMemo(() => {
-    return appointments.filter((a) => {
+    return activeAppointments.filter((a) => {
       if (caseFilter === 'ALL') return true;
       return classifyCaseType(a.case_type) === caseFilter;
     });
-  }, [appointments, caseFilter]);
+  }, [activeAppointments, caseFilter]);
 
   const monthlyAppointments = caseFilteredAppointments.filter(
-    (a) => a.date && a.date.startsWith(monthPrefix) && a.status !== 'cancelled'
+    (a) => a.date && a.date.startsWith(monthPrefix)
   );
   const monthlyUnassignedCount = monthlyAppointments.filter(
     (a) => !a.field_officer || a.field_officer.trim() === ''
@@ -1246,7 +1256,7 @@ export default function CalendarPage() {
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                ทั้งหมด ({appointments.filter((a) => a.status !== 'cancelled').length})
+                ทั้งหมด ({activeAppointments.length})
               </button>
 
               <button
@@ -1396,7 +1406,7 @@ export default function CalendarPage() {
                     }
 
                     const dayAppts = caseFilteredAppointments.filter(
-                      (a) => a.date === cell.dateStr && a.status !== 'cancelled'
+                      (a) => a.date === cell.dateStr
                     );
                     const dayOfficers = availabilities.filter(
                       (av) => av.available_date === cell.dateStr
@@ -1561,19 +1571,12 @@ export default function CalendarPage() {
                 ) : (
                   <div className="space-y-4">
                     {selectedDayAppointments.map((item) => {
-                      const isCancelled =
-                        item.doc_status === 'ยกเลิก' ||
-                        item.status === 'cancelled';
                       const summary = buildSummaryCardData(item, todayStr);
 
                       return (
                         <div
                           key={item.id}
-                          className={`p-4 rounded-xl border space-y-3 ${
-                            isCancelled
-                              ? 'bg-slate-50 border-slate-200 opacity-60'
-                              : 'bg-white border-sky-900/15 shadow-2xs'
-                          } ${summary.caseAccent.borderLeftClass}`}
+                          className={`p-4 rounded-xl border space-y-3 bg-white border-sky-900/15 shadow-2xs ${summary.caseAccent.borderLeftClass}`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 text-[11px] font-bold">
