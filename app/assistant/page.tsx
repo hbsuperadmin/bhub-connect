@@ -1856,56 +1856,67 @@ export default function BHubAssistantPage() {
               </button>
 
               {bellOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-[26rem] rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-300 z-40 overflow-hidden">
-                  <div className="bg-[#0B2545] text-white px-4 py-3 flex items-center justify-between">
-                    <span className="text-xs font-extrabold text-white">
-                      🔔 รายการแจ้งเตือนจาก AG ({assistantBellItems.length})
-                    </span>
-                    {unreadAssistantBellCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          markAssistantBellIdsRead(assistantBellItems.map((i) => i.id))
-                        }
-                        className="text-[11px] font-bold text-amber-300 hover:underline cursor-pointer"
-                      >
-                        อ่านทั้งหมด
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="max-h-96 overflow-y-auto divide-y divide-slate-200">
-                    {assistantBellItems.length === 0 ? (
-                      <div className="p-5 text-center text-xs font-medium text-slate-600">
-                        ยังไม่มีรายการแจ้งต่อสัญญาหรือขอยกเลิกสัญญาจาก AG
-                      </div>
-                    ) : (
-                      assistantBellItems.map((item) => (
+                <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-start justify-center pt-20 px-4">
+                  <div className="w-full max-w-lg rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-300 overflow-hidden">
+                    <div className="bg-[#0B2545] text-white px-4 py-3 flex items-center justify-between gap-2">
+                      <span className="text-xs sm:text-sm font-extrabold text-white">
+                        🔔 รายการแจ้งเตือนจาก AG ({assistantBellItems.length})
+                      </span>
+                      <div className="flex items-center gap-3">
+                        {unreadAssistantBellCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              markAssistantBellIdsRead(assistantBellItems.map((i) => i.id))
+                            }
+                            className="text-xs font-bold text-amber-300 hover:underline cursor-pointer"
+                          >
+                            อ่านทั้งหมด
+                          </button>
+                        )}
                         <button
-                          key={item.id}
                           type="button"
-                          onClick={() => handleSelectBellItem(item)}
-                          className={`w-full text-left p-3.5 hover:bg-sky-50 transition cursor-pointer space-y-1 ${
-                            item.isUnread ? 'bg-amber-50/90' : 'bg-white'
-                          }`}
+                          onClick={() => setBellOpen(false)}
+                          className="text-xs font-bold text-slate-200 hover:text-white cursor-pointer"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-extrabold text-[#0B2545]">
-                              🏢 {item.roomTitle}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-extrabold shrink-0">
-                              {item.actionText}
-                            </span>
-                          </div>
-                          <div className="text-[11px] font-bold text-slate-800">
-                            👤 ส่งโดย: {item.senderAg} • 📅 {item.dateText}
-                          </div>
-                          <div className="text-[11px] text-slate-600 line-clamp-2">
-                            {item.detailText}
-                          </div>
+                          ปิด ✕
                         </button>
-                      ))
-                    )}
+                      </div>
+                    </div>
+
+                    <div className="max-h-96 overflow-y-auto divide-y divide-slate-200 bg-white">
+                      {assistantBellItems.length === 0 ? (
+                        <div className="p-6 text-center text-xs sm:text-sm font-semibold text-slate-700">
+                          ยังไม่มีรายการแจ้งต่อสัญญาหรือขอยกเลิกสัญญาจาก AG
+                        </div>
+                      ) : (
+                        assistantBellItems.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleSelectBellItem(item)}
+                            className={`w-full text-left p-4 hover:bg-sky-50 transition cursor-pointer space-y-1.5 ${
+                              item.isUnread ? 'bg-amber-50' : 'bg-white'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="text-xs sm:text-sm font-extrabold text-[#0B2545]">
+                                🏢 {item.roomTitle}
+                              </span>
+                              <span className="px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[11px] font-extrabold shrink-0">
+                                {item.actionText}
+                              </span>
+                            </div>
+                            <div className="text-xs font-bold text-slate-900">
+                              👤 ส่งโดย: {item.senderAg} • 📅 {item.dateText}
+                            </div>
+                            <div className="text-xs font-medium text-slate-700 whitespace-pre-line break-words">
+                              {item.detailText}
+                            </div>
+                          </button>
+                        ))
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
