@@ -303,8 +303,10 @@ export default function BHubAssistantPage() {
 
   const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'LEASES' | 'CARE' | 'EDITS'>('OVERVIEW');
   const [showAlertsDrawer, setShowAlertsDrawer] = useState(false);
+  const [showTransferReport, setShowTransferReport] = useState(true);
   const [showAddLeaseForm, setShowAddLeaseForm] = useState(false);
   const [showAddCareForm, setShowAddCareForm] = useState(false);
+  const [notifyingTransferId, setNotifyingTransferId] = useState<string | null>(null);
 
   const [projectNameInput, setProjectNameInput] = useState('');
   const [selectedMasterProject, setSelectedMasterProject] = useState<ProjectOption | null>(null);
@@ -520,7 +522,75 @@ export default function BHubAssistantPage() {
     }
   }
 
-  // กระดิ่งแจ้งเตือนฝั่งหน้า BHub Assistant: แสดงว่าห้องไหน / ใครส่งมา / มี Action อะไร
+  // สรุปรายการห้องที่มีการโอนต่อ เพื่อแจ้งให้แอดมิน (เช่น บัญชีญดา) ทราบว่าโอนมาจากห้องไหน / จากใคร / เมื่อไหร่
+  const transferredRoomsSummary = useMemo(() => {
+    return units
+      .filter((u) => Boolean(u.center_assignee && u.center_assignee.trim()))
+      .map((u) => {
+        const relatedEdit = editLogs.find(
+          (log) =>
+            (log.unit_id === u.id || log.bhub_code === u.bhub_code) &&
+            /โอน|center|ผู้ดูแล|โยก/i.test(`${log.edit_reason || ''} ${log.changes_summary || ''}`)
+        );
+        return {
+          unit: u,
+          id: u.id,
+          roomLabel: `${u.project_name} • ห้อง ${u.room_no}`,
+          fromAg: u.ag_pc || 'ไม่ระบุผู้โอนเดิม',
+          toAssignee: u.center_assignee || '-',
+          transferredAt: relatedEdit?.edited_at
+            ? formatThaiDateTime(relatedEdit.edited_at)
+            : u.last_contact_at
+            ? formatThaiDateTime(u.last_contact_at)
+            : 'อัปเดตในระบบแล้ว',
+        };
+      });
+  }, [units, editLogs]);
+
+  async function handleNotifyAdminTransfer(item: {
+    unit: BHubUnit;
+    roomLabel: string;
+    fromAg: string;
+    toAssignee: string;
+    transferredAt: string;
+  }) {
+    setNotifyingTransferId(item.id);
+    setStatusMessage(null);
+    setErrorMessage(null);
+
+    try {
+      const nowIso = new Date().toISOString();
+      const noticeText = `แจ้งแอดมิน (บัญชีญดา): ห้อง ${item.roomLabel} โอนจาก "${item.fromAg}" ไปให้ "${item.toAssignee}" (ข้อมูลโอน: ${item.transferredAt})`;
+
+      const { data: logData, error: logErr } = await supabase
+        .from('bhub_unit_edit_logs')
+        .insert([
+          {
+            unit_id: item.unit.id,
+            bhub_code: item.unit.bhub_code,
+            room_no: item.unit.room_no,
+            edited_by: currentAccountLabel,
+            edit_reason: noticeText,
+            changes_summary: `โอนจาก ${item.fromAg} → ${item.toAssignee}`,
+            edited_at: nowIso,
+          },
+        ])
+        .select('*')
+        .single();
+
+      if (logErr) throw logErr;
+      if (logData) {
+        setEditLogs((prev) => [logData as UnitEditLogRow, ...prev]);
+      }
+
+      setStatusMessage(`บันทึกแจ้งประวัติการโอนของ ${item.roomLabel} ให้แอดมินเรียบร้อยแล้ว`);
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'แจ้งประวัติการโอนไม่สำเร็จ');
+    } finally {
+      setNotifyingTransferId(null);
+    }
+  }
+
   const assistantBellItems = useMemo<AssistantBellItem[]>(() => {
     const unitById = new Map(units.map((u) => [u.id, u]));
     const unitByCode = new Map(
@@ -618,7 +688,6 @@ export default function BHubAssistantPage() {
     }
   }
 
-  // ส่งแจ้งเตือนกลับไปยังกระดิ่งฝั่ง AG หน้าพอร์ท เมื่อ BHub มีการดำเนินการกับข้อมูลลูกค้า
   async function pushBhubActionNotificationToAg(
     targetUnit: BHubUnit,
     actionTitle: string,
@@ -824,21 +893,22 @@ export default function BHubAssistantPage() {
     return false;
   }
 
-  const availableMonths = useMemo(() => {
-    const set = new Set<string>();
-    units.forEach((u) => {
-      if (u.latest_lease_end && u.latest_lease_end.length >= 7) {
-        set.add(u.latest_lease_end.slice(0, 7));
-      }
-      if (u.system_entry_date && u.system_entry_date.length >= 7) {
-        set.add(u.system_entry_date.slice(0, 7));
-      }
-    });
-    return Array.from(set).sort().reverse();
-  }, [units]);
-
+  // คัดห้องที่ถูกโอนไปให้ผู้ดูแลอื่น (center_assignee) ออกจากรายการค้นหาที่ต้องจัดการ
   const filteredUnits = useMemo(() => {
     return units.filter((u) => {
+      const hasCenterAssignee = Boolean(u.center_assignee && u.center_assignee.trim());
+      if (hasCenterAssignee) {
+        if (employeeFilter === 'ALL') {
+          return false;
+        }
+        const matchesSelectedAssignee = String(u.center_assignee || '')
+          .toLowerCase()
+          .includes(employeeFilter.toLowerCase());
+        if (!matchesSelectedAssignee) {
+          return false;
+        }
+      }
+
       if (statusFilter !== 'ALL' && u.portfolio_status !== statusFilter) return false;
 
       if (groupFilter === 'CREATED' && !u.has_resident_group) return false;
@@ -1771,7 +1841,6 @@ export default function BHubAssistantPage() {
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
-            {/* กระดิ่งแจ้งเตือนฝั่ง BHub Assistant: ห้องไหน / ใครส่งมา / มี Action อะไร */}
             <div className="relative">
               <button
                 type="button"
@@ -1845,6 +1914,17 @@ export default function BHubAssistantPage() {
 
             <button
               type="button"
+              onClick={() => setShowTransferReport((prev) => !prev)}
+              className="px-3.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-950 text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
+            >
+              <span>🔄 ประวัติการโอนห้อง</span>
+              <span className="px-2 py-0.5 rounded-full bg-indigo-700 text-white text-[11px] font-bold">
+                {transferredRoomsSummary.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowAlertsDrawer((prev) => !prev)}
               className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer flex items-center gap-2 ${
                 totalAlerts > 0
@@ -1891,6 +1971,66 @@ export default function BHubAssistantPage() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-8 py-6 space-y-5">
+        {showTransferReport && transferredRoomsSummary.length > 0 && (
+          <div className="bg-white rounded-2xl border border-indigo-200 p-4 sm:p-5 shadow-xs space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-extrabold text-indigo-950">
+                  🔄 รายการห้องที่มีการโอนดูแลต่อ (แจ้งแอดมิน • บัญชีญดา): โอนจากห้องไหน / จากใคร / เมื่อไหร่
+                </h2>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  ห้องที่ถูกโอนไปให้ผู้ดูแลต่อแล้วจะถูกคัดออกจากรายการค้นหาที่ค้างจัดการ เพื่อให้เหลือเฉพาะห้องที่ยังไม่ได้โอน
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTransferReport(false)}
+                className="text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                ซ่อนกล่องนี้ ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto">
+              {transferredRoomsSummary.map((tr) => (
+                <div
+                  key={tr.id}
+                  className="p-3 rounded-xl bg-indigo-50/50 border border-indigo-200/80 flex flex-col justify-between gap-2"
+                >
+                  <div className="space-y-1">
+                    <div className="font-extrabold text-[#0B2545]">🏢 {tr.roomLabel}</div>
+                    <div className="text-[11px] font-semibold text-slate-800">
+                      โอนจาก: <span className="text-rose-700">{tr.fromAg}</span> → โอนให้:{' '}
+                      <span className="text-emerald-800">{tr.toAssignee}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-600">🕒 โอนเมื่อ: {tr.transferredAt}</div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedUnitId(tr.id);
+                        setActiveTab('EDITS');
+                      }}
+                      className="text-[11px] font-bold text-indigo-800 hover:underline cursor-pointer"
+                    >
+                      ดูประวัติแฟ้ม →
+                    </button>
+                    <button
+                      type="button"
+                      disabled={notifyingTransferId === tr.id}
+                      onClick={() => handleNotifyAdminTransfer(tr)}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {notifyingTransferId === tr.id ? 'กำลังแจ้ง...' : '✓ แจ้งแอดมิน (บัญชีญดา)'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -1923,7 +2063,8 @@ export default function BHubAssistantPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-bold text-[#0B2545] text-sm">
-                📋 สรุปผลการค้นหาปัจจุบัน: พบ {searchReportSummary.totalRooms} ห้อง
+                📋 สรุปผลการค้นหาปัจจุบัน (ห้องที่ยังไม่ได้โอน): พบ {searchReportSummary.totalRooms}{' '}
+                ห้อง
               </span>
               <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
                 สร้างกลุ่มลูกบ้านแล้ว {searchReportSummary.groupCreatedCount} /{' '}
@@ -3293,7 +3434,7 @@ export default function BHubAssistantPage() {
                         ประวัติการแก้ไขข้อมูลแฟ้มห้อง (Audit Log)
                       </h3>
                       <p className="text-slate-400 mt-0.5">
-                        บันทึกทุกครั้งที่มีการแก้ไขชื่อโครงการ เลขห้อง ผู้ติดต่อ หรือสถานะกลุ่มลูกบ้าน
+                        บันทึกทุกครั้งที่มีการแก้ไขชื่อโครงการ เลขห้อง ผู้ติดต่อ การโอน หรือสถานะกลุ่มลูกบ้าน
                       </p>
                     </div>
 
