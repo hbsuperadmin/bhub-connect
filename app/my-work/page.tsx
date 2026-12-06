@@ -24,6 +24,8 @@ interface Appointment {
   date: string;
   time_slot?: string;
   time?: string;
+  actual_time?: string | null;
+  time_confirmed?: boolean | null;
   case_type: string;
   agent_name?: string;
   ag_pc?: string | null;
@@ -152,6 +154,42 @@ function getHoursUntilAppointment(dateStr?: string, slotStr?: string): number | 
   return (apptDate.getTime() - Date.now()) / (1000 * 60 * 60);
 }
 
+function extractExactAppointmentTime(item: Appointment): string {
+  if (item.actual_time && String(item.actual_time).trim()) {
+    return String(item.actual_time).trim();
+  }
+  const notes = String(item.notes || '');
+  const tagMatch =
+    notes.match(/\[เวลานัดจริง:\s*([^\]]+)\]/i) ||
+    notes.match(/(?:เวลานัดจริง|เวลานัด|นัดเวลา|เวลาเริ่ม|Time)\s*:?\s*(\d{1,2}[:.]\d{2})/i) ||
+    notes.match(/นัดทำสัญญา\s*(\d{1,2}[:.]\d{2})/i);
+
+  if (tagMatch && tagMatch[1]) {
+    return tagMatch[1].trim().replace('.', ':');
+  }
+
+  const rawTime = String(item.time || '').trim();
+  if (rawTime && !rawTime.includes('-') && !rawTime.includes('–')) {
+    return rawTime.slice(0, 5);
+  }
+  return '';
+}
+
+function isAppointmentTimeConfirmed(item: Appointment): boolean {
+  if (typeof item.time_confirmed === 'boolean') {
+    return item.time_confirmed;
+  }
+  const notes = String(item.notes || '');
+  if (/\[สถานะเวลา:\s*รอยืนยัน/i.test(notes) || /ยังไม่คอนเฟิร์มเวลา|ยังไม่ชัวร์เวลา/i.test(notes)) {
+    return false;
+  }
+  if (/\[สถานะเวลา:\s*ยืนยันเวลานัดแล้ว\]/i.test(notes)) {
+    return true;
+  }
+  // หากระบุเวลานัดจริงเฉพาะจุดไว้แล้วและไม่ได้ระบุว่ายังไม่คอนเฟิร์ม ให้ถือว่ายืนยันเวลาแล้ว
+  return Boolean(extractExactAppointmentTime(item));
+}
+
 function extractAdminAssignee(rawNotes?: string | null): string {
   if (!rawNotes) return '';
   const match = rawNotes.match(/\[ธุรการรับงาน:\s*([^\]]+)\]/);
@@ -181,6 +219,8 @@ function cleanAgTagFromText(raw?: string | null): string {
   return raw
     .replace(/\[AG\(PC\):[^\]]*\]/gi, '')
     .replace(/\[ธุรการรับงาน:\s*[^\]]*\]/gi, '')
+    .replace(/\[เวลานัดจริง:\s*[^\]]*\]/gi, '')
+    .replace(/\[สถานะเวลา:\s*[^\]]*\]/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
@@ -214,7 +254,6 @@ export default function AgentDashboardPage() {
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentYearMonth());
   const [searchTerm, setSearchTerm] = useState('');
 
-  // ตัวกรองพอร์ทห้องเช่าของ AG
   const [portfolioCardFilter, setPortfolioCardFilter] = useState<PortfolioCardFilter>('ALL');
   const [portfolioSearch, setPortfolioSearch] = useState('');
   const [copiedUnitId, setCopiedUnitId] = useState<string | null>(null);
@@ -223,9 +262,19 @@ export default function AgentDashboardPage() {
   const [editNameInput, setEditNameInput] = useState('');
   const [savingName, setSavingName] = useState(false);
 
+  // Modal ยืนยัน / แก้ไขเวลานัดจริงกับลูกค้า
+  const [timeTarget, setTimeTarget] = useState<Appointment | null>(null);
+  const [exactTimeInput, setExactTimeInput] = useState<string>('');
+  const [timeConfirmedInput, setTimeConfirmedInput] = useState<boolean>(true);
+  const [timeNoteInput, setTimeNoteInput] = useState<string>('');
+  const [savingExactTime, setSavingExactTime] = useState<boolean>(false);
+
+  // Modal เลื่อนนัด
   const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(null);
   const [newDate, setNewDate] = useState<string>('');
   const [newSlot, setNewSlot] = useState<string>('09:00 - 10:30');
+  const [newActualTime, setNewActualTime] = useState<string>('');
+  const [newTimeConfirmed, setNewTimeConfirmed] = useState<boolean>(false);
   const [rescheduleReason, setRescheduleReason] = useState<string>('');
   const [dateAvailabilities, setDateAvailabilities] = useState<FieldAvailability[]>([]);
   const [loadingAvail, setLoadingAvail] = useState<boolean>(false);
@@ -385,6 +434,91 @@ export default function AgentDashboardPage() {
     }
   }
 
+  function openExactTimeModal(job: Appointment) {
+    const existingExact = extractExactAppointmentTime(job);
+    const slotStartMatch = String(job.time_slot || job.time || '').match(/(\d{1,2}:\d{2})/);
+    setTimeTarget(job);
+    setExactTimeInput(existingExact || (slotStartMatch ? slotStartMatch[1].padStart(5, '0') : ''));
+    setTimeConfirmedInput(isAppointmentTimeConfirmed(job));
+    setTimeNoteInput('');
+  }
+
+  async function handleSaveExactTime(e: React.FormEvent) {
+    e.preventDefault();
+    if (!timeTarget) return;
+
+    const cleanTime = exactTimeInput.trim();
+    if (!cleanTime) {
+      showToast('error', 'กรุณาระบุเวลานัดจริงกับลูกค้าค่ะ');
+      return;
+    }
+
+    setSavingExactTime(true);
+    try {
+      const actorName = currentUser?.full_name || currentUser?.name || 'AG';
+      const statusLabel = timeConfirmedInput ? 'ยืนยันเวลานัดแล้ว' : 'รอยืนยันเวลานัดจริง';
+      const existingAdmin = extractAdminAssignee(timeTarget.notes);
+      const cleanedBase = cleanAgTagFromText(timeTarget.notes);
+
+      const historyEntry = `[AG อัปเดตเวลานัดจริง: ${cleanTime} น. (${statusLabel}) โดย ${actorName}${
+        timeNoteInput.trim() ? ` • ${timeNoteInput.trim()}` : ''
+      }]`;
+
+      const updatedNotes = [
+        cleanedBase,
+        existingAdmin ? `[ธุรการรับงาน: ${existingAdmin}]` : '',
+        `[เวลานัดจริง: ${cleanTime}]`,
+        `[สถานะเวลา: ${statusLabel}]`,
+        historyEntry,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const updatePayload: Record<string, any> = {
+        actual_time: cleanTime,
+        time_confirmed: timeConfirmedInput,
+        notes: updatedNotes,
+      };
+
+      const { error } = await supabase
+        .from('appointments')
+        .update(updatePayload)
+        .eq('id', timeTarget.id);
+
+      if (error) {
+        // กรณียังไม่ได้เพิ่มคอลัมน์ actual_time / time_confirmed ใน DB ให้บันทึกลง notes ได้ทันที
+        const fallbackRes = await supabase
+          .from('appointments')
+          .update({ notes: updatedNotes })
+          .eq('id', timeTarget.id);
+        if (fallbackRes.error) throw fallbackRes.error;
+      }
+
+      setAppointments((prev) =>
+        prev.map((a) =>
+          a.id === timeTarget.id
+            ? {
+                ...a,
+                actual_time: cleanTime,
+                time_confirmed: timeConfirmedInput,
+                notes: updatedNotes,
+              }
+            : a
+        )
+      );
+
+      showToast(
+        'success',
+        `บันทึกเวลานัดจริง ${cleanTime} น. (${statusLabel}) เรียบร้อยแล้ว`
+      );
+      setTimeTarget(null);
+    } catch (err: any) {
+      showToast('error', err?.message || 'บันทึกเวลานัดจริงไม่สำเร็จ');
+    } finally {
+      setSavingExactTime(false);
+    }
+  }
+
   function openRescheduleModal(job: Appointment) {
     const hoursLeft = getHoursUntilAppointment(job.date, job.time_slot || job.time);
     if (hoursLeft !== null && hoursLeft < 24) {
@@ -398,6 +532,8 @@ export default function AgentDashboardPage() {
     setRescheduleTarget(job);
     setNewDate(job.date || '');
     setNewSlot(job.time_slot || job.time || '09:00 - 10:30');
+    setNewActualTime(extractExactAppointmentTime(job));
+    setNewTimeConfirmed(isAppointmentTimeConfirmed(job));
     setRescheduleReason('');
   }
 
@@ -448,25 +584,31 @@ export default function AgentDashboardPage() {
       const oldDateStr = formatDisplayDate(rescheduleTarget.date);
       const oldSlotStr = rescheduleTarget.time_slot || rescheduleTarget.time || '-';
       const newDateStr = formatDisplayDate(newDate);
+      const cleanNewActual = newActualTime.trim();
+      const timeStatusLabel = newTimeConfirmed ? 'ยืนยันเวลานัดแล้ว' : 'รอยืนยันเวลานัดจริง';
 
       const historyEntry = `[เลื่อนนัดจาก ${oldDateStr} (${oldSlotStr}) → ${newDateStr} (${newSlot})${
-        rescheduleReason.trim() ? ` • เหตุผล: ${rescheduleReason.trim()}` : ''
-      }]`;
+        cleanNewActual ? ` • นัดจริง ${cleanNewActual} น. (${timeStatusLabel})` : ''
+      }${rescheduleReason.trim() ? ` • เหตุผล: ${rescheduleReason.trim()}` : ''}]`;
 
       const existingAdmin = extractAdminAssignee(rescheduleTarget.notes);
       const cleanedExistingNotes = cleanAgTagFromText(rescheduleTarget.notes);
       const updatedNotes = [
         cleanedExistingNotes,
         existingAdmin ? `[ธุรการรับงาน: ${existingAdmin}]` : '',
+        cleanNewActual ? `[เวลานัดจริง: ${cleanNewActual}]` : '',
+        `[สถานะเวลา: ${timeStatusLabel}]`,
         historyEntry,
       ]
         .filter(Boolean)
         .join('\n');
 
-      const updatePayload = {
+      const updatePayload: Record<string, any> = {
         date: newDate,
         time: newSlot,
         time_slot: newSlot,
+        actual_time: cleanNewActual || null,
+        time_confirmed: newTimeConfirmed,
         field_officer: null,
         assign_status: 'รอรับงาน',
         status: 'รอดำเนินการ',
@@ -478,11 +620,39 @@ export default function AgentDashboardPage() {
         .update(updatePayload)
         .eq('id', rescheduleTarget.id);
 
-      if (error) throw error;
+      if (error) {
+        const fallbackPayload = {
+          date: newDate,
+          time: newSlot,
+          time_slot: newSlot,
+          field_officer: null,
+          assign_status: 'รอรับงาน',
+          status: 'รอดำเนินการ',
+          notes: updatedNotes,
+        };
+        const fallbackRes = await supabase
+          .from('appointments')
+          .update(fallbackPayload)
+          .eq('id', rescheduleTarget.id);
+        if (fallbackRes.error) throw fallbackRes.error;
+      }
 
       setAppointments((prev) =>
         prev.map((a) =>
-          a.id === rescheduleTarget.id ? { ...a, ...updatePayload } : a
+          a.id === rescheduleTarget.id
+            ? {
+                ...a,
+                date: newDate,
+                time: newSlot,
+                time_slot: newSlot,
+                actual_time: cleanNewActual || null,
+                time_confirmed: newTimeConfirmed,
+                field_officer: null,
+                assign_status: 'รอรับงาน',
+                status: 'รอดำเนินการ',
+                notes: updatedNotes,
+              }
+            : a
         )
       );
 
@@ -541,10 +711,14 @@ export default function AgentDashboardPage() {
       const bellReadyTag = `[AG แก้ไขเสร็จแล้ว: ${actorName} • ${detailParts.join(' • ')}]`;
 
       const existingAdmin = extractAdminAssignee(trackingTarget.notes);
+      const existingExact = extractExactAppointmentTime(trackingTarget);
+      const existingTimeConf = isAppointmentTimeConfirmed(trackingTarget);
       const cleanedExistingNotes = cleanAgTagFromText(trackingTarget.notes);
       const updatedNotes = [
         cleanedExistingNotes,
         existingAdmin ? `[ธุรการรับงาน: ${existingAdmin}]` : '',
+        existingExact ? `[เวลานัดจริง: ${existingExact}]` : '',
+        `[สถานะเวลา: ${existingTimeConf ? 'ยืนยันเวลานัดแล้ว' : 'รอยืนยันเวลานัดจริง'}]`,
         bellReadyTag,
       ]
         .filter(Boolean)
@@ -842,7 +1016,6 @@ export default function AgentDashboardPage() {
     const raw = [
       currentUser.name,
       currentUser.full_name,
-      currentUser.email_prefix,
       ...(currentUser.previous_names || []),
     ];
     return Array.from(
@@ -850,7 +1023,7 @@ export default function AgentDashboardPage() {
         raw
           .filter(Boolean)
           .map((n) => String(n).trim().toLowerCase())
-          .filter((n) => n.length > 0)
+          .filter((n) => n.length >= 2)
       )
     );
   }, [currentUser]);
@@ -864,9 +1037,12 @@ export default function AgentDashboardPage() {
 
       return myCandidateNames.some(
         (myName) =>
-          (pc && pc.includes(myName)) ||
-          (fo && fo.includes(myName)) ||
-          (assignee && assignee.includes(myName))
+          pc === myName ||
+          pc.includes(myName) ||
+          fo === myName ||
+          fo.includes(myName) ||
+          assignee === myName ||
+          assignee.includes(myName)
       );
     });
   }, [portfolioUnits, myCandidateNames]);
@@ -972,7 +1148,6 @@ export default function AgentDashboardPage() {
       const agPcField = String(item.ag_pc || '').trim().toLowerCase();
       const agFoField = String(item.ag_fo || '').trim().toLowerCase();
       const foField = String(item.field_officer || '').trim().toLowerCase();
-      const notesField = String(item.notes || '').trim().toLowerCase();
 
       return myCandidateNames.some(
         (myName) =>
@@ -981,8 +1156,7 @@ export default function AgentDashboardPage() {
           (agPcField !== 'ไม่มี' && agPcField.includes(myName)) ||
           (agFoField !== 'ไม่มี' && agFoField.includes(myName)) ||
           foField === myName ||
-          foField.includes(myName) ||
-          notesField.includes(myName)
+          foField.includes(myName)
       );
     });
   }, [appointments, myCandidateNames]);
@@ -1495,7 +1669,6 @@ export default function AgentDashboardPage() {
           )}
         </div>
 
-        {/* ส่วนสรุปคิวงานของฉันประจำเดือน */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
             <div>
@@ -1665,6 +1838,9 @@ export default function AgentDashboardPage() {
               const isDocIssue = item.doc_status === 'ต้องแก้ไขเอกสาร';
               const { baseNote, historyItems } = parseNotesAndHistory(item.notes);
 
+              const exactApptTime = extractExactAppointmentTime(item);
+              const timeConfirmed = isAppointmentTimeConfirmed(item);
+
               const hoursUntilAppt = getHoursUntilAppointment(
                 item.date,
                 item.time_slot || item.time
@@ -1703,14 +1879,39 @@ export default function AgentDashboardPage() {
                         )}
                       </div>
 
-                      <div className="text-xs text-slate-600">
-                        📅 วันทำสัญญา:{' '}
-                        <span className="font-semibold">{formatDisplayDate(item.date)}</span> • ⏰
-                        เวลา:{' '}
-                        <span className="font-semibold">
-                          {item.time_slot || item.time || '-'}
-                        </span>{' '}
-                        • ผู้ลงคิว: <span>{item.agent_name || '-'}</span>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                        <span>
+                          📅 วันทำสัญญา:{' '}
+                          <span className="font-semibold">{formatDisplayDate(item.date)}</span>
+                        </span>
+                        <span>•</span>
+                        <span>
+                          ⏰ กรอบรอบ:{' '}
+                          <span className="font-semibold">
+                            {item.time_slot || item.time || '-'}
+                          </span>
+                        </span>
+
+                        {exactApptTime ? (
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                              timeConfirmed
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                : 'bg-amber-50 text-amber-900 border-amber-300'
+                            }`}
+                          >
+                            🕒 นัดจริง {exactApptTime} น. (
+                            {timeConfirmed ? '✓ ยืนยันเวลานัดแล้ว' : '⏳ รอยืนยันเวลานัดจริง'})
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                            ⏳ ยังไม่ระบุเวลานัดจริงกับลูกค้า
+                          </span>
+                        )}
+
+                        <span>
+                          • ผู้ลงคิว: <span>{item.agent_name || '-'}</span>
+                        </span>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700">
@@ -1808,6 +2009,16 @@ export default function AgentDashboardPage() {
                         </span>
                       ) : (
                         <>
+                          {!isSignedComplete && (
+                            <button
+                              type="button"
+                              onClick={() => openExactTimeModal(item)}
+                              className="px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold transition cursor-pointer"
+                            >
+                              🕒 ยืนยัน/แก้เวลานัดจริง
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => openTrackingModal(item)}
@@ -1933,6 +2144,120 @@ export default function AgentDashboardPage() {
           )}
         </div>
       </div>
+
+      {/* Modal ยืนยัน / แก้ไขเวลานัดจริงกับลูกค้า */}
+      {timeTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveExactTime}
+            className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-slate-900">
+                  🕒 ยืนยัน / แก้ไขเวลานัดจริงกับลูกค้า
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  โครงการ{' '}
+                  <span className="font-semibold text-slate-800">
+                    {timeTarget.project_name}
+                  </span>{' '}
+                  ห้อง{' '}
+                  <span className="font-semibold text-slate-800">{timeTarget.room_no}</span> •
+                  รอบเวลา: <strong>{timeTarget.time_slot || timeTarget.time || '-'}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTimeTarget(null)}
+                className="text-slate-400 hover:text-slate-700 text-sm font-bold px-2 py-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                เวลานัดจริงกับลูกค้า (เช่น 15:00) <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="time"
+                required
+                value={exactTimeInput}
+                onChange={(e) => setExactTimeInput(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-700">
+                สถานะการยืนยันเวลานัด:
+              </label>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setTimeConfirmedInput(true)}
+                  className={`p-3 rounded-xl border text-left font-bold transition cursor-pointer ${
+                    timeConfirmedInput
+                      ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                      : 'bg-white border-slate-200 text-slate-600'
+                  }`}
+                >
+                  ✓ ยืนยันเวลานัดแล้ว
+                  <div className="text-[10px] font-normal mt-0.5">
+                    ลูกค้าและทุกฝ่ายคอนเฟิร์มเวลาเป๊ะแล้ว
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTimeConfirmedInput(false)}
+                  className={`p-3 rounded-xl border text-left font-bold transition cursor-pointer ${
+                    !timeConfirmedInput
+                      ? 'bg-amber-50 border-amber-500 text-amber-900'
+                      : 'bg-white border-slate-200 text-slate-600'
+                  }`}
+                >
+                  ⏳ รอยืนยันเวลานัดจริง
+                  <div className="text-[10px] font-normal mt-0.5">
+                    ลงเวลาคร่าวๆ ไว้ก่อน อาจมีการปรับเวลา
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                หมายเหตุเพิ่มเติมเรื่องเวลา (ถ้ามี)
+              </label>
+              <input
+                type="text"
+                value={timeNoteInput}
+                onChange={(e) => setTimeNoteInput(e.target.value)}
+                placeholder="เช่น คอนเฟิร์มเวลา 15:00 น. กับผู้เช่าแล้ว..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+
+            <div className="pt-2 flex flex-col sm:flex-row gap-2">
+              <button
+                type="submit"
+                disabled={savingExactTime}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold transition disabled:opacity-50 cursor-pointer"
+              >
+                {savingExactTime ? 'กำลังบันทึก...' : '✓ บันทึกเวลานัดจริง'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTimeTarget(null)}
+                className="py-2.5 px-4 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold transition cursor-pointer"
+              >
+                ปิดหน้าต่าง
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {trackingTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
@@ -2105,6 +2430,31 @@ export default function AgentDashboardPage() {
                     </button>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-200">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  เวลานัดจริงในรอบใหม่ (ถ้าทราบแล้ว)
+                </label>
+                <input
+                  type="time"
+                  value={newActualTime}
+                  onChange={(e) => setNewActualTime(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900"
+                />
+              </div>
+              <div className="flex items-end">
+                <label className="flex items-center gap-2 text-xs font-bold text-emerald-950 cursor-pointer pb-2">
+                  <input
+                    type="checkbox"
+                    checked={newTimeConfirmed}
+                    onChange={(e) => setNewTimeConfirmed(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                  />
+                  <span>ยืนยันเวลานัดจริงกับลูกค้าแล้ว</span>
+                </label>
               </div>
             </div>
 
