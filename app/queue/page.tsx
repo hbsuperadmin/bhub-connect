@@ -22,6 +22,10 @@ interface Task {
   field_officer?: string | null;
   contract_location?: string | null;
   need_postal_delivery?: boolean | null;
+  appt_date?: string | null;
+  appt_time_slot?: string | null;
+  appt_actual_time?: string | null;
+  appt_time_confirmed?: boolean | null;
   appt_notes?: string | null;
   appt_doc_status?: string | null;
   appt_status?: string | null;
@@ -93,9 +97,45 @@ function buildMonthIso(d: Date): string {
   return `${yyyy}-${mm}`;
 }
 
+function parseThaiSlashDateToIso(raw?: string | null): string | null {
+  if (!raw) return null;
+  const match = raw.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!match) return null;
+  const dd = match[1].padStart(2, '0');
+  const mm = match[2].padStart(2, '0');
+  let yyyy = Number(match[3]);
+  if (yyyy >= 2400) {
+    yyyy -= 543;
+  }
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function extractFieldFromNotes(notes: string, label: string): string | null {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`${escaped}:\\s*([^|•\\]\\)\\n]+)`, 'i');
+  const match = notes.match(regex);
+  return match ? match[1].trim() : null;
+}
+
+function resolveSigningAppointmentDateIso(task: Task): string | null {
+  const combined = `${task.notes || ''}\n${task.appt_notes || ''}`;
+  const taggedThaiDate = extractFieldFromNotes(combined, 'วันที่นัดทำสัญญา');
+  const isoFromTag = parseThaiSlashDateToIso(taggedThaiDate);
+  if (isoFromTag) return isoFromTag;
+
+  if (task.due_date && task.due_date.length >= 10) {
+    return task.due_date.slice(0, 10);
+  }
+  if (task.appt_date && task.appt_date.length >= 10) {
+    return task.appt_date.slice(0, 10);
+  }
+  return null;
+}
+
 function getTaskMonthIso(task: Task): string {
-  if (task.due_date && task.due_date.length >= 7) {
-    return task.due_date.slice(0, 7);
+  const resolvedDate = resolveSigningAppointmentDateIso(task);
+  if (resolvedDate && resolvedDate.length >= 7) {
+    return resolvedDate.slice(0, 7);
   }
   if (task.created_at && task.created_at.length >= 7) {
     return task.created_at.slice(0, 7);
@@ -116,13 +156,6 @@ function formatThaiMonthLabel(monthIso: string): string {
     return `${thaiMonths[monthIndex]} ${buddhistYear}`;
   }
   return monthIso;
-}
-
-function extractFieldFromNotes(notes: string, label: string): string | null {
-  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const regex = new RegExp(`${escaped}:\\s*([^|•\\]\\)\\n]+)`, 'i');
-  const match = notes.match(regex);
-  return match ? match[1].trim() : null;
 }
 
 function categorizeDetailItem(label: string): 'contract' | 'finance' | 'parties' {
@@ -172,6 +205,21 @@ function parseStructuredDetails(task: Task) {
     fo ||
     extractFieldFromNotes(combined, 'AG') ||
     'ไม่ระบุ AG';
+
+  const signingDateIso = resolveSigningAppointmentDateIso(task);
+
+  const exactTimeFromTag =
+    (task.appt_actual_time || '').trim() ||
+    extractFieldFromNotes(combined, 'เวลานัดจริง') ||
+    (combined.match(/(?:เวลา|นัดเวลา|Time)\s*:?\s*(\d{1,2}[:.]\d{2})/i)?.[1] || '').replace('.', ':') ||
+    null;
+
+  const timeStatusTag = extractFieldFromNotes(combined, 'สถานะเวลา') || '';
+  const isTimeConfirmed =
+    typeof task.appt_time_confirmed === 'boolean'
+      ? task.appt_time_confirmed
+      : timeStatusTag.includes('ยืนยันเวลานัดแล้ว') ||
+        (Boolean(exactTimeFromTag) && !/ยังไม่คอนเฟิร์มเวลา|รอยืนยัน/i.test(combined));
 
   const contractBlockMatch = combined.match(/\[ข้อมูลออกสัญญาจาก AG:\s*([^\]]+)\]/i);
   const detailItems: Array<{ label: string; value: string; category: 'contract' | 'finance' | 'parties' }> = [];
@@ -281,6 +329,9 @@ function parseStructuredDetails(task: Task) {
     fo,
     fieldOfficer,
     isNoFieldNeeded,
+    signingDateIso,
+    exactTimeFromTag,
+    isTimeConfirmed,
     contractLocation,
     needPostalDelivery,
     tracking,
@@ -426,6 +477,10 @@ export default function QueuePage() {
           field_officer: linked?.field_officer ?? null,
           contract_location: linked?.contract_location ?? null,
           need_postal_delivery: linked?.need_postal_delivery ?? null,
+          appt_date: linked?.date ?? null,
+          appt_time_slot: linked?.time_slot ?? linked?.time ?? null,
+          appt_actual_time: linked?.actual_time ?? null,
+          appt_time_confirmed: linked?.time_confirmed ?? null,
           appt_notes: linked?.notes ?? null,
           appt_doc_status: linked?.doc_status ?? null,
           appt_status: linked?.status ?? null,
@@ -866,7 +921,13 @@ export default function QueuePage() {
     const lines = [
       `โครงการ/ห้อง: ${info.headerLine || '-'}`,
       `ประเภทงาน: ${info.contractKindLabel} (${info.docIssuer || '-'})`,
-      `กำหนดนัด: ${formatDisplayDate(task.due_date)}`,
+      `วันนัดทำสัญญา: ${formatDisplayDate(info.signingDateIso)}${
+        info.exactTimeFromTag
+          ? ` • นัดจริง ${info.exactTimeFromTag} น. (${
+              info.isTimeConfirmed ? 'ยืนยันแล้ว' : 'รอยืนยันเวลา'
+            })`
+          : ''
+      }`,
       `AG (PC): ${info.pc || '-'} | AG (FO): ${info.fo || '-'} | ภาคสนาม: ${info.fieldOfficer || 'รอรับงาน'}`,
       info.isForeigner ? `⚠️ ลูกค้าต่างชาติ: ต้องทำ TM30 (${info.tm30Handler || '-'})` : '',
       ...info.detailItems.map((d) => `${d.label}: ${d.value}`),
@@ -1141,7 +1202,7 @@ export default function QueuePage() {
 
               <div>
                 <label className="block text-xs font-bold text-[#0B2545] mb-1">
-                  วันครบกำหนด
+                  วันนัดทำสัญญา
                 </label>
                 <input
                   type="date"
@@ -1348,8 +1409,20 @@ export default function QueuePage() {
                           📦 สถานะเอกสาร: {info.docHolder || 'อยู่กับธุรการ (รอจัดทำ)'}
                         </span>
                         <span className="px-3 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold">
-                          📅 กำหนดนัด: {formatDisplayDate(task.due_date)}
+                          📅 วันนัดทำสัญญา: {formatDisplayDate(info.signingDateIso)}
                         </span>
+                        {info.exactTimeFromTag && (
+                          <span
+                            className={`px-3 py-1 rounded-lg font-bold border ${
+                              info.isTimeConfirmed
+                                ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                                : 'bg-amber-50 text-amber-900 border-amber-300'
+                            }`}
+                          >
+                            🕒 นัดจริง {info.exactTimeFromTag} น. (
+                            {info.isTimeConfirmed ? '✓ ยืนยันเวลาแล้ว' : '⏳ รอยืนยันเวลา'})
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -1582,9 +1655,15 @@ export default function QueuePage() {
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                    <div className="text-xs font-bold text-slate-500">📅 กำหนดนัดทำสัญญา</div>
+                    <div className="text-xs font-bold text-slate-500">📅 วันนัดทำสัญญา</div>
                     <div className="font-extrabold text-slate-900 mt-0.5">
-                      {formatDisplayDate(inspectTask.due_date)}
+                      {formatDisplayDate(inspectedInfo.signingDateIso)}
+                      {inspectedInfo.exactTimeFromTag && (
+                        <span className="block text-xs font-bold text-emerald-700 mt-0.5">
+                          🕒 นัดจริง {inspectedInfo.exactTimeFromTag} น. (
+                          {inspectedInfo.isTimeConfirmed ? 'ยืนยันเวลาแล้ว' : 'รอยืนยันเวลา'})
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
