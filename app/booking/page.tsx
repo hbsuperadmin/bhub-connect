@@ -367,7 +367,7 @@ export default function BookingPage() {
   const [agFoMode, setAgFoMode] = useState<CoAgentMode>('none');
   const [agFoCustom, setAgFoCustom] = useState<string>('');
 
-  // วันนัดหมาย & รอบเวลา & เวลานัดจริงกับลูกค้า & สถานะการยืนยันเวลา
+  // วันนัดทำสัญญา (ใช้เป็นค่าเดียวทั้งตารางคิวและฝ่ายออกสัญญา เพื่อไม่ให้สับสนกับวันเริ่มสัญญา)
   const [date, setDate] = useState<string>('');
   const [selectedSlot, setSelectedSlot] = useState<string>('09:00 - 10:30');
   const [actualClientTime, setActualClientTime] = useState<string>('');
@@ -375,10 +375,6 @@ export default function BookingPage() {
   const [meetingParties, setMeetingParties] =
     useState<MeetingPartyOption>('ผู้เช่า+เจ้าของ');
   const [notes, setNotes] = useState<string>('');
-
-  const [contractSigningAppointmentDate, setContractSigningAppointmentDate] =
-    useState<string>('');
-  const [hasCustomSigningDate, setHasCustomSigningDate] = useState<boolean>(false);
 
   const [contractType, setContractType] = useState<string>(CONTRACT_TYPES[0]);
   const [documentIssuer, setDocumentIssuer] = useState<DocumentIssuer>('B-Tenancy');
@@ -438,18 +434,14 @@ export default function BookingPage() {
   useEffect(() => {
     const today = getTodayIsoDate();
     setDate(today);
-    setContractSigningAppointmentDate(today);
     loadInitialData();
   }, []);
 
   useEffect(() => {
     if (date) {
       fetchFieldAvailability(date);
-      if (!hasCustomSigningDate) {
-        setContractSigningAppointmentDate(date);
-      }
     }
-  }, [date, hasCustomSigningDate]);
+  }, [date]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -832,10 +824,8 @@ export default function BookingPage() {
       return `[ข้อมูลภาคสนามจาก AG: ${lines.join(' | ')}]`;
     }
 
-    if (contractSigningAppointmentDate) {
-      lines.push(
-        `วันที่นัดทำสัญญา: ${formatThaiDateFromIso(contractSigningAppointmentDate)}`
-      );
+    if (date) {
+      lines.push(`วันที่นัดทำสัญญา: ${formatThaiDateFromIso(date)}`);
     }
     lines.push(`วันทำสัญญาพบ: ${meetingParties}`);
     if (contractType.trim()) lines.push(`ประเภทสัญญา: ${contractType.trim()}`);
@@ -894,8 +884,6 @@ export default function BookingPage() {
     setAgFoMode('none');
     setAgFoCustom('');
     setDate(today);
-    setContractSigningAppointmentDate(today);
-    setHasCustomSigningDate(false);
     setSelectedSlot('09:00 - 10:30');
     setActualClientTime('');
     setIsClientTimeConfirmed(false);
@@ -945,7 +933,7 @@ export default function BookingPage() {
     setErrorMsg('');
 
     if (!resolvedProjectNameEn || !roomNo.trim() || !date) {
-      setErrorMsg('กรุณาระบุชื่อโครงการ เลขห้อง และวันที่ให้ครบถ้วน');
+      setErrorMsg('กรุณาระบุชื่อโครงการ เลขห้อง และวันนัดทำสัญญาให้ครบถ้วน');
       return;
     }
 
@@ -1071,7 +1059,7 @@ export default function BookingPage() {
             task_type: 'contract_sign',
             priority: 'normal',
             status: 'queued',
-            due_date: contractSigningAppointmentDate || date || null,
+            due_date: date || null,
             notes: queueNotes,
           },
         ]);
@@ -1096,9 +1084,7 @@ export default function BookingPage() {
             meeting_parties: hasContractAdminStep ? meetingParties : null,
             contract_admin_status: hasContractAdminStep ? 'รอแอดมินยืนยันรับงาน' : null,
             bhub_field_status: needsFieldOfficer ? 'รอรับงาน' : 'ไม่ลงภาคสนาม',
-            contract_signing_appointment_date: hasContractAdminStep
-              ? contractSigningAppointmentDate || date
-              : null,
+            contract_signing_appointment_date: hasContractAdminStep ? date : null,
             ...fullPayload,
           }),
         });
@@ -1185,7 +1171,7 @@ export default function BookingPage() {
             <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h2 className="text-lg font-extrabold text-[#0B2545]">
-                  1. ข้อมูลห้องและประเภทเคส
+1. ข้อมูลห้องและประเภทเคส
                 </h2>
                 <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#0B2545] text-[#F5B041] border border-[#E89D25]">
                   BHub Connect • AG
@@ -1500,7 +1486,7 @@ export default function BookingPage() {
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
                   <div>
                     <h2 className="text-lg font-extrabold text-[#0B2545]">
-                      2. ข้อมูลสำหรับ Admin ฝ่ายออกสัญญา &amp; การส่งเอกสาร
+2. ข้อมูลสำหรับ Admin ฝ่ายออกสัญญา &amp; การส่งเอกสาร
                     </h2>
                     <p className="text-sm text-slate-700 mt-0.5">
                       ระบุรายละเอียดสัญญาและแนบลิงก์ใบจองเพื่อให้แอดมินออกสัญญาได้ถูกต้อง
@@ -1511,44 +1497,27 @@ export default function BookingPage() {
                   </span>
                 </div>
 
+                {/* วันนัดทำสัญญา (ซิงก์ตรงกับวันที่นัดคิวในหมวด 3 เสมอ) */}
                 <div className="p-4 rounded-xl bg-amber-50/60 border border-[#E89D25] space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-sm font-bold text-[#0B2545]">
-                      🗓️ วันที่นัดทำสัญญา (สำหรับแอดมินจัดลำดับงาน)
+                      🗓️ วันนัดทำสัญญา (ใช้เป็นวันที่นัดคิวงานหลักของทุกฝ่าย)
                     </label>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold px-3 py-1 rounded-full bg-white text-[#0B2545] border border-[#E89D25]">
-                        {contractSigningAppointmentDate
-                          ? `นัดทำสัญญา: ${formatThaiDateFromIso(contractSigningAppointmentDate)}`
-                          : 'ยังไม่ได้ระบุวัน'}
-                      </span>
-                      {hasCustomSigningDate && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setHasCustomSigningDate(false);
-                            setContractSigningAppointmentDate(date);
-                          }}
-                          className="text-xs font-bold text-[#2596BE] hover:underline cursor-pointer"
-                        >
-                          ซิงก์ตามวันนัดคิว
-                        </button>
-                      )}
-                    </div>
+                    <span className="text-xs font-bold px-3 py-1 rounded-full bg-white text-[#0B2545] border border-[#E89D25]">
+                      {date ? `วันนัดทำสัญญา: ${formatThaiDateFromIso(date)}` : 'ยังไม่ได้ระบุวัน'}
+                    </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                     <input
                       type="date"
-                      value={contractSigningAppointmentDate}
-                      onChange={(e) => {
-                        setHasCustomSigningDate(true);
-                        setContractSigningAppointmentDate(e.target.value);
-                      }}
+                      required
+                      value={date}
+                      onChange={(e) => setDate(e.target.value)}
                       className={INPUT_CLASS}
                     />
                     <p className="text-xs text-slate-700 leading-relaxed">
-                      ระบบจะดึงวันเดียวกับคิวนัดหมายให้อัตโนมัติ หรือเลือกปรับวันแยกได้หากแอดมินต้องจัดลำดับเตรียมเอกสารล่วงหน้า
+                      <strong>หมายเหตุ:</strong> ช่องนี้คือ <strong>วันนัดทำสัญญา</strong> (ไม่ใช่ วันเริ่มสัญญา) ซึ่งจะซิงก์กับตารางคิวงานและปฏิทินโดยอัตโนมัติ
                     </p>
                   </div>
                 </div>
@@ -1619,7 +1588,7 @@ export default function BookingPage() {
                 <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
                     <label className="text-sm font-bold text-[#0B2545]">
-                      📅 ระยะเวลาสัญญา (วันเริ่มต้น – วันสิ้นสุด)
+                      📅 ระยะเวลาสัญญา (วันเริ่มสัญญา – วันสิ้นสุดสัญญา)
                     </label>
                     {durationInfo.summary && (
                       <span
@@ -1637,7 +1606,7 @@ export default function BookingPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-bold text-black mb-1">
-                        วันเริ่มสัญญา
+                        วันเริ่มสัญญา (วันเริ่มต้นตามสัญญาเช่า)
                       </label>
                       <input
                         type="date"
@@ -2331,8 +2300,8 @@ export default function BookingPage() {
                     {!hasContractAdminStep
                       ? '2. นัดวันและลงคิวเวลาภาคสนาม (B-HUB Slot)'
                       : needsFieldOfficer
-                      ? '3. นัดวันทำสัญญาและลงคิวเวลา (B-HUB Slot)'
-                      : '3. วันที่ส่งเรื่องต่อสัญญา & ยืนยันลงคิว'}
+                      ? '3. วันนัดทำสัญญาและลงคิวเวลา (B-HUB Slot)'
+                      : '3. วันนัดทำสัญญาต่ออายุ & ยืนยันลงคิว'}
                   </h2>
                   <p className="text-sm text-slate-700 mt-0.5">
                     {!hasContractAdminStep
@@ -2354,7 +2323,7 @@ export default function BookingPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-bold text-black mb-1.5">
-                    {needsFieldOfficer ? 'วันที่นัดหมาย' : 'วันที่กำหนดออกสัญญา'}{' '}
+                    {hasContractAdminStep ? 'วันนัดทำสัญญา (ซิงก์กับหมวด 2)' : 'วันที่นัดหมาย'}{' '}
                     <span className="text-rose-600">*</span>
                   </label>
                   <input
@@ -2548,7 +2517,7 @@ export default function BookingPage() {
                               key={item.id}
                               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold border ${badgeColorClass}`}
                             >
-                              • {officer} ({slotText}) • โซน: {zoneText}
+- {officer} ({slotText}) • โซน: {zoneText}
                             </span>
                           );
                         })}
@@ -2602,7 +2571,7 @@ export default function BookingPage() {
               โครงการ <span className="font-bold text-[#0B2545]">{resolvedProjectNameEn}</span> ห้อง{' '}
               <span className="font-bold text-[#0B2545]">{roomNo}</span>
               <br />
-              วันที่ {formattedThaiDate}
+              วันนัดทำสัญญา {formattedThaiDate}
               {needsFieldOfficer ? ` รอบ ${selectedSlot}` : ''}
               {actualClientTime.trim()
                 ? ` • นัดจริง ${actualClientTime.trim()} น. (${
