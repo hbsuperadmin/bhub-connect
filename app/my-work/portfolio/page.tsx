@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { supabase } from '../../../../src/utils/supabase';
+import { supabase } from '../../../src/utils/supabase';
 
 interface BHubUnit {
   id: string;
