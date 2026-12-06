@@ -3,8 +3,8 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { supabase } from '../src/utils/supabase';
-import NotificationBell, { BellNotificationItem } from '../src/components/NotificationBell';
+import { supabase } from '../../src/utils/supabase';
+import NotificationBell, { BellNotificationItem } from '../../src/components/NotificationBell';
 
 interface Appointment {
   id: string;
