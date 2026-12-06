@@ -149,6 +149,16 @@ function extractInspectionUrlFromNotes(rawNotes?: string | null): string {
   return match ? match[1].trim() : '';
 }
 
+function extractContractNoFromNotes(rawNotes?: string | null): string {
+  if (!rawNotes) return '';
+  const bracketMatch = rawNotes.match(/\[เลขที่สัญญา:\s*([^\]]+)\]/i);
+  if (bracketMatch && bracketMatch[1]) {
+    return bracketMatch[1].trim();
+  }
+  const inlineMatch = rawNotes.match(/เลขที่สัญญา:\s*([^|•\]\)\n]+)/i);
+  return inlineMatch ? inlineMatch[1].trim() : '';
+}
+
 function extractLeaseContractUrlFromNotes(rawNotes?: string | null): string {
   if (!rawNotes) return '';
   const match = rawNotes.match(/ไฟล์สัญญาเช่า:\s*([^\]|\n]+)/);
@@ -162,6 +172,7 @@ function cleanAgTagFromText(raw?: string | null): string {
     .replace(/\[ธุรการรับงาน:\s*[^\]]*\]/gi, '')
     .replace(/\[เวลานัดจริง:\s*[^\]]*\]/gi, '')
     .replace(/\[สถานะเวลา:\s*[^\]]*\]/gi, '')
+    .replace(/\[เลขที่สัญญา:\s*[^\]]*\]/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
@@ -954,6 +965,7 @@ export default function AgentDashboardPage() {
       .map((item) => {
         const roomTitle = `${item.project_name || 'โครงการ'} (${item.room_no || '-'})`;
         const adminName = extractAdminAssignee(item.notes);
+        const contractNo = extractContractNoFromNotes(item.notes);
         const leaseUrl =
           item.lease_contract_url || extractLeaseContractUrlFromNotes(item.notes);
         const trackingNo =
@@ -969,11 +981,12 @@ export default function AgentDashboardPage() {
           };
         }
 
-        if (leaseUrl || trackingNo || item.doc_status === 'ทำสัญญาเรียบร้อย') {
+        if (contractNo || leaseUrl || trackingNo || item.doc_status === 'ทำสัญญาเรียบร้อย') {
           return {
-            id: `${item.id}:doc:${item.doc_status || ''}:${leaseUrl || trackingNo || ''}`,
+            id: `${item.id}:doc:${item.doc_status || ''}:${contractNo || ''}:${leaseUrl || trackingNo || ''}`,
             title: `📑 ${roomTitle} — ${item.doc_status || 'อัปเดตเอกสาร'}`,
             subtitle: [
+              contractNo ? `เลขที่สัญญา ${contractNo}` : '',
               leaseUrl ? 'มีไฟล์ PDF สัญญาเช่าแล้ว' : '',
               trackingNo ? `พัสดุ ${trackingNo}` : '',
               `นัด ${formatDisplayDate(item.date)}`,
@@ -1046,7 +1059,10 @@ export default function AgentDashboardPage() {
         const matchFO = (item.field_officer || '').toLowerCase().includes(q);
         const matchAdmin = extractAdminAssignee(item.notes).toLowerCase().includes(q);
         const matchCase = (item.case_type || '').toLowerCase().includes(q);
-        if (!matchProj && !matchRoom && !matchFO && !matchAdmin && !matchCase) return false;
+        const matchContract = extractContractNoFromNotes(item.notes).toLowerCase().includes(q);
+        if (!matchProj && !matchRoom && !matchFO && !matchAdmin && !matchCase && !matchContract) {
+          return false;
+        }
       }
 
       return true;
@@ -1343,7 +1359,7 @@ export default function AgentDashboardPage() {
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="ค้นหาชื่อโครงการ, เลขห้อง, ประเภทงาน, ผู้รับงานธุรการ, หรือผู้รับงานภาคสนาม..."
+            placeholder="ค้นหาชื่อโครงการ, เลขห้อง, เลขที่สัญญา, ประเภทงาน, ธุรการ, หรือภาคสนาม..."
             className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900"
           />
           {(searchTerm.trim() || statusFilter !== 'ALL') && (
@@ -1396,6 +1412,7 @@ export default function AgentDashboardPage() {
                 item.tracking_number || extractTrackingFromNotes(item.notes);
               const inspectionUrl =
                 item.inspection_file_url || extractInspectionUrlFromNotes(item.notes);
+              const contractNo = extractContractNoFromNotes(item.notes);
               const leaseContractUrl =
                 item.lease_contract_url || extractLeaseContractUrlFromNotes(item.notes);
 
@@ -1481,14 +1498,18 @@ export default function AgentDashboardPage() {
                         </span>
                       </div>
 
-                      {(leaseContractUrl || inspectionUrl) && (
-                        <div className="flex flex-wrap items-center gap-3 text-xs pt-0.5">
-                          {leaseContractUrl && (
-                            <div>
-                              <span className="font-semibold text-slate-700">
-                                📑 ไฟล์สัญญาเช่า:{' '}
+                      {(contractNo || leaseContractUrl) && (
+                        <div className="p-3 rounded-xl bg-sky-50/70 border border-sky-200 space-y-1.5 text-xs">
+                          <div className="font-bold text-[#0B2545]">📑 ข้อมูลสัญญาที่ออกแล้ว</div>
+                          <div className="flex flex-wrap items-center gap-3">
+                            {contractNo && (
+                              <span className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 font-semibold text-slate-800">
+                                เลขที่สัญญา:{' '}
+                                <strong className="text-[#0B2545]">{contractNo}</strong>
                               </span>
-                              {leaseContractUrl.startsWith('http') ? (
+                            )}
+                            {leaseContractUrl &&
+                              (leaseContractUrl.startsWith('http') ? (
                                 <a
                                   href={leaseContractUrl}
                                   target="_blank"
@@ -1501,29 +1522,30 @@ export default function AgentDashboardPage() {
                                 <span className="text-slate-700 font-semibold">
                                   {leaseContractUrl}
                                 </span>
-                              )}
-                            </div>
-                          )}
+                              ))}
+                          </div>
+                        </div>
+                      )}
 
-                          {inspectionUrl && (
-                            <div>
-                              <span className="font-semibold text-slate-700">
-                                📄 ไฟล์ตรวจห้อง:{' '}
-                              </span>
-                              {inspectionUrl.startsWith('http') ? (
-                                <a
-                                  href={inspectionUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-blue-600 hover:underline font-semibold break-all"
-                                >
-                                  เปิดดูไฟล์ตรวจรับห้อง ↗
-                                </a>
-                              ) : (
-                                <span className="text-slate-600">{inspectionUrl}</span>
-                              )}
-                            </div>
-                          )}
+                      {inspectionUrl && (
+                        <div className="flex flex-wrap items-center gap-3 text-xs pt-0.5">
+                          <div>
+                            <span className="font-semibold text-slate-700">
+                              📄 ไฟล์ตรวจห้อง:{' '}
+                            </span>
+                            {inspectionUrl.startsWith('http') ? (
+                              <a
+                                href={inspectionUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-blue-600 hover:underline font-semibold break-all"
+                              >
+                                เปิดดูไฟล์ตรวจรับห้อง ↗
+                              </a>
+                            ) : (
+                              <span className="text-slate-600">{inspectionUrl}</span>
+                            )}
+                          </div>
                         </div>
                       )}
 
