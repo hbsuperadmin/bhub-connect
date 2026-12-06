@@ -117,6 +117,14 @@ function extractFieldFromNotes(notes: string, label: string): string | null {
   return match ? match[1].trim() : null;
 }
 
+function extractContractNoFromNotes(rawNotes: string): string | null {
+  const bracketMatch = rawNotes.match(/\[เลขที่สัญญา:\s*([^\]]+)\]/i);
+  if (bracketMatch && bracketMatch[1]) {
+    return bracketMatch[1].trim();
+  }
+  return extractFieldFromNotes(rawNotes, 'เลขที่สัญญา');
+}
+
 function resolveSigningAppointmentDateIso(task: Task): string | null {
   const combined = `${task.notes || ''}\n${task.appt_notes || ''}`;
   const taggedThaiDate = extractFieldFromNotes(combined, 'วันที่นัดทำสัญญา');
@@ -263,6 +271,8 @@ function parseStructuredDetails(task: Task) {
     extractFieldFromNotes(combined, 'ลิงก์ใบจอง') ||
     null;
 
+  const contractNo = extractContractNoFromNotes(combined);
+
   const leaseContractUrl =
     (task.lease_contract_url || '').trim() ||
     extractFieldFromNotes(combined, 'ไฟล์สัญญาเช่า') ||
@@ -336,6 +346,7 @@ function parseStructuredDetails(task: Task) {
     needPostalDelivery,
     tracking,
     bookingSlipUrl,
+    contractNo,
     leaseContractUrl,
     inspectionUrl,
     contractKindLabel,
@@ -379,6 +390,7 @@ export default function QueuePage() {
 
   const [docModalTask, setDocModalTask] = useState<Task | null>(null);
   const [docHolderInput, setDocHolderInput] = useState<string>(DOC_HOLDER_OPTIONS[0]);
+  const [contractNoInput, setContractNoInput] = useState<string>('');
   const [leasePdfUrlInput, setLeasePdfUrlInput] = useState<string>('');
   const [trackingInput, setTrackingInput] = useState<string>('');
   const [docNoteInput, setDocNoteInput] = useState<string>('');
@@ -747,6 +759,7 @@ export default function QueuePage() {
     const info = parseStructuredDetails(task);
     setDocModalTask(task);
     setDocHolderInput(info.docHolder || DOC_HOLDER_OPTIONS[0]);
+    setContractNoInput(info.contractNo || '');
     setLeasePdfUrlInput(info.leaseContractUrl || '');
     setTrackingInput(info.tracking || '');
     setDocNoteInput('');
@@ -758,12 +771,14 @@ export default function QueuePage() {
 
     setSavingDocUpdate(true);
     try {
+      const trimmedContractNo = contractNoInput.trim();
       const trimmedLeasePdf = leasePdfUrlInput.trim();
       const trimmedTracking = trackingInput.trim();
       const trimmedNote = docNoteInput.trim();
 
       const stampParts = [
         `ตำแหน่งเอกสาร: ${docHolderInput}`,
+        trimmedContractNo ? `เลขที่สัญญา: ${trimmedContractNo}` : '',
         trimmedLeasePdf ? `ไฟล์สัญญาเช่า: ${trimmedLeasePdf}` : '',
         trimmedTracking ? `เลขพัสดุไปรษณีย์: ${trimmedTracking}` : '',
         trimmedNote ? `หมายเหตุนำส่ง: ${trimmedNote}` : '',
@@ -771,6 +786,7 @@ export default function QueuePage() {
 
       const cleanedBase = String(docModalTask.notes || '')
         .replace(/\[ตำแหน่งเอกสาร:[^\]]+\]/g, '')
+        .replace(/\[เลขที่สัญญา:[^\]]+\]/g, '')
         .trim();
       const updatedNotes = `${cleanedBase} [${stampParts.join(' | ')}]`.trim();
 
@@ -789,6 +805,7 @@ export default function QueuePage() {
 
         const apptBase = String(appt?.notes || '')
           .replace(/\[ตำแหน่งเอกสาร:[^\]]+\]/g, '')
+          .replace(/\[เลขที่สัญญา:[^\]]+\]/g, '')
           .trim();
         const updatedApptNotes = `${apptBase}\n[${stampParts.join(' | ')}]`.trim();
 
@@ -825,8 +842,8 @@ export default function QueuePage() {
 
       showToast(
         'success',
-        trimmedLeasePdf
-          ? 'บันทึกและส่งลิงก์ PDF สัญญาเช่าให้ AG & ภาคสนามเรียบร้อยแล้ว'
+        trimmedContractNo || trimmedLeasePdf
+          ? 'บันทึกข้อมูลสัญญา (เลขที่สัญญา / ไฟล์ PDF) เรียบร้อยแล้ว'
           : 'บันทึกสถานะเอกสารเรียบร้อยแล้ว'
       );
       setDocModalTask(null);
@@ -921,6 +938,7 @@ export default function QueuePage() {
     const lines = [
       `โครงการ/ห้อง: ${info.headerLine || '-'}`,
       `ประเภทงาน: ${info.contractKindLabel} (${info.docIssuer || '-'})`,
+      info.contractNo ? `เลขที่สัญญา: ${info.contractNo}` : '',
       `วันนัดทำสัญญา: ${formatDisplayDate(info.signingDateIso)}${
         info.exactTimeFromTag
           ? ` • นัดจริง ${info.exactTimeFromTag} น. (${
@@ -1499,10 +1517,35 @@ export default function QueuePage() {
                     </div>
                   )}
 
-                  {(info.bookingSlipUrl || info.leaseContractUrl || info.inspectionUrl) && (
-                    <div className="flex flex-wrap items-center gap-2.5 p-3 rounded-xl bg-sky-50/70 border border-[#2596BE]/30">
+                  {(info.contractNo || info.leaseContractUrl) && (
+                    <div className="p-3.5 rounded-xl bg-sky-50/80 border border-[#2596BE]/40 space-y-2">
+                      <div className="text-xs sm:text-sm font-extrabold text-[#0B2545]">
+                        📑 ข้อมูลสัญญาที่ออกแล้ว
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
+                        {info.contractNo && (
+                          <span className="px-3 py-1 rounded-lg bg-white border border-sky-200 font-bold text-slate-900">
+                            เลขที่สัญญา: <strong className="text-[#0B2545]">{info.contractNo}</strong>
+                          </span>
+                        )}
+                        {info.leaseContractUrl && (
+                          <a
+                            href={info.leaseContractUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B2545] hover:bg-[#143968] text-white text-xs sm:text-sm font-bold transition"
+                          >
+                            เปิดไฟล์ PDF สัญญาเช่า ↗
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {(info.bookingSlipUrl || info.inspectionUrl) && (
+                    <div className="flex flex-wrap items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200">
                       <span className="text-xs sm:text-sm font-extrabold text-[#0B2545]">
-                        📁 ไฟล์เอกสารในเคสนี้:
+                        📁 ไฟล์เอกสารประกอบ:
                       </span>
 
                       {info.bookingSlipUrl && (
@@ -1513,17 +1556,6 @@ export default function QueuePage() {
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-xs sm:text-sm font-bold transition"
                         >
                           🧾 เปิดดูใบจอง (จาก AG) ↗
-                        </a>
-                      )}
-
-                      {info.leaseContractUrl && (
-                        <a
-                          href={info.leaseContractUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B2545] hover:bg-[#143968] text-white text-xs sm:text-sm font-bold transition"
-                        >
-                          📑 เปิดไฟล์ PDF สัญญาเช่า ↗
                         </a>
                       )}
 
@@ -1729,10 +1761,37 @@ export default function QueuePage() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-2xs">
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-2xs">
                 <h3 className="text-base font-extrabold text-[#0B2545] border-b border-slate-100 pb-2">
-                  5. ไฟล์เอกสารที่แนบในเคส &amp; หมายเหตุเพิ่มเติม
+                  5. ข้อมูลสัญญาที่ออกแล้ว &amp; ไฟล์เอกสารที่แนบในเคส
                 </h3>
+
+                {(inspectedInfo.contractNo || inspectedInfo.leaseContractUrl) && (
+                  <div className="p-3.5 rounded-xl bg-sky-50/80 border border-[#2596BE]/40 space-y-2">
+                    <div className="text-xs sm:text-sm font-extrabold text-[#0B2545]">
+                      📑 ข้อมูลสัญญาที่ออกแล้ว
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
+                      {inspectedInfo.contractNo && (
+                        <span className="px-3 py-1 rounded-lg bg-white border border-sky-200 font-bold text-slate-900">
+                          เลขที่สัญญา:{' '}
+                          <strong className="text-[#0B2545]">{inspectedInfo.contractNo}</strong>
+                        </span>
+                      )}
+                      {inspectedInfo.leaseContractUrl && (
+                        <a
+                          href={inspectedInfo.leaseContractUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white text-xs sm:text-sm font-bold"
+                        >
+                          เปิดไฟล์ PDF สัญญาเช่า ↗
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap gap-3">
                   {inspectedInfo.bookingSlipUrl ? (
                     <a
@@ -1746,21 +1805,6 @@ export default function QueuePage() {
                   ) : (
                     <span className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-500 text-xs sm:text-sm font-semibold">
                       ยังไม่มีลิงก์ใบจอง
-                    </span>
-                  )}
-
-                  {inspectedInfo.leaseContractUrl ? (
-                    <a
-                      href={inspectedInfo.leaseContractUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white text-sm font-bold"
-                    >
-                      📑 เปิดไฟล์ PDF สัญญาเช่า ↗
-                    </a>
-                  ) : (
-                    <span className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-500 text-xs sm:text-sm font-semibold">
-                      ยังไม่มีลิงก์ PDF สัญญาเช่า
                     </span>
                   )}
 
@@ -1895,7 +1939,7 @@ export default function QueuePage() {
                   📎 แนบไฟล์ PDF สัญญาเช่า &amp; ติดตามเอกสาร
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                  แนบลิงก์ PDF สัญญาเช่าเพื่อให้ AG และทีมภาคสนามเปิดดูหรือสั่งปริ้นได้ทันที
+                  กรอกข้อมูลสัญญาที่ออกแล้วและลิงก์ PDF สัญญาเช่าเพื่อให้ AG และทีมภาคสนามเปิดดูได้ทันที
                 </p>
               </div>
               <button
@@ -1907,17 +1951,36 @@ export default function QueuePage() {
               </button>
             </div>
 
-            <div>
-              <label className="block text-sm font-bold text-[#0B2545] mb-1">
-                📑 ลิงก์ไฟล์ PDF สัญญาเช่า (ส่งให้ AG &amp; ภาคสนาม)
-              </label>
-              <input
-                type="url"
-                value={leasePdfUrlInput}
-                onChange={(e) => setLeasePdfUrlInput(e.target.value)}
-                placeholder="วางลิงก์ Google Drive / PDF สัญญาเช่าที่นี่..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#2596BE] bg-sky-50/30 text-slate-950 text-sm font-semibold placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
-              />
+            <div className="p-4 rounded-xl bg-sky-50/70 border border-[#2596BE]/40 space-y-3">
+              <div className="text-xs sm:text-sm font-extrabold text-[#0B2545]">
+                📑 ข้อมูลสัญญาที่ออกแล้ว
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-[#0B2545] mb-1">
+                  เลขที่สัญญา
+                </label>
+                <input
+                  type="text"
+                  value={contractNoInput}
+                  onChange={(e) => setContractNoInput(e.target.value)}
+                  placeholder="เช่น BH-2026-0012"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-sky-300 bg-white text-slate-950 text-sm font-bold placeholder:text-slate-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-[#0B2545] mb-1">
+                  ลิงก์แนบไฟล์สัญญา (PDF)
+                </label>
+                <input
+                  type="url"
+                  value={leasePdfUrlInput}
+                  onChange={(e) => setLeasePdfUrlInput(e.target.value)}
+                  placeholder="วางลิงก์ Google Drive / PDF สัญญาเช่าที่นี่..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-sky-300 bg-white text-slate-950 text-sm font-semibold placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                />
+              </div>
             </div>
 
             <div>
