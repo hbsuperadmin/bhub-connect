@@ -522,7 +522,6 @@ export default function BHubAssistantPage() {
     }
   }
 
-  // สรุปรายการห้องที่มีการโอนต่อ เพื่อแจ้งให้แอดมิน (เช่น บัญชีญดา) ทราบว่าโอนมาจากห้องไหน / จากใคร / เมื่อไหร่
   const transferredRoomsSummary = useMemo(() => {
     return units
       .filter((u) => Boolean(u.center_assignee && u.center_assignee.trim()))
@@ -534,7 +533,7 @@ export default function BHubAssistantPage() {
         );
         return {
           unit: u,
-          id: u.id,
+          unitId: u.id,
           roomLabel: `${u.project_name} • ห้อง ${u.room_no}`,
           fromAg: u.ag_pc || 'ไม่ระบุผู้โอนเดิม',
           toAssignee: u.center_assignee || '-',
@@ -549,12 +548,13 @@ export default function BHubAssistantPage() {
 
   async function handleNotifyAdminTransfer(item: {
     unit: BHubUnit;
+    unitId: string;
     roomLabel: string;
     fromAg: string;
     toAssignee: string;
     transferredAt: string;
   }) {
-    setNotifyingTransferId(item.id);
+    setNotifyingTransferId(item.unitId);
     setStatusMessage(null);
     setErrorMessage(null);
 
@@ -893,7 +893,6 @@ export default function BHubAssistantPage() {
     return false;
   }
 
-  // คัดห้องที่ถูกโอนไปให้ผู้ดูแลอื่น (center_assignee) ออกจากรายการค้นหาที่ต้องจัดการ
   const filteredUnits = useMemo(() => {
     return units.filter((u) => {
       const hasCenterAssignee = Boolean(u.center_assignee && u.center_assignee.trim());
@@ -1994,7 +1993,7 @@ export default function BHubAssistantPage() {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto">
               {transferredRoomsSummary.map((tr) => (
                 <div
-                  key={tr.id}
+                  key={tr.unitId}
                   className="p-3 rounded-xl bg-indigo-50/50 border border-indigo-200/80 flex flex-col justify-between gap-2"
                 >
                   <div className="space-y-1">
@@ -2009,7 +2008,7 @@ export default function BHubAssistantPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        setSelectedUnitId(tr.id);
+                        setSelectedUnitId(tr.unitId);
                         setActiveTab('EDITS');
                       }}
                       className="text-[11px] font-bold text-indigo-800 hover:underline cursor-pointer"
@@ -2018,11 +2017,11 @@ export default function BHubAssistantPage() {
                     </button>
                     <button
                       type="button"
-                      disabled={notifyingTransferId === tr.id}
+                      disabled={notifyingTransferId === tr.unitId}
                       onClick={() => handleNotifyAdminTransfer(tr)}
                       className="px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
                     >
-                      {notifyingTransferId === tr.id ? 'กำลังแจ้ง...' : '✓ แจ้งแอดมิน (บัญชีญดา)'}
+                      {notifyingTransferId === tr.unitId ? 'กำลังแจ้ง...' : '✓ แจ้งแอดมิน (บัญชีญดา)'}
                     </button>
                   </div>
                 </div>
