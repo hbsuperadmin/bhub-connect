@@ -204,7 +204,18 @@ function getHomeRouteByRole(role?: string | null): string {
   return '/my-work';
 }
 
-function extractStartTimeForDb(slotText: string, hasFieldSlot: boolean): string | null {
+function extractStartTimeForDb(
+  slotText: string,
+  hasFieldSlot: boolean,
+  exactTime?: string
+): string | null {
+  const cleanExact = String(exactTime || '').trim();
+  if (cleanExact) {
+    const exactMatch = cleanExact.match(/(\d{1,2}):(\d{2})/);
+    if (exactMatch) {
+      return `${exactMatch[1].padStart(2, '0')}:${exactMatch[2].padStart(2, '0')}:00`;
+    }
+  }
   if (!hasFieldSlot || !slotText) return null;
   const match = slotText.match(/(\d{1,2}:\d{2})/);
   if (!match) return null;
@@ -338,7 +349,6 @@ export default function BookingPage() {
   const [agentName, setAgentName] = useState<string>('');
   const [agentOptions, setAgentOptions] = useState<AgentOption[]>([]);
 
-  // 1. ข้อมูลห้อง & ประเภทเคส
   const [projectOptions, setProjectOptions] = useState<ProjectOption[]>([]);
   const [selectedProject, setSelectedProject] = useState<ProjectOption | null>(null);
   const [projectQuery, setProjectQuery] = useState<string>('');
@@ -351,21 +361,21 @@ export default function BookingPage() {
     TERMINATION_REASONS[0]
   );
 
-  // 2. AG (PC = หา Lead / เจ้าของห้อง) & AG (FO = ผู้พาเยี่ยมชม / ผู้เช่า)
   const [agPcMode, setAgPcMode] = useState<CoAgentMode>('none');
   const [agPcCustom, setAgPcCustom] = useState<string>('');
 
   const [agFoMode, setAgFoMode] = useState<CoAgentMode>('none');
   const [agFoCustom, setAgFoCustom] = useState<string>('');
 
-  // วันนัดหมาย & รอบเวลา & ผู้เข้าร่วมพบวันทำสัญญา
+  // วันนัดหมาย & รอบเวลา & เวลานัดจริงกับลูกค้า & สถานะการยืนยันเวลา
   const [date, setDate] = useState<string>('');
   const [selectedSlot, setSelectedSlot] = useState<string>('09:00 - 10:30');
+  const [actualClientTime, setActualClientTime] = useState<string>('');
+  const [isClientTimeConfirmed, setIsClientTimeConfirmed] = useState<boolean>(false);
   const [meetingParties, setMeetingParties] =
     useState<MeetingPartyOption>('ผู้เช่า+เจ้าของ');
   const [notes, setNotes] = useState<string>('');
 
-  // ข้อมูลสัญญา & เอกสาร
   const [contractSigningAppointmentDate, setContractSigningAppointmentDate] =
     useState<string>('');
   const [hasCustomSigningDate, setHasCustomSigningDate] = useState<boolean>(false);
@@ -375,10 +385,8 @@ export default function BookingPage() {
   const [contractStartDate, setContractStartDate] = useState<string>('');
   const [contractEndDate, setContractEndDate] = useState<string>('');
 
-  // ลิงก์ใบจอง
   const [bookingSlipUrl, setBookingSlipUrl] = useState<string>('');
 
-  // อัตราค่าเช่า & เงื่อนไขการชำระเงิน
   const [rentPricePerMonth, setRentPricePerMonth] = useState<string>('');
   const [commonFeeMode, setCommonFeeMode] = useState<CommonFeeMode>('included');
   const [parkingFeeMode, setParkingFeeMode] = useState<ParkingFeeMode>('included');
@@ -388,7 +396,6 @@ export default function BookingPage() {
   const [isCustomContractPayment, setIsCustomContractPayment] = useState<boolean>(false);
   const [rentPaymentNote, setRentPaymentNote] = useState<string>('');
 
-  // ข้อมูลเจ้าของห้อง & ผู้เช่า
   const [landlordName, setLandlordName] = useState<string>('');
   const [landlordPhone, setLandlordPhone] = useState<string>('');
   const [landlordLineId, setLandlordLineId] = useState<string>('');
@@ -479,12 +486,10 @@ export default function BookingPage() {
     [resolvedProjectNameEn, roomNo]
   );
 
-  // เคสที่ต้องเข้าฝ่ายออกสัญญา (มีแค่ 2 ประเภท: ทำสัญญาเช่าใหม่ และ ต่อสัญญาเช่ารายปี)
   const hasContractAdminStep = useMemo(() => isContractCaseType(caseType), [caseType]);
   const isRenewalCase = caseType === 'ต่อสัญญาเช่ารายปี (ออกสัญญาต่ออายุ)';
   const isMoveOutCase = caseType === 'ย้ายออก / ตรวจรับคืนห้อง';
 
-  // เคสนี้ต้องลงคิวภาคสนามด้วยหรือไม่
   const needsFieldOfficer = useMemo(() => {
     if (!hasContractAdminStep) return true;
     if (isRenewalCase) return renewalNeedsField;
@@ -892,6 +897,8 @@ export default function BookingPage() {
     setContractSigningAppointmentDate(today);
     setHasCustomSigningDate(false);
     setSelectedSlot('09:00 - 10:30');
+    setActualClientTime('');
+    setIsClientTimeConfirmed(false);
     setMeetingParties('ผู้เช่า+เจ้าของ');
     setNotes('');
     setDocumentIssuer('B-Tenancy');
@@ -960,8 +967,17 @@ export default function BookingPage() {
     setSubmitting(true);
     try {
       const resolvedSlotText = needsFieldOfficer ? selectedSlot : 'ไม่ลงคิวภาคสนาม';
-      // ดึงเฉพาะเวลาเริ่มต้น (เช่น "15:30:00") เพื่อบันทึกเข้าคอลัมน์ time ชนิด time ใน Postgres ไม่ให้เกิด Error โซนเวลา
-      const dbStartTime = extractStartTimeForDb(selectedSlot, needsFieldOfficer);
+      const cleanExactTime = actualClientTime.trim();
+      const timeStatusLabel =
+        cleanExactTime && isClientTimeConfirmed
+          ? 'ยืนยันเวลานัดแล้ว'
+          : 'รอยืนยันเวลานัดจริง';
+
+      const dbStartTime = extractStartTimeForDb(
+        selectedSlot,
+        needsFieldOfficer,
+        cleanExactTime
+      );
 
       const tagText = !hasContractAdminStep
         ? `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | เฉพาะภาคสนาม (ไม่มีงานธุรการ) | ส่งงาน: เจ้าหน้าที่ BHub ภาคสนาม]`
@@ -969,8 +985,15 @@ export default function BookingPage() {
         ? `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญา & เจ้าหน้าที่ BHub | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`
         : `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญาอย่างเดียว (ไม่ลงภาคสนาม) | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`;
 
+      const timeTags = [
+        cleanExactTime ? `[เวลานัดจริง: ${cleanExactTime}]` : '',
+        `[สถานะเวลา: ${timeStatusLabel}]`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
       const summaryBlock = buildContractSummaryBlock();
-      const combinedNotes = [tagText, summaryBlock, notes.trim()]
+      const combinedNotes = [tagText, timeTags, summaryBlock, notes.trim()]
         .filter(Boolean)
         .join('\n');
 
@@ -1004,6 +1027,8 @@ export default function BookingPage() {
 
       const fullPayload = {
         ...basePayload,
+        actual_time: cleanExactTime || null,
+        time_confirmed: Boolean(cleanExactTime && isClientTimeConfirmed),
         booking_slip_url: hasContractAdminStep ? bookingSlipUrl.trim() || null : null,
       };
 
@@ -1031,6 +1056,7 @@ export default function BookingPage() {
           `${resolvedProjectNameEn} ห้อง ${roomNo.trim()}`,
           isRenewalCase ? 'ต่อสัญญาเช่ารายปี' : 'ทำสัญญาเช่าใหม่',
           needsFieldOfficer ? `รอบ ${selectedSlot}` : 'ไม่ลงภาคสนาม',
+          cleanExactTime ? `นัดจริง ${cleanExactTime} น. (${timeStatusLabel})` : timeStatusLabel,
           `พบ: ${meetingParties}`,
           `AG: ${agentName.trim() || 'Agent'} (PC: ${resolvedAgPc} | FO: ${resolvedAgFo})`,
           summaryBlock,
@@ -1159,7 +1185,7 @@ export default function BookingPage() {
             <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h2 className="text-lg font-extrabold text-[#0B2545]">
-1. ข้อมูลห้องและประเภทเคส
+                  1. ข้อมูลห้องและประเภทเคส
                 </h2>
                 <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#0B2545] text-[#F5B041] border border-[#E89D25]">
                   BHub Connect • AG
@@ -1329,7 +1355,6 @@ export default function BookingPage() {
                 </div>
               )}
 
-              {/* แยกบทบาท AG (PC = ผู้หา Lead) และ AG (FO = ผู้พาเยี่ยมชม) ให้ชัดเจน */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
                 <div className="p-4 rounded-xl bg-amber-50/40 border border-[#E89D25] space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1469,13 +1494,13 @@ export default function BookingPage() {
               </div>
             </div>
 
-            {/* หมวด 2: แสดงเฉพาะ 2 ประเภทเคสที่มีฝ่ายออกสัญญา (ทำสัญญาเช่าใหม่ & ต่อสัญญาเช่ารายปี) */}
+            {/* หมวด 2: ข้อมูลสำหรับ Admin ฝ่ายออกสัญญา */}
             {hasContractAdminStep && (
               <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
                   <div>
                     <h2 className="text-lg font-extrabold text-[#0B2545]">
-2. ข้อมูลสำหรับ Admin ฝ่ายออกสัญญา &amp; การส่งเอกสาร
+                      2. ข้อมูลสำหรับ Admin ฝ่ายออกสัญญา &amp; การส่งเอกสาร
                     </h2>
                     <p className="text-sm text-slate-700 mt-0.5">
                       ระบุรายละเอียดสัญญาและแนบลิงก์ใบจองเพื่อให้แอดมินออกสัญญาได้ถูกต้อง
@@ -1800,7 +1825,6 @@ export default function BookingPage() {
                     </div>
                   </div>
 
-                  {/* ช่องแนบลิงก์ใบจองส่งให้แอดมิน/ธุรการ */}
                   <div className="p-4 rounded-xl bg-amber-50/70 border border-[#E89D25] space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-1">
                       <label className="text-sm font-bold text-[#0B2545]">
@@ -2233,7 +2257,6 @@ export default function BookingPage() {
                   </div>
                 </div>
 
-                {/* หมวดการลงนาม (3 ตัวเลือกชัดเจน) */}
                 <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
                     <label className="text-sm font-bold text-[#0B2545]">
@@ -2425,6 +2448,82 @@ export default function BookingPage() {
                     </div>
                   </div>
 
+                  {/* ส่วนระบุเวลานัดจริงกับลูกค้า & สถานะการยืนยันเวลา */}
+                  <div className="p-4 rounded-xl bg-amber-50/50 border border-[#E89D25] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-sm font-extrabold text-[#0B2545]">
+                        🕒 เวลานัดจริงกับลูกค้า &amp; สถานะยืนยันเวลา (ช่วยให้ภาคสนามบริหารเวลาได้แม่นยำ)
+                      </label>
+                      <span
+                        className={`px-3 py-0.5 rounded-full text-xs font-bold border ${
+                          actualClientTime.trim() && isClientTimeConfirmed
+                            ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                            : 'bg-amber-100 text-amber-900 border-amber-300'
+                        }`}
+                      >
+                        {actualClientTime.trim() && isClientTimeConfirmed
+                          ? `✓ ยืนยันนัดจริง ${actualClientTime.trim()} น.`
+                          : actualClientTime.trim()
+                          ? `⏳ นัดคร่าวๆ ${actualClientTime.trim()} น. (รอยืนยัน)`
+                          : '⏳ รอยืนยันเวลานัดจริง'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                      <div>
+                        <label className="block text-xs font-bold text-black mb-1">
+                          เวลานัดจริงกับลูกค้า (เช่น 15:00)
+                        </label>
+                        <input
+                          type="time"
+                          value={actualClientTime}
+                          onChange={(e) => setActualClientTime(e.target.value)}
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2 grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setIsClientTimeConfirmed(true)}
+                          className={`p-3 rounded-xl border text-left text-xs font-bold transition cursor-pointer ${
+                            isClientTimeConfirmed
+                              ? 'bg-emerald-600 text-white border-emerald-600'
+                              : 'bg-white text-black border-slate-300 hover:bg-emerald-50'
+                          }`}
+                        >
+                          ✓ ยืนยันเวลานัดแล้ว
+                          <div
+                            className={`text-[10px] font-normal mt-0.5 ${
+                              isClientTimeConfirmed ? 'text-emerald-100' : 'text-slate-600'
+                            }`}
+                          >
+                            ทราบวันและเวลาชัวร์ๆ แล้ว
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setIsClientTimeConfirmed(false)}
+                          className={`p-3 rounded-xl border text-left text-xs font-bold transition cursor-pointer ${
+                            !isClientTimeConfirmed
+                              ? 'bg-[#E89D25] text-black border-[#D48817]'
+                              : 'bg-white text-black border-slate-300 hover:bg-amber-50'
+                          }`}
+                        >
+                          ⏳ รอยืนยันเวลานัดจริง
+                          <div
+                            className={`text-[10px] font-normal mt-0.5 ${
+                              !isClientTimeConfirmed ? 'text-slate-900' : 'text-slate-600'
+                            }`}
+                          >
+                            ลงคร่าวๆ ไว้ก่อน ค่อยคอนเฟิร์มใน My Work
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2.5">
                     <div className="text-sm font-bold text-[#0B2545]">
                       รายชื่อเจ้าหน้าที่ BHub ที่ว่าง ({formattedThaiDate || '-'} • รอบ {selectedSlot}):
@@ -2449,7 +2548,7 @@ export default function BookingPage() {
                               key={item.id}
                               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold border ${badgeColorClass}`}
                             >
-- {officer} ({slotText}) • โซน: {zoneText}
+                              • {officer} ({slotText}) • โซน: {zoneText}
                             </span>
                           );
                         })}
@@ -2504,7 +2603,12 @@ export default function BookingPage() {
               <span className="font-bold text-[#0B2545]">{roomNo}</span>
               <br />
               วันที่ {formattedThaiDate}
-              {needsFieldOfficer ? ` เวลา ${selectedSlot}` : ''}
+              {needsFieldOfficer ? ` รอบ ${selectedSlot}` : ''}
+              {actualClientTime.trim()
+                ? ` • นัดจริง ${actualClientTime.trim()} น. (${
+                    isClientTimeConfirmed ? 'ยืนยันแล้ว' : 'รอยืนยัน'
+                  })`
+                : ''}
               {hasContractAdminStep ? ` • พบ: ${meetingParties}` : ''}
               <br />
               {!hasContractAdminStep ? (
