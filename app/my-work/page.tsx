@@ -344,7 +344,6 @@ export default function AgentDashboardPage() {
       setCurrentUser(resolvedUser);
       setEditNameInput(resolvedUser.full_name || resolvedUser.name || '');
 
-      // ดึงข้อมูลคิวงานและพอร์ทห้องเช่าควบคู่กัน
       const [{ data: apptData }, { data: unitData }, { data: careData }] = await Promise.all([
         supabase.from('appointments').select('*').order('date', { ascending: true }),
         supabase.from('bhub_units').select('*').order('bhub_code', { ascending: true }),
@@ -856,7 +855,6 @@ export default function AgentDashboardPage() {
     );
   }, [currentUser]);
 
-  // ห้องใน bhub_units ที่ AG คนนี้ดูแลอยู่ หรือได้รับโอนมาดูแลต่อ
   const myPortfolioUnits = useMemo(() => {
     if (myCandidateNames.length === 0) return [];
     return portfolioUnits.filter((u) => {
@@ -873,7 +871,6 @@ export default function AgentDashboardPage() {
     });
   }, [portfolioUnits, myCandidateNames]);
 
-  // รวบรวม unit_id / bhub_code ที่มีบันทึกปัญหา/ซ่อม/ข้อร้องเรียน/ยกเลิก
   const issueUnitKeysSet = useMemo(() => {
     const keys = new Set<string>();
     careLogs.forEach((log) => {
@@ -889,11 +886,6 @@ export default function AgentDashboardPage() {
     return keys;
   }, [careLogs]);
 
-  // คำนวณ 4 ตัวเลขหลักสำหรับ AG:
-  // 1. สัญญาเช่าใกล้ครบกำหนดอายุ (≤ 45 วัน และยังไม่หลุดสต็อก)
-  // 2. ห้องที่มีปัญหา (สถานะยกเลิกห้องมีปัญหา หรือมีประวัติร้องเรียน/ซ่อมแซม/ข้อพิพาท)
-  // 3. ลูกค้าที่ยังดูแลอยู่ (สถานะเช่าปกติ)
-  // 4. ลูกค้าที่ได้รับการโอนมา (มีชื่อ AG ใน center_assignee)
   const portfolioMetrics = useMemo(() => {
     const expiring45: Array<{ unit: BHubUnit; daysLeft: number }> = [];
     const issueUnits: BHubUnit[] = [];
@@ -1083,7 +1075,8 @@ export default function AgentDashboardPage() {
       const isCancelled = item.status === 'ยกเลิก';
       const hasOfficer = Boolean(item.field_officer && item.field_officer.trim());
       const hasAdmin = Boolean(extractAdminAssignee(item.notes));
-      const isDone = item.doc_status === 'ทำสัญญาเรียบร้อย';
+      const hasPendingSign = /ยังไม่เซ็น|รอเจ้าของเซ็น|รอผู้เช่าเซ็น/i.test(item.notes || '');
+      const isDone = item.doc_status === 'ทำสัญญาเรียบร้อย' && !hasPendingSign;
 
       if (statusFilter === 'WAITING' && ((hasOfficer && hasAdmin) || isCancelled)) return false;
       if (statusFilter === 'IN_PROGRESS' && ((!hasOfficer && !hasAdmin) || isDone || isCancelled))
@@ -1111,13 +1104,18 @@ export default function AgentDashboardPage() {
         (!a.field_officer || !a.field_officer.trim()) &&
         !extractAdminAssignee(a.notes)
     );
-    const inProgress = active.filter(
-      (a) =>
-        ((a.field_officer && a.field_officer.trim()) ||
-          Boolean(extractAdminAssignee(a.notes))) &&
-        a.doc_status !== 'ทำสัญญาเรียบร้อย'
-    );
-    const done = active.filter((a) => a.doc_status === 'ทำสัญญาเรียบร้อย');
+    const inProgress = active.filter((a) => {
+      const hasAnyAssignee =
+        Boolean(a.field_officer && a.field_officer.trim()) ||
+        Boolean(extractAdminAssignee(a.notes));
+      const pendingSign = /ยังไม่เซ็น|รอเจ้าของเซ็น|รอผู้เช่าเซ็น/i.test(a.notes || '');
+      const signedComplete = a.doc_status === 'ทำสัญญาเรียบร้อย' && !pendingSign;
+      return hasAnyAssignee && !signedComplete;
+    });
+    const done = active.filter((a) => {
+      const pendingSign = /ยังไม่เซ็น|รอเจ้าของเซ็น|รอผู้เช่าเซ็น/i.test(a.notes || '');
+      return a.doc_status === 'ทำสัญญาเรียบร้อย' && !pendingSign;
+    });
 
     return {
       total: active.length,
@@ -1659,7 +1657,11 @@ export default function AgentDashboardPage() {
               const isDocReady =
                 item.doc_status === 'เอกสารครบพร้อมทำสัญญา' ||
                 item.doc_status === 'ทำสัญญาเรียบร้อย';
-              const isDone = item.doc_status === 'ทำสัญญาเรียบร้อย';
+              const hasPendingSign = /ยังไม่เซ็น|รอเจ้าของเซ็น|รอผู้เช่าเซ็น/i.test(
+                item.notes || ''
+              );
+              const isSignedComplete =
+                item.doc_status === 'ทำสัญญาเรียบร้อย' && !hasPendingSign;
               const isDocIssue = item.doc_status === 'ต้องแก้ไขเอกสาร';
               const { baseNote, historyItems } = parseNotesAndHistory(item.notes);
 
@@ -1814,7 +1816,7 @@ export default function AgentDashboardPage() {
                             📮 ประสานงาน / แจ้งแก้ไขเสร็จ
                           </button>
 
-                          {!isDone && (
+                          {!isSignedComplete && (
                             <>
                               {canRescheduleWithinRule ? (
                                 <button
@@ -1901,16 +1903,26 @@ export default function AgentDashboardPage() {
 
                       <div
                         className={`p-2.5 rounded-xl border ${
-                          isDone
+                          isSignedComplete
                             ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : hasPendingSign
+                            ? 'bg-amber-50 border-amber-300 text-amber-900'
                             : 'bg-slate-50 border-slate-200 text-slate-500'
                         }`}
                       >
                         <div className="font-bold">
-                          {isDone ? '🎉 4. เซ็นสัญญาเรียบร้อย' : '4. ทำสัญญา & ประสานต่อ'}
+                          {isSignedComplete
+                            ? '🎉 4. เซ็นสัญญาเรียบร้อย'
+                            : hasPendingSign
+                            ? '⏳ 4. รอเซ็นสัญญาครบ'
+                            : '4. ทำสัญญา & ประสานต่อ'}
                         </div>
                         <div className="text-[11px] mt-0.5">
-                          {isDone ? 'เซ็นสัญญาเรียบร้อยแล้ว' : 'ติดตาม / ส่งเอกสารต่อ'}
+                          {isSignedComplete
+                            ? 'เซ็นสัญญาเรียบร้อยแล้ว'
+                            : hasPendingSign
+                            ? 'ยังมีคู่สัญญาที่รอเซ็น / ตรวจห้อง'
+                            : 'ติดตาม / ส่งเอกสารต่อ'}
                         </div>
                       </div>
                     </div>
