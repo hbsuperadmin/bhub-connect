@@ -13,6 +13,8 @@ interface Appointment {
   date: string;
   time_slot?: string;
   time?: string;
+  actual_time?: string | null;
+  time_confirmed?: boolean | null;
   case_type: string;
   agent_name?: string;
   ag_pc?: string | null;
@@ -94,6 +96,17 @@ function getRedirectRouteByRole(role: NormalizedRole): string | null {
   if (role === 'agent') return '/my-work';
   if (!DASHBOARD_ALLOWED_ROLES.has(role)) return '/my-work';
   return null;
+}
+
+function extractExactTimeFromAppt(item: Appointment): string {
+  if (item.actual_time && String(item.actual_time).trim()) {
+    return String(item.actual_time).trim();
+  }
+  const notes = String(item.notes || '');
+  const match =
+    notes.match(/\[เวลานัดจริง:\s*([^\]]+)\]/i) ||
+    notes.match(/(?:เวลานัดจริง|เวลานัด|นัดเวลา|เวลาเริ่ม|Time)\s*:?\s*(\d{1,2}[:.]\d{2})/i);
+  return match && match[1] ? match[1].trim().replace('.', ':') : '';
 }
 
 function extractAdminAssigneeFromNotes(notes?: string | null): string {
@@ -372,7 +385,7 @@ export default function DashboardPage() {
         items.push({
           id: `cancelled:${item.id}:${item.date}`,
           title: `❌ ${roomLabel} — ยกเลิกเคส`,
-          subtitle: `นัดเดิม ${formatDisplayDate(item.date)} • AG: ${item.agent_name || '-'}`,
+          subtitle: `วันนัดทำสัญญาเดิม ${formatDisplayDate(item.date)} • AG: ${item.agent_name || '-'}`,
           badgeText: 'ยกเลิก',
           onSelect: resetToAllOverview,
         });
@@ -382,7 +395,7 @@ export default function DashboardPage() {
           title: `⏳ ${roomLabel} — รอรับงาน`,
           subtitle: `${!hasAdmin ? 'รอธุรการรับงาน' : ''}${!hasAdmin && !hasField ? ' • ' : ''}${
             !hasField ? 'รอภาคสนามรับงาน' : ''
-          } • นัด ${formatDisplayDate(item.date)}`,
+          } • วันนัดทำสัญญา ${formatDisplayDate(item.date)}`,
           badgeText: 'ใหม่',
           onSelect: resetToAllOverview,
         });
@@ -483,7 +496,7 @@ export default function DashboardPage() {
           `🗂️ ธุรการยืนยันรับงานแล้ว (BHub Connect)`,
           `ผู้รับงานธุรการ: คุณ ${adminName}`,
           `โครงการ: ${targetAppt.project_name || '-'} ห้อง ${targetAppt.room_no || '-'}`,
-          `วัน/เวลา: ${formatDisplayDate(targetAppt.date)} (${
+          `วันนัดทำสัญญา: ${formatDisplayDate(targetAppt.date)} (${
             targetAppt.time_slot || targetAppt.time || '-'
           })`,
           `เซลล์ (AG): ${targetAppt.agent_name || '-'}`,
@@ -526,7 +539,7 @@ export default function DashboardPage() {
           [
             `📌 คุณ ${officerName} ได้รับมอบหมายงาน (BHub Connect)`,
             `โครงการ: ${targetAppt?.project_name || '-'} ห้อง ${targetAppt?.room_no || '-'}`,
-            `วัน/เวลา: ${formatDisplayDate(targetAppt?.date)} (${
+            `วันนัดทำสัญญา: ${formatDisplayDate(targetAppt?.date)} (${
               targetAppt?.time_slot || targetAppt?.time || '-'
             })`,
             `ประเภท: ${targetAppt?.case_type || '-'}`,
@@ -602,7 +615,7 @@ export default function DashboardPage() {
       editDate !== editingItem.date || editTimeSlot !== oldSlot;
 
     if (isScheduleChanged && !changeReason.trim()) {
-      alert('กรุณาระบุเหตุผลการเลื่อนนัดก่อนบันทึก');
+      alert('กรุณาระบุเหตุผลการเลื่อนวันนัดทำสัญญาก่อนบันทึก');
       return;
     }
 
@@ -639,10 +652,10 @@ export default function DashboardPage() {
 
       const alertText = [
         isScheduleChanged
-          ? '🔄 BHub Connect: แจ้งเลื่อนนัดทำสัญญา (เปิดให้กดรับงานใหม่)'
+          ? '🔄 BHub Connect: แจ้งเลื่อนวันนัดทำสัญญา (เปิดให้กดรับงานใหม่)'
           : '✏️ BHub Connect: แก้ไขรายละเอียดคิวทำสัญญา',
         `โครงการ: ${editProjectName.trim()} ห้อง ${editRoomNo.trim()}`,
-        `วัน/เวลา: ${formatDisplayDate(editDate)} (${editTimeSlot})`,
+        `วันนัดทำสัญญา / เวลา: ${formatDisplayDate(editDate)} (${editTimeSlot})`,
         `ประเภท: ${editCaseType}`,
         previousOfficer ? `ผู้รับเคสเดิม: ${previousOfficer}` : null,
         changeReason.trim() ? `เหตุผล: ${changeReason.trim()}` : null,
@@ -710,7 +723,7 @@ export default function DashboardPage() {
       const cancelText = [
         '❌ BHub Connect: แจ้งยกเลิกคิวทำสัญญา',
         `โครงการ: ${editingItem.project_name || '-'} ห้อง ${editingItem.room_no || '-'}`,
-        `วัน/เวลานัดเดิม: ${formatDisplayDate(editingItem.date)} (${
+        `วันนัดทำสัญญาเดิม: ${formatDisplayDate(editingItem.date)} (${
           editingItem.time_slot || editingItem.time || '-'
         })`,
         previousOfficer ? `ผู้รับเคส: ${previousOfficer}` : null,
@@ -1023,7 +1036,7 @@ export default function DashboardPage() {
               ภาพรวมคิวทำสัญญา &amp; สถานะการรับงาน
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              โหมดรับทราบข้อมูล (Read-only) เป็นค่าเริ่มต้น — กด &ldquo;ปลดล็อกแก้ไข&rdquo; เฉพาะแถวที่มีการแจ้งขอให้ช่วยแก้ไขเปลี่ยนแปลง
+              วันที่แสดงในตารางคือ &ldquo;วันนัดทำสัญญา&rdquo; • โหมดรับทราบข้อมูล (Read-only) เป็นค่าเริ่มต้น — กด &ldquo;ปลดล็อกแก้ไข&rdquo; เฉพาะแถวที่มีการแจ้งขอให้ช่วยแก้ไขเปลี่ยนแปลง
             </p>
           </div>
 
@@ -1088,7 +1101,7 @@ export default function DashboardPage() {
           </button>
 
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-            <div className="text-xs font-medium text-slate-600">คิวทำสัญญาวันนี้</div>
+            <div className="text-xs font-medium text-slate-600">วันนัดทำสัญญาวันนี้</div>
             <div className="text-2xl font-extrabold text-[#2596BE] mt-1">{stats.today}</div>
           </div>
 
@@ -1125,12 +1138,18 @@ export default function DashboardPage() {
             onChange={(e) => setSearchQuery(e.target.value)}
             className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
           />
-          <input
-            type="date"
-            value={dateFilter}
-            onChange={(e) => setDateFilter(e.target.value)}
-            className="px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
-          />
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs font-bold text-slate-600 whitespace-nowrap">
+              วันนัดทำสัญญา:
+            </span>
+            <input
+              type="date"
+              title="กรองตามวันนัดทำสัญญา"
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value)}
+              className="px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+            />
+          </div>
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
@@ -1162,7 +1181,7 @@ export default function DashboardPage() {
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="bg-[#0B2545] text-white border-b-2 border-[#E89D25]">
-                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">วัน / เวลา</th>
+                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">วันนัดทำสัญญา / เวลา</th>
                   <th className="py-3.5 px-4 font-bold whitespace-nowrap">โครงการ / ห้อง</th>
                   <th className="py-3.5 px-4 font-bold whitespace-nowrap">ประเภทเคส</th>
                   <th className="py-3.5 px-4 font-bold whitespace-nowrap">เซลล์ (PC / FO)</th>
@@ -1191,6 +1210,7 @@ export default function DashboardPage() {
                       item.tracking_number || extractTrackingFromNotes(item.notes);
                     const inspectionVal =
                       item.inspection_file_url || extractInspectionFromNotes(item.notes);
+                    const exactTimeVal = extractExactTimeFromAppt(item);
 
                     return (
                       <tr
@@ -1210,6 +1230,11 @@ export default function DashboardPage() {
                           <div className="text-xs text-slate-600">
                             {item.time_slot || item.time || '-'}
                           </div>
+                          {exactTimeVal && !isCancelled && (
+                            <div className="text-[11px] font-bold text-emerald-700 mt-0.5">
+                              🕒 นัดจริง {exactTimeVal} น.
+                            </div>
+                          )}
                         </td>
                         <td className="py-3.5 px-4">
                           <div className="font-bold text-[#0B2545]">
@@ -1380,7 +1405,7 @@ export default function DashboardPage() {
                               onClick={() => openEditModal(item)}
                               className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-sky-50 text-xs font-bold text-[#0B2545] transition cursor-pointer"
                             >
-                              แก้ไข / เลื่อนนัด
+                              แก้ไข / เลื่อนวันนัด
                             </button>
                           </div>
                         </td>
@@ -1398,7 +1423,7 @@ export default function DashboardPage() {
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200">
             <h3 className="text-lg font-extrabold text-[#0B2545] mb-4">
-              แก้ไข / เลื่อนนัดทำสัญญา
+              แก้ไข / เลื่อนวันนัดทำสัญญา
             </h3>
             <form onSubmit={handleSaveEdit} className="space-y-3 text-sm">
               <div>
@@ -1423,7 +1448,7 @@ export default function DashboardPage() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-700 font-semibold mb-1">วันที่นัดหมาย</label>
+                  <label className="block text-slate-700 font-semibold mb-1">วันนัดทำสัญญา</label>
                   <input
                     type="date"
                     required
@@ -1455,7 +1480,7 @@ export default function DashboardPage() {
               </div>
               <div>
                 <label className="block text-slate-700 font-semibold mb-1">
-                  เหตุผลการเลื่อนนัด / แก้ไข / ยกเลิกเคส
+                  เหตุผลการเลื่อนวันนัดทำสัญญา / แก้ไข / ยกเลิกเคส
                 </label>
                 <textarea
                   rows={2}
