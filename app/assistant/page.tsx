@@ -744,6 +744,174 @@ export default function BHubAssistantPage() {
     );
   }
 
+  async function handleSyncBookingIntoUnitAndHistory(bk: BookingReferenceRow) {
+    if (!activeUnit) return;
+    setSavingUnit(true);
+    setStatusMessage(null);
+    setErrorMessage(null);
+
+    try {
+      const nowIso = new Date().toISOString();
+
+      if (activeUnit.current_tenant_name || activeUnit.current_rent) {
+        const { data: oldHistRow } = await supabase
+          .from('bhub_lease_history')
+          .insert([
+            {
+              unit_id: activeUnit.id,
+              bhub_code: activeUnit.bhub_code,
+              room_no: activeUnit.room_no,
+              lease_type: `ประวัติรอบก่อนหน้า (ก่อนอัปเดตจากคิว ${bk.date || '-'})`,
+              contract_date: activeUnit.latest_lease_end || null,
+              lease_start_date: null,
+              lease_end_date: activeUnit.latest_lease_end || null,
+              prev_rent: activeUnit.current_rent ?? 0,
+              new_rent: activeUnit.current_rent ?? 0,
+              owner_in_period: activeUnit.current_owner_name || null,
+              tenant_in_period: activeUnit.current_tenant_name || null,
+              ag_case_owner: activeUnit.ag_pc || null,
+              remarks: `เก็บประวัติเดิมอัตโนมัติก่อนรับลูกค้าใหม่ (${bk.case_type || '-'})`,
+            },
+          ])
+          .select('*')
+          .single();
+
+        if (oldHistRow) {
+          setLeaseHistory((prev) => [oldHistRow as LeaseHistoryRow, ...prev]);
+        }
+      }
+
+      const { data: fullAppt } = await supabase
+        .from('appointments')
+        .select('notes, date, agent_name, ag_pc')
+        .eq('id', bk.id)
+        .maybeSingle();
+
+      const rawNotes = String(fullAppt?.notes || '');
+      const rentMatch = rawNotes.match(/อัตราค่าเช่า:\s*([0-9,]+)/i);
+      const parsedRent = rentMatch
+        ? Number(rentMatch[1].replace(/,/g, ''))
+        : activeUnit.current_rent;
+
+      const tenant1Match = rawNotes.match(/ผู้เช่า\s*1:\s*([^|]+)/i);
+      const parsedTenant = tenant1Match
+        ? tenant1Match[1].trim()
+        : activeUnit.current_tenant_name;
+
+      const leaseEndMatch = rawNotes.match(
+        /ระยะเวลาสัญญา:\s*[^–-]+[–-]\s*(\d{1,2}\/\d{1,2}\/\d{4})/i
+      );
+      let parsedLeaseEndIso = activeUnit.latest_lease_end || null;
+      if (leaseEndMatch && leaseEndMatch[1]) {
+        const parts = leaseEndMatch[1].split('/');
+        if (parts.length === 3) {
+          let y = Number(parts[2]);
+          if (y >= 2400) y -= 543;
+          parsedLeaseEndIso = `${y}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+        }
+      }
+
+      const nextAgPc =
+        fullAppt?.ag_pc && fullAppt.ag_pc !== 'ไม่มี'
+          ? fullAppt.ag_pc
+          : bk.agent_name || activeUnit.ag_pc;
+
+      const patchUnit = {
+        project_name: bk.project_name || activeUnit.project_name,
+        portfolio_status: 'เช่าปกติ',
+        current_tenant_name: parsedTenant || null,
+        current_rent: parsedRent ?? null,
+        latest_lease_end: parsedLeaseEndIso,
+        ag_pc: nextAgPc || null,
+        updated_at: nowIso,
+      };
+
+      const { data: updatedUnit, error: updErr } = await supabase
+        .from('bhub_units')
+        .update(patchUnit)
+        .eq('id', activeUnit.id)
+        .select('*')
+        .single();
+
+      if (updErr) throw updErr;
+
+      const { data: newHistRow } = await supabase
+        .from('bhub_lease_history')
+        .insert([
+          {
+            unit_id: activeUnit.id,
+            bhub_code: activeUnit.bhub_code,
+            room_no: activeUnit.room_no,
+            lease_type: bk.case_type || 'ทำสัญญาเช่าใหม่',
+            contract_date: bk.date || null,
+            lease_start_date: bk.date || null,
+            lease_end_date: parsedLeaseEndIso,
+            prev_rent: activeUnit.current_rent ?? 0,
+            new_rent: parsedRent ?? 0,
+            owner_in_period: activeUnit.current_owner_name || null,
+            tenant_in_period: parsedTenant || null,
+            ag_case_owner: nextAgPc || null,
+            remarks: `ซิงก์จากคิวลงระบบวันที่ ${bk.date || '-'}`,
+          },
+        ])
+        .select('*')
+        .single();
+
+      if (newHistRow) {
+        setLeaseHistory((prev) => [newHistRow as LeaseHistoryRow, ...prev]);
+      }
+
+      if (updatedUnit) {
+        setUnits((prev) =>
+          prev.map((u) => (u.id === activeUnit.id ? (updatedUnit as BHubUnit) : u))
+        );
+        setProjectNameInput((updatedUnit as BHubUnit).project_name);
+        setPortfolioStatus('เช่าปกติ');
+        setCurrentTenantName((updatedUnit as BHubUnit).current_tenant_name || '');
+        setCurrentRent(
+          (updatedUnit as BHubUnit).current_rent !== null &&
+            (updatedUnit as BHubUnit).current_rent !== undefined
+            ? String((updatedUnit as BHubUnit).current_rent)
+            : ''
+        );
+        setLatestLeaseEnd((updatedUnit as BHubUnit).latest_lease_end || '');
+        setAgPcInput((updatedUnit as BHubUnit).ag_pc || '');
+      }
+
+      const { data: editLogRow } = await supabase
+        .from('bhub_unit_edit_logs')
+        .insert([
+          {
+            unit_id: activeUnit.id,
+            bhub_code: activeUnit.bhub_code,
+            room_no: activeUnit.room_no,
+            edited_by: currentAccountLabel,
+            edit_reason: `อัปเดตแฟ้มห้องเดิมด้วยข้อมูลลูกค้าใหม่จากคิว (${bk.project_name} • ${
+              bk.date || '-'
+            }) พร้อมเก็บประวัติรอบเก่า`,
+            changes_summary: `ผู้เช่าใหม่: ${parsedTenant || '-'} | ค่าเช่า: ${formatMoney(
+              parsedRent
+            )} | สถานะ: เช่าปกติ`,
+            edited_at: nowIso,
+          },
+        ])
+        .select('*')
+        .single();
+
+      if (editLogRow) {
+        setEditLogs((prev) => [editLogRow as UnitEditLogRow, ...prev]);
+      }
+
+      setStatusMessage(
+        `อัปเดตข้อมูลรอบใหม่ในแฟ้มห้อง ${activeUnit.room_no} และเก็บประวัติรอบเดิมเรียบร้อยแล้วค่ะ`
+      );
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'ซิงก์ข้อมูลคิวลงแฟ้มห้องไม่สำเร็จ');
+    } finally {
+      setSavingUnit(false);
+    }
+  }
+
   const filteredMasterProjects = useMemo(() => {
     if (!hasTypedProjectFilter || !projectNameInput.trim()) {
       return masterProjects;
@@ -2716,13 +2884,23 @@ export default function BHubAssistantPage() {
                                     {bk.agent_name || '-'})
                                   </span>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={() => handleApplyProjectNameFromBooking(bk.project_name)}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
-                                >
-                                  ใช้ชื่อนี้จาก Booking
-                                </button>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApplyProjectNameFromBooking(bk.project_name)}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                                  >
+                                    ใช้ชื่อนี้จาก Booking
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={savingUnit}
+                                    onClick={() => handleSyncBookingIntoUnitAndHistory(bk)}
+                                    className="px-2.5 py-1 rounded-lg bg-[#0B2545] hover:bg-[#143968] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                                  >
+                                    อัปเดตผู้เช่าใหม่ลงแฟ้ม &amp; เก็บประวัติเก่า
+                                  </button>
+                                </div>
                               </div>
                             ))}
                           </div>
