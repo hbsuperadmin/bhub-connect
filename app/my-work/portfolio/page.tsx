@@ -215,6 +215,7 @@ export default function AgPortfolioPage() {
     });
   }, [units, currentUser]);
 
+  // กระดิ่งแจ้งเตือนเมื่อมีการแก้ไข/อัปเดตข้อมูลมาจากทาง BHub Assistant หรือแอดมิน
   const agBellItems = useMemo<AgPortfolioBellItem[]>(() => {
     const myUnitIds = new Set(myUnits.map((u) => u.id));
     const myCodes = new Set(
@@ -242,22 +243,24 @@ export default function AgPortfolioPage() {
       if (!belongsToMyPortfolio || !matchedUnit) return;
 
       const summary = String(log.detail_summary || '');
-      const isBhubAction =
-        /ดำเนินการโดย\s*(แอดมิน|bhub|admin|ธุรการ)|ออกหนังสือยกเลิก|ยืนยันต่อสัญญา|อัปเดตโดย\s*bhub/i.test(
+      const isBhubAssistantUpdate =
+        !/แจ้ง\s*BHub\s*โดย\s*AG/i.test(summary) &&
+        (/b-?hub\s*assistant|ผู้ช่วย\s*b-?hub|แอดมิน|bhub|admin|ธุรการ|อัปเดต|แก้ไข|ยกเลิก|ต่อสัญญา/i.test(
           summary
-        ) && !/แจ้ง\s*BHub\s*โดย\s*AG/i.test(summary);
+        ) ||
+          /b-?hub\s*assistant/i.test(String(log.category || '')));
 
-      if (!isBhubAction) return;
+      if (!isBhubAssistantUpdate) return;
 
-      const notifId = `bhub-action:${log.id}:${log.event_date || ''}`;
+      const notifId = `bhub-assistant:${log.id}:${log.event_date || ''}`;
       items.push({
         id: notifId,
         unitId: matchedUnit.id,
         title: `${matchedUnit.project_name} ห้อง ${matchedUnit.room_no} — ${
-          log.category || 'BHub อัปเดตแล้ว'
+          log.category || 'BHub Assistant อัปเดต'
         }`,
         subtitle: `${summary} (${log.event_date || '-'})`,
-        badgeText: 'BHub ทำแล้ว',
+        badgeText: 'BHub Assistant',
         isUnread: !ackedBellIds.includes(notifId),
       });
     });
@@ -265,14 +268,15 @@ export default function AgPortfolioPage() {
     myUnits.forEach((u) => {
       const note = String(u.last_contact_note || '');
       if (
-        /\[BHub ดำเนินการแล้ว:/i.test(note) &&
+        !/\[แจ้ง\s*BHub:/i.test(note) &&
+        /b-?hub\s*assistant|bhub ดำเนินการ|แอดมินอัปเดต|อัปเดตโดย/i.test(note) &&
         !items.some((it) => it.unitId === u.id)
       ) {
-        const notifId = `unit-bhub:${u.id}:${note}`;
+        const notifId = `unit-assistant:${u.id}:${note}`;
         items.push({
           id: notifId,
           unitId: u.id,
-          title: `${u.project_name} ห้อง ${u.room_no} — BHub อัปเดตสถานะแล้ว`,
+          title: `${u.project_name} ห้อง ${u.room_no} — มีการแก้ไขข้อมูลจาก BHub Assistant`,
           subtitle: note,
           badgeText: 'อัปเดต',
           isUnread: !ackedBellIds.includes(notifId),
@@ -474,7 +478,7 @@ export default function AgPortfolioPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-100 text-slate-800 text-sm font-semibold">
+      <div className="min-h-screen flex items-center justify-center bg-slate-100 text-slate-900 text-sm font-bold">
         กำลังโหลดพอร์ทลูกค้าเก่าและสัญญาใกล้ครบกำหนด...
       </div>
     );
@@ -503,7 +507,7 @@ export default function AgPortfolioPage() {
             <h1 className="text-xl md:text-2xl font-extrabold text-white">
               พอร์ทลูกค้าเก่า &amp; แจ้งเตือนสัญญาใกล้ครบกำหนด
             </h1>
-            <div className="text-xs text-slate-200">
+            <div className="text-xs font-semibold text-slate-200">
               ผู้ใช้งาน: <strong className="text-white">{currentUser?.full_name || currentUser?.name}</strong>
             </div>
           </div>
@@ -513,7 +517,7 @@ export default function AgPortfolioPage() {
               <button
                 type="button"
                 onClick={() => setBellOpen((prev) => !prev)}
-                title="แจ้งเตือนเมื่อ BHub มี Action กับข้อมูลลูกค้า"
+                title="แจ้งเตือนเมื่อมีการแก้ไขข้อมูลมาจากทาง BHub Assistant"
                 className="relative inline-flex items-center justify-center w-10 h-10 rounded-xl bg-white text-slate-900 hover:bg-amber-100 border border-slate-300 transition cursor-pointer font-bold"
               >
                 <span className="text-base">🔔</span>
@@ -528,7 +532,7 @@ export default function AgPortfolioPage() {
                 <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-300 z-40 overflow-hidden">
                   <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
                     <span className="text-xs font-extrabold text-white">
-                      🔔 BHub อัปเดตข้อมูลลูกค้า ({agBellItems.length})
+                      🔔 อัปเดตจาก BHub Assistant ({agBellItems.length})
                     </span>
                     {unreadBellCount > 0 && (
                       <button
@@ -543,8 +547,8 @@ export default function AgPortfolioPage() {
 
                   <div className="max-h-80 overflow-y-auto divide-y divide-slate-200">
                     {agBellItems.length === 0 ? (
-                      <div className="p-5 text-center text-xs font-medium text-slate-600">
-                        ยังไม่มีรายการอัปเดตจาก BHub ในพอร์ทของคุณ
+                      <div className="p-5 text-center text-xs font-semibold text-slate-700">
+                        ยังไม่มีการแก้ไขข้อมูลจาก BHub Assistant ในพอร์ทของคุณ
                       </div>
                     ) : (
                       agBellItems.map((item) => (
@@ -560,11 +564,11 @@ export default function AgPortfolioPage() {
                             <span className="text-xs font-extrabold text-slate-900 truncate">
                               {item.title}
                             </span>
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-700 text-white text-[10px] font-bold shrink-0">
+                            <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-bold shrink-0">
                               {item.badgeText}
                             </span>
                           </div>
-                          <div className="text-[11px] font-medium text-slate-700">
+                          <div className="text-[11px] font-semibold text-slate-700">
                             {item.subtitle}
                           </div>
                         </button>
@@ -581,16 +585,10 @@ export default function AgPortfolioPage() {
             >
               📋 คิวงานที่เพิ่งลงระบบ
             </Link>
-            <Link
-              href="/assistant"
-              className="px-4 py-2.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 text-xs font-extrabold transition"
-            >
-              🤖 BHub Assistant
-            </Link>
             <button
               type="button"
               onClick={loadPortfolioData}
-              className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 text-xs font-semibold cursor-pointer"
+              className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 text-xs font-bold cursor-pointer"
             >
               รีเฟรช
             </button>
@@ -613,9 +611,10 @@ export default function AgPortfolioPage() {
           >
             <div className="text-xs font-extrabold text-slate-900">1. สัญญาใกล้ครบกำหนด</div>
             <div className="text-2xl font-extrabold text-amber-800 mt-1">
-              {metrics.expiring45.length} <span className="text-xs font-bold text-slate-800">ห้อง (≤45 วัน)</span>
+              {metrics.expiring45.length}{' '}
+              <span className="text-xs font-bold text-slate-800">ห้อง (≤45 วัน)</span>
             </div>
-            <div className="text-[11px] font-semibold text-slate-700 mt-1">
+            <div className="text-[11px] font-bold text-slate-800 mt-1">
               เร่งด่วน ≤30 วัน: <strong className="text-rose-700">{metrics.urgent30}</strong> ห้อง
             </div>
           </button>
@@ -635,9 +634,10 @@ export default function AgPortfolioPage() {
           >
             <div className="text-xs font-extrabold text-slate-900">2. ห้องที่มีปัญหา</div>
             <div className="text-2xl font-extrabold text-rose-700 mt-1">
-              {metrics.issueUnits.length} <span className="text-xs font-bold text-slate-800">ห้อง</span>
+              {metrics.issueUnits.length}{' '}
+              <span className="text-xs font-bold text-slate-800">ห้อง</span>
             </div>
-            <div className="text-[11px] font-semibold text-slate-700 mt-1">ต้องติดตาม / ซ่อม / ร้องเรียน</div>
+            <div className="text-[11px] font-bold text-slate-800 mt-1">ต้องติดตาม / ซ่อม / ร้องเรียน</div>
           </button>
 
           <button
@@ -655,9 +655,12 @@ export default function AgPortfolioPage() {
           >
             <div className="text-xs font-extrabold text-slate-900">3. ลูกค้าเก่าที่ดูแลอยู่</div>
             <div className="text-2xl font-extrabold text-emerald-800 mt-1">
-              {metrics.activeCare.length} <span className="text-xs font-bold text-slate-800">ห้อง</span>
+              {metrics.activeCare.length}{' '}
+              <span className="text-xs font-bold text-slate-800">ห้อง</span>
             </div>
-            <div className="text-[11px] font-semibold text-slate-700 mt-1">จากทั้งหมด {metrics.total} ห้องในพอร์ท</div>
+            <div className="text-[11px] font-bold text-slate-800 mt-1">
+              จากทั้งหมด {metrics.total} ห้องในพอร์ท
+            </div>
           </button>
 
           <button
@@ -675,9 +678,10 @@ export default function AgPortfolioPage() {
           >
             <div className="text-xs font-extrabold text-slate-900">4. ลูกค้าที่โอนมาดูแลต่อ</div>
             <div className="text-2xl font-extrabold text-sky-800 mt-1">
-              {metrics.transferredIn.length} <span className="text-xs font-bold text-slate-800">ห้อง</span>
+              {metrics.transferredIn.length}{' '}
+              <span className="text-xs font-bold text-slate-800">ห้อง</span>
             </div>
-            <div className="text-[11px] font-semibold text-slate-700 mt-1">รับโอนจากคลังกลางหรือทีม</div>
+            <div className="text-[11px] font-bold text-slate-800 mt-1">รับโอนจากคลังกลางหรือทีม</div>
           </button>
         </div>
 
@@ -690,7 +694,7 @@ export default function AgPortfolioPage() {
                 setHighlightedUnitId(null);
                 setPage(1);
               }}
-              className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
+              className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
             >
               <option value="ALL">ทุกโครงการ ({myUnits.length} ห้อง)</option>
               {projectList.map(([proj, count]) => (
@@ -709,7 +713,7 @@ export default function AgPortfolioPage() {
                 setPage(1);
               }}
               placeholder="ค้นหาเลขห้อง, ผู้เช่า, เจ้าของ..."
-              className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-medium text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-900"
+              className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-900 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-900"
             />
           </div>
 
@@ -717,11 +721,13 @@ export default function AgPortfolioPage() {
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-900 text-white border-b border-slate-900">
-                  <th className="py-2.5 px-3 font-bold text-white">โครงการ / ห้อง</th>
-                  <th className="py-2.5 px-3 font-bold text-white text-right">ค่าเช่า</th>
-                  <th className="py-2.5 px-3 font-bold text-white">วันหมดสัญญา</th>
-                  <th className="py-2.5 px-3 font-bold text-white">ลูกค้า &amp; สถานะแจ้ง BHub ล่าสุด</th>
-                  <th className="py-2.5 px-3 font-bold text-white text-right">แจ้งอัปเดต</th>
+                  <th className="py-2.5 px-3 font-extrabold text-white">โครงการ / ห้อง</th>
+                  <th className="py-2.5 px-3 font-extrabold text-white text-right">ค่าเช่า</th>
+                  <th className="py-2.5 px-3 font-extrabold text-white">วันหมดสัญญา</th>
+                  <th className="py-2.5 px-3 font-extrabold text-white">
+                    ลูกค้า &amp; สถานะแจ้ง BHub ล่าสุด
+                  </th>
+                  <th className="py-2.5 px-3 font-extrabold text-white text-right">แจ้งอัปเดต</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 bg-white">
@@ -742,14 +748,15 @@ export default function AgPortfolioPage() {
                     >
                       <td className="py-2.5 px-3">
                         <div className="font-extrabold text-slate-900">{u.project_name}</div>
-                        <div className="text-[11px] font-medium text-slate-700">
-                          ห้อง <strong className="text-slate-900">{u.room_no}</strong> • {u.portfolio_status}
+                        <div className="text-[11px] font-semibold text-slate-800">
+                          ห้อง <strong className="text-slate-950">{u.room_no}</strong> •{' '}
+                          {u.portfolio_status}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 text-right font-bold text-slate-900 whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-right font-extrabold text-slate-950 whitespace-nowrap">
                         {formatMoney(u.current_rent)}
                       </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap font-semibold text-slate-900">
+                      <td className="py-2.5 px-3 whitespace-nowrap font-bold text-slate-950">
                         <div>{u.latest_lease_end || '-'}</div>
                         {daysLeft !== null && daysLeft >= 0 && daysLeft <= 45 && (
                           <span
@@ -764,15 +771,15 @@ export default function AgPortfolioPage() {
                         )}
                       </td>
                       <td className="py-2.5 px-3">
-                        <div className="text-slate-900 font-medium">
+                        <div className="text-slate-950 font-semibold">
                           ผู้เช่า: <strong>{u.current_tenant_name || '-'}</strong>{' '}
-                          <span className="text-slate-700">{u.current_tenant_phone || ''}</span>
+                          <span className="text-slate-800">{u.current_tenant_phone || ''}</span>
                         </div>
-                        <div className="text-[11px] font-medium text-slate-700">
+                        <div className="text-[11px] font-semibold text-slate-800">
                           เจ้าของ: {u.current_owner_name || '-'} {u.current_owner_phone || ''}
                         </div>
                         {u.last_contact_note && (
-                          <div className="text-[11px] font-semibold text-slate-900 bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-lg mt-1">
+                          <div className="text-[11px] font-bold text-slate-950 bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-lg mt-1">
                             {u.last_contact_note}
                           </div>
                         )}
@@ -797,7 +804,7 @@ export default function AgPortfolioPage() {
             </table>
           </div>
 
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
+          <div className="flex items-center justify-between text-xs font-bold text-slate-900">
             <span>
               ทั้งหมด {filteredUnits.length} ห้อง • หน้า {safePage} / {totalPages}
             </span>
@@ -809,7 +816,7 @@ export default function AgPortfolioPage() {
                   setHighlightedUnitId(null);
                   setPage((p) => Math.max(1, p - 1));
                 }}
-                className="px-3 py-1 rounded-lg border border-slate-300 bg-white text-slate-900 font-bold disabled:opacity-40 cursor-pointer"
+                className="px-3 py-1 rounded-lg border border-slate-300 bg-white text-slate-950 font-extrabold disabled:opacity-40 cursor-pointer"
               >
                 ← ก่อนหน้า
               </button>
@@ -820,7 +827,7 @@ export default function AgPortfolioPage() {
                   setHighlightedUnitId(null);
                   setPage((p) => Math.min(totalPages, p + 1));
                 }}
-                className="px-3 py-1 rounded-lg border border-slate-300 bg-white text-slate-900 font-bold disabled:opacity-40 cursor-pointer"
+                className="px-3 py-1 rounded-lg border border-slate-300 bg-white text-slate-950 font-extrabold disabled:opacity-40 cursor-pointer"
               >
                 ถัดไป →
               </button>
@@ -836,25 +843,25 @@ export default function AgPortfolioPage() {
             className="bg-white text-slate-900 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-300"
           >
             <div>
-              <h3 className="text-base font-extrabold text-slate-900">
+              <h3 className="text-base font-extrabold text-slate-950">
                 แจ้งอัปเดตสถานะลูกค้าให้แอดมิน BHub
               </h3>
-              <p className="text-xs font-semibold text-slate-700 mt-0.5">
+              <p className="text-xs font-bold text-slate-800 mt-0.5">
                 {noteTarget.project_name} ห้อง {noteTarget.room_no}
               </p>
             </div>
 
             <div>
-              <label className="block text-xs font-extrabold text-slate-900 mb-1">
+              <label className="block text-xs font-extrabold text-slate-950 mb-1">
                 สถานะ / สิ่งที่ต้องการแจ้งแอดมิน BHub
               </label>
               <select
                 value={noteCategory}
                 onChange={(e) => setNoteCategory(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-slate-900"
               >
                 {AG_ACTION_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt} className="text-slate-900 bg-white">
+                  <option key={opt} value={opt} className="text-slate-950 bg-white">
                     {opt}
                   </option>
                 ))}
@@ -862,7 +869,7 @@ export default function AgPortfolioPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-extrabold text-slate-900 mb-1">
+              <label className="block text-xs font-extrabold text-slate-950 mb-1">
                 รายละเอียดเพิ่มเติม (เช่น ยืนยันต่อสัญญาอีก 1 ปี / แจ้งย้ายออก / ขอทำหนังสือยกเลิกสัญญา)
               </label>
               <textarea
@@ -871,7 +878,7 @@ export default function AgPortfolioPage() {
                 value={noteDetail}
                 onChange={(e) => setNoteDetail(e.target.value)}
                 placeholder="พิมพ์รายละเอียดแจ้งแอดมิน BHub..."
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-950 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-900"
               />
             </div>
 
@@ -886,7 +893,7 @@ export default function AgPortfolioPage() {
               <button
                 type="button"
                 onClick={() => setNoteTarget(null)}
-                className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-900 text-xs font-bold cursor-pointer"
+                className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-950 text-xs font-extrabold cursor-pointer"
               >
                 ปิด
               </button>
