@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/src/utils/supabase';
 
 interface Appointment {
@@ -8,6 +8,7 @@ interface Appointment {
   date: string;
   time?: string | null;
   time_slot?: string | null;
+  actual_time?: string | null;
   case_type?: string | null;
   issued_by?: string | null;
   project_name?: string | null;
@@ -30,8 +31,11 @@ interface Appointment {
   document_location?: string | null;
   pickup_point?: string | null;
   doc_location?: string | null;
+  doc_return_location?: string | null;
+  document_return_location?: string | null;
   equipment_pickup_location?: string | null;
   equipment_location?: string | null;
+  equipment_return_location?: string | null;
   contact_phone?: string | null;
   phone?: string | null;
   lat?: number | null;
@@ -74,6 +78,8 @@ interface MeetingContactItem {
   telHref: string;
   isPrimary: boolean;
 }
+
+type CaseFilterType = 'ALL' | 'new_contract' | 'renew' | 'return_inspection';
 
 const DOC_PICKUP_MANDATORY_OPTIONS = [
   'สำนักงาน / สาขาบริษัท',
@@ -364,6 +370,30 @@ function cleanFieldOfficerName(rawOfficer?: string | null): string {
   return stripped || base;
 }
 
+// ดึงเวลานัดจริง / เวลาที่ระบุชัด (เช่น 15:00 หรือ Time 11.00) เพื่อแยกจากช่วงเวลา Slot กว้าง
+function extractExactAppointmentTime(item: Appointment): string {
+  if (item.actual_time && String(item.actual_time).trim()) {
+    return String(item.actual_time).trim();
+  }
+
+  const notes = String(item.notes || '');
+  const timeMatch =
+    notes.match(/(?:เวลานัด|นัดเวลา|เวลาเริ่ม|Time)\s*:?\s*(\d{1,2}[:.]\d{2})/i) ||
+    notes.match(/นัดทำสัญญา\s*(\d{1,2}[:.]\d{2})/i);
+
+  if (timeMatch && timeMatch[1]) {
+    return timeMatch[1].replace('.', ':');
+  }
+
+  const rawTime = String(item.time || '').trim();
+  // ถ้าคอลัมน์ time เป็นเวลาเฉพาะจุด (ไม่ใช่ช่วง 13:30 - 15:00) และต่างจากช่วง slot
+  if (rawTime && !rawTime.includes('-') && !rawTime.includes('–')) {
+    return rawTime.slice(0, 5);
+  }
+
+  return '';
+}
+
 function getFieldReportedPickupLocation(item: Appointment): string {
   const directField =
     item.pickup_location ||
@@ -378,9 +408,9 @@ function getFieldReportedPickupLocation(item: Appointment): string {
   }
 
   const fromNote = extractNoteTag(item.notes, [
+    'จุดรับเอกสาร',
     'รับเอกสารที่ไหน',
     'รับเอกสารที่',
-    'จุดรับเอกสาร',
     'สถานที่รับเอกสาร',
     'จุดรับ',
     'จุดปริ้นสัญญา',
@@ -392,6 +422,34 @@ function getFieldReportedPickupLocation(item: Appointment): string {
     /(?:รับเอกสารที่|จุดรับเอกสาร|สถานที่รับเอกสาร|จุดรับ|จุดปริ้นสัญญา)\s*:?\s*(.+)$/i
   );
   return fromOfficerMatch ? fromOfficerMatch[1].trim() : '';
+}
+
+// ดึงจุดที่นำไปส่งมอบ/จัดเก็บเอกสารหลังจากเซ็นสัญญาเรียบร้อยแล้ว
+function getDocumentReturnLocation(item: Appointment): string {
+  const direct =
+    item.doc_return_location || item.document_return_location || '';
+  if (String(direct).trim()) return String(direct).trim();
+
+  const notes = String(item.notes || '');
+  const tagged = extractNoteTag(notes, [
+    'ส่งเอกสารไว้ที่ไหน',
+    'ส่งเอกสารที่ไหน',
+    'จุดส่งเอกสาร',
+    'สถานที่ส่งเอกสาร',
+    'จัดเก็บเอกสารบริษัท',
+    'เก็บเล่มจริงที่',
+    'ส่งกลับบริษัท',
+  ]);
+  if (tagged) return tagged;
+
+  const storageMatch = notes.match(
+    /(เก็บเล่มจริงที่[^|•\]\n]+|ส่งกลับบริษัท[^|•\]\n]*|ส่งไปรษณีย์[^|•\]\n]*)/i
+  );
+  if (storageMatch && storageMatch[1]) {
+    return storageMatch[1].trim();
+  }
+
+  return '';
 }
 
 function getEquipmentPickupLocation(item: Appointment): string {
@@ -406,6 +464,29 @@ function getEquipmentPickupLocation(item: Appointment): string {
     'รับอุปกรณ์ที่',
   ]);
   return fromNote || '';
+}
+
+// ดึงจุดคืนอุปกรณ์ (กุญแจ / คีย์การ์ด / อุปกรณ์ต่างๆ) สำหรับเคสตรวจห้อง / คืนห้อง
+function getEquipmentReturnLocation(item: Appointment): string {
+  if (item.equipment_return_location && String(item.equipment_return_location).trim()) {
+    return String(item.equipment_return_location).trim();
+  }
+
+  const notes = String(item.notes || '');
+  const tagged = extractNoteTag(notes, [
+    'คืนอุปกรณ์ที่ไหน',
+    'จุดคืนอุปกรณ์',
+    'คืนกุญแจที่ไหน',
+    'คืนคีย์การ์ดที่ไหน',
+    'ฝากกุญแจที่',
+    'ฝากคีย์การ์ดที่',
+  ]);
+  if (tagged) return tagged;
+
+  const keyMatch = notes.match(
+    /((?:คืน|ฝาก)(?:กุญแจ|คีย์การ์ด|อุปกรณ์)[^|•\]\n]*)/i
+  );
+  return keyMatch && keyMatch[1] ? keyMatch[1].trim() : '';
 }
 
 function getMeetingContacts(item: Appointment): MeetingContactItem[] {
@@ -510,15 +591,22 @@ function extractAgNote(item: Appointment): string {
   return firstLine;
 }
 
-type CaseVisualKind = 'renew' | 'return' | 'other';
+type CaseVisualKind = 'renew' | 'return_inspection' | 'new_contract';
 
 function classifyCaseType(caseType?: string | null): CaseVisualKind {
   const text = String(caseType || '').trim();
   if (text.includes('ต่อสัญญา')) return 'renew';
-  if (text.includes('คืนห้อง') || text.includes('ย้ายออก') || text.includes('คืนกุญแจ')) {
-    return 'return';
+  if (
+    text.includes('คืนห้อง') ||
+    text.includes('ย้ายออก') ||
+    text.includes('คืนกุญแจ') ||
+    text.includes('ตรวจห้อง') ||
+    text.includes('ครบกำหนด') ||
+    text.includes('ก่อนกำหนด')
+  ) {
+    return 'return_inspection';
   }
-  return 'other';
+  return 'new_contract';
 }
 
 function getCaseTypeAccent(caseType?: string | null) {
@@ -532,10 +620,10 @@ function getCaseTypeAccent(caseType?: string | null) {
       tableCellClass: 'bg-sky-50/90 text-sky-950',
     };
   }
-  if (kind === 'return') {
+  if (kind === 'return_inspection') {
     return {
       kind,
-      label: caseType?.trim() || 'คืนห้อง',
+      label: caseType?.trim() || 'ตรวจห้อง / คืนห้อง',
       borderLeftClass: 'border-l-4 border-l-pink-500',
       badgeClass: 'bg-pink-100 text-pink-900 border border-pink-300',
       tableCellClass: 'bg-pink-50/90 text-pink-950',
@@ -625,6 +713,7 @@ function buildSummaryCardData(item: Appointment, todayIso: string) {
   const notes = item.notes || '';
   const slotText =
     item.time_slot || (item.time ? item.time.slice(0, 5) : '-');
+  const exactTimeText = extractExactAppointmentTime(item);
 
   const teamText =
     item.case_type ||
@@ -651,18 +740,22 @@ function buildSummaryCardData(item: Appointment, todayIso: string) {
   const lesseeLessorDisplay = meetingFromNote || partyPair || '-';
 
   const pickupLocationText = getFieldReportedPickupLocation(item);
+  const docReturnLocationText = getDocumentReturnLocation(item);
   const equipmentPickupText = getEquipmentPickupLocation(item);
+  const equipmentReturnText = getEquipmentReturnLocation(item);
   const meetingContacts = getMeetingContacts(item);
   const agNoteText = extractAgNote(item);
   const assigneeBase = cleanFieldOfficerName(item.field_officer);
   const signingStatusDisplay = resolveSigningStatus(item, todayIso);
   const caseAccent = getCaseTypeAccent(item.case_type);
   const statusDot = getStatusDotColor(item);
+  const isInspectionOrReturn = caseAccent.kind === 'return_inspection';
 
   return {
     weekdayText: formatThaiWeekday(item.date),
     fullDateText: formatFullThaiDate(item.date),
     slotText,
+    exactTimeText,
     projectDisplay: item.project_name || '-',
     teamDisplay: teamText,
     roomDisplay,
@@ -670,12 +763,15 @@ function buildSummaryCardData(item: Appointment, todayIso: string) {
     agentDisplay: item.agent_name || '-',
     assigneeBase,
     pickupLocationText,
+    docReturnLocationText,
     equipmentPickupText,
+    equipmentReturnText,
     meetingContacts,
     agNoteText,
     signingStatusDisplay,
     caseAccent,
     statusDot,
+    isInspectionOrReturn,
   };
 }
 
@@ -732,6 +828,7 @@ export default function CalendarPage() {
   const [currentYear, setCurrentYear] = useState(2026);
   const [currentMonth, setCurrentMonth] = useState(11);
   const [selectedDate, setSelectedDate] = useState('');
+  const [caseFilter, setCaseFilter] = useState<CaseFilterType>('ALL');
 
   const [docPickupSelection, setDocPickupSelection] = useState<Record<string, string>>({});
   const [docPickupError, setDocPickupError] = useState<Record<string, string>>({});
@@ -941,7 +1038,15 @@ export default function CalendarPage() {
     2,
     '0'
   )}`;
-  const monthlyAppointments = appointments.filter(
+
+  const caseFilteredAppointments = useMemo(() => {
+    return appointments.filter((a) => {
+      if (caseFilter === 'ALL') return true;
+      return classifyCaseType(a.case_type) === caseFilter;
+    });
+  }, [appointments, caseFilter]);
+
+  const monthlyAppointments = caseFilteredAppointments.filter(
     (a) => a.date && a.date.startsWith(monthPrefix) && a.status !== 'cancelled'
   );
   const monthlyUnassignedCount = monthlyAppointments.filter(
@@ -949,7 +1054,7 @@ export default function CalendarPage() {
   ).length;
 
   const selectedDayAppointments = selectedDate
-    ? appointments.filter((a) => a.date === selectedDate)
+    ? caseFilteredAppointments.filter((a) => a.date === selectedDate)
     : [];
 
   const selectedDayOfficers = selectedDate
@@ -1184,16 +1289,16 @@ export default function CalendarPage() {
               <div>
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-400/15 border border-sky-300/30 text-[11px] font-bold tracking-wider uppercase text-sky-200">
                   <span className="w-2 h-2 rounded-full bg-amber-400" />
-                  <span>BHUB SCHEDULE OVERVIEW</span>
+                  <span>BHUB ADMIN SCHEDULE OVERVIEW</span>
                   <span className="text-amber-300">•</span>
                   <span>AG &amp; BHUB TEAM</span>
                 </div>
 
                 <h1 className="text-xl sm:text-2xl font-bold mt-2.5 tracking-tight">
-                  ปฏิทินคิวออกทำสัญญาและตารางคนว่าง BHub
+                  ปฏิทินคิวออกทำสัญญา ตรวจห้อง และตารางคนว่าง BHub
                 </h1>
                 <p className="text-xs sm:text-sm text-sky-100/85 mt-1">
-                  รับทราบจุดรับเอกสารและสถานะการเซ็นสัญญาที่เจ้าหน้าที่ภาคสนามแจ้งอัปเดต เพื่อให้ Center และ AG ติดตามงานได้ตรงกัน
+                  ตรวจเช็กเวลานัดจริง จุดรับเอกสารที่ภาคสนามแจ้ง จุดส่งมอบ/เก็บเอกสาร และจุดคืนอุปกรณ์สำหรับงานตรวจห้อง/คืนห้อง
                 </p>
               </div>
 
@@ -1212,6 +1317,73 @@ export default function CalendarPage() {
                 </div>
               </div>
             </div>
+          </div>
+
+          {/* ตัวกรองประเภทเคสบนหน้าปฏิทิน */}
+          <div className="bg-white rounded-2xl border border-sky-900/10 px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-slate-700 mr-1">
+                กรองประเภทเคส:
+              </span>
+
+              <button
+                type="button"
+                onClick={() => setCaseFilter('ALL')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  caseFilter === 'ALL'
+                    ? 'bg-[#063250] text-white border-[#063250]'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                ทั้งหมด ({appointments.filter((a) => a.status !== 'cancelled').length})
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCaseFilter('new_contract')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  caseFilter === 'new_contract'
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100'
+                }`}
+              >
+                สัญญาใหม่
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCaseFilter('renew')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  caseFilter === 'renew'
+                    ? 'bg-sky-600 text-white border-sky-600'
+                    : 'bg-sky-50 text-sky-900 border-sky-200 hover:bg-sky-100'
+                }`}
+              >
+                ต่อสัญญา
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCaseFilter('return_inspection')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  caseFilter === 'return_inspection'
+                    ? 'bg-pink-600 text-white border-pink-600'
+                    : 'bg-pink-50 text-pink-900 border-pink-200 hover:bg-pink-100'
+                }`}
+              >
+                คืนห้อง / ตรวจห้อง
+              </button>
+            </div>
+
+            {caseFilter !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setCaseFilter('ALL')}
+                className="text-xs font-bold text-rose-600 hover:underline cursor-pointer"
+              >
+                ล้างตัวกรอง ✕
+              </button>
+            )}
           </div>
 
           {/* Calendar + Day Detail Layout */}
@@ -1276,7 +1448,7 @@ export default function CalendarPage() {
                     ต่อสัญญา (สีฟ้า)
                   </span>
                   <span className="px-2 py-0.5 rounded bg-pink-100 text-pink-900 border-l-2 border-l-pink-500">
-                    คืนห้อง (สีชมพู)
+                    คืนห้อง/ตรวจห้อง (สีชมพู)
                   </span>
                 </div>
               </div>
@@ -1314,7 +1486,7 @@ export default function CalendarPage() {
                       );
                     }
 
-                    const dayAppts = appointments.filter(
+                    const dayAppts = caseFilteredAppointments.filter(
                       (a) => a.date === cell.dateStr && a.status !== 'cancelled'
                     );
                     const dayOfficers = availabilities.filter(
@@ -1361,11 +1533,12 @@ export default function CalendarPage() {
                           {dayAppts.slice(0, 2).map((appt) => {
                             const statusDot = getStatusDotColor(appt);
                             const caseAccent = getCaseTypeAccent(appt.case_type);
+                            const exactTime = extractExactAppointmentTime(appt);
 
                             const rowToneClass =
                               caseAccent.kind === 'renew'
                                 ? 'bg-sky-50/90 text-sky-950 border-sky-200'
-                                : caseAccent.kind === 'return'
+                                : caseAccent.kind === 'return_inspection'
                                 ? 'bg-pink-50/90 text-pink-950 border-pink-200'
                                 : 'bg-emerald-50/85 text-emerald-950 border-emerald-200';
 
@@ -1379,7 +1552,7 @@ export default function CalendarPage() {
                                   className={`w-2 h-2 rounded-full shrink-0 ${statusDot.dotClass}`}
                                 />
                                 <span className="truncate">
-                                  {(appt.time || '').slice(0, 5)}{' '}
+                                  {exactTime || (appt.time || '').slice(0, 5)}{' '}
                                   {appt.project_name || 'ไม่ระบุโครงการ'}
                                 </span>
                               </div>
@@ -1467,13 +1640,13 @@ export default function CalendarPage() {
                 {selectedDayAppointments.length === 0 ? (
                   <div className="py-8 text-center space-y-3">
                     <p className="text-xs text-slate-400">
-                      ยังไม่มีคิวออกทำสัญญาในวันที่เลือก
+                      ยังไม่มีคิวในวันที่เลือก
                     </p>
                     <a
                       href="/booking"
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-600 text-white transition-colors"
                     >
-                      + ลงคิววันนี้นี้เลย
+                      + ลงคิววันนี้เลย
                     </a>
                   </div>
                 ) : (
@@ -1534,7 +1707,9 @@ export default function CalendarPage() {
                                     {summary.slotText}
                                   </td>
                                   <td className="px-2 py-1.5 bg-amber-50 text-slate-900 font-semibold border border-slate-300">
-                                    {summary.slotText}
+                                    {summary.exactTimeText
+                                      ? `นัดจริง ${summary.exactTimeText} น.`
+                                      : summary.slotText}
                                   </td>
                                 </tr>
                                 <tr>
@@ -1599,9 +1774,9 @@ export default function CalendarPage() {
                             </table>
                           </div>
 
-                          <div className="p-3 rounded-xl bg-purple-50/50 border border-purple-200 space-y-2.5 text-xs">
+                          <div className="p-3 rounded-xl bg-slate-50/90 border border-slate-200/90 space-y-2.5 text-xs">
                             <div className="space-y-1.5">
-                              <div className="font-semibold text-purple-950">
+                              <div className="font-semibold text-slate-800">
                                 เบอร์โทรผู้พบในวันที่ทำเคส:
                               </div>
                               {summary.meetingContacts.length === 0 ? (
@@ -1611,7 +1786,7 @@ export default function CalendarPage() {
                                   {summary.meetingContacts.map((c, idx) => (
                                     <div
                                       key={`${c.roleLabel}-${c.phone}-${idx}`}
-                                      className="flex items-center justify-between gap-2 bg-white/80 px-2.5 py-1.5 rounded-lg border border-purple-200/70"
+                                      className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200"
                                     >
                                       <span className="text-[11px] font-semibold text-slate-700">
                                         {c.roleLabel}
@@ -1638,36 +1813,66 @@ export default function CalendarPage() {
                               )}
                             </div>
 
-                            <div className="border-t border-purple-200/70 pt-2">
-                              <span className="font-semibold text-purple-950">
+                            <div className="border-t border-slate-200 pt-2">
+                              <span className="font-semibold text-slate-800">
                                 หมายเหตุที่ AG ระบุ:{' '}
                               </span>
-                              <span className="text-slate-800">
+                              <span className="text-slate-700">
                                 {summary.agNoteText || 'ไม่มีหมายเหตุ'}
                               </span>
                             </div>
 
-                            <div className="flex items-center justify-between gap-2 border-t border-purple-200/70 pt-2">
-                              <span className="font-semibold text-purple-950">
-                                อุปกรณ์ รับที่ไหน:
+                            {/* แสดงจุดรับเอกสารที่ภาคสนามแจ้งไว้ */}
+                            <div className="flex items-start justify-between gap-2 border-t border-slate-200 pt-2">
+                              <span className="font-semibold text-slate-800 shrink-0">
+                                จุดรับเอกสาร (ภาคสนามแจ้ง):
                               </span>
-                              <span className="font-bold text-[#041f33]">
-                                {summary.equipmentPickupText || 'ยังไม่ระบุจุดรับอุปกรณ์'}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-2 border-t border-purple-200/70 pt-2">
-                              <span className="font-semibold text-purple-950">
-                                สถานะเซ็นสัญญา:
-                              </span>
-                              <span className="font-bold text-[#041f33]">
-                                {summary.signingStatusDisplay}
+                              <span className="font-bold text-[#041f33] text-right">
+                                {summary.pickupLocationText || 'ยังไม่ระบุจุดรับเอกสาร'}
                               </span>
                             </div>
 
-                            <div className="border-t border-purple-200/70 pt-2.5 space-y-1.5">
-                              <label className="block font-bold text-purple-950">
-                                จุดรับเอกสาร (บังคับเลือก){' '}
+                            {summary.isInspectionOrReturn ? (
+                              <>
+                                {/* เคสตรวจห้อง / คืนห้อง: แสดงจุดคืนอุปกรณ์ แทนสถานะเซ็นสัญญา */}
+                                <div className="flex items-start justify-between gap-2 border-t border-slate-200 pt-2">
+                                  <span className="font-semibold text-pink-900 shrink-0">
+                                    จุดคืนอุปกรณ์ (กุญแจ/คีย์การ์ด):
+                                  </span>
+                                  <span className="font-bold text-pink-950 text-right">
+                                    {summary.equipmentReturnText ||
+                                      summary.equipmentPickupText ||
+                                      'ยังไม่ระบุจุดคืนอุปกรณ์'}
+                                  </span>
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                {/* เคสทำสัญญา / ต่อสัญญา: แสดงสถานะเซ็นสัญญา + จุดส่งมอบเอกสารหลังเซ็นเสร็จ */}
+                                <div className="flex items-start justify-between gap-2 border-t border-slate-200 pt-2">
+                                  <span className="font-semibold text-slate-800 shrink-0">
+                                    สถานะเซ็นสัญญา:
+                                  </span>
+                                  <span className="font-bold text-[#041f33] text-right">
+                                    {summary.signingStatusDisplay}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-start justify-between gap-2 border-t border-slate-200 pt-2">
+                                  <span className="font-semibold text-slate-800 shrink-0">
+                                    ส่งเอกสารไว้ที่ไหน (หลังเซ็น):
+                                  </span>
+                                  <span className="font-bold text-emerald-900 text-right">
+                                    {summary.docReturnLocationText ||
+                                      'รอแจ้งจุดส่งมอบเอกสาร'}
+                                  </span>
+                                </div>
+                              </>
+                            )}
+
+                            <div className="border-t border-slate-200 pt-2.5 space-y-1.5">
+                              <label className="block font-bold text-slate-800">
+                                บันทึก / ยืนยันจุดรับเอกสาร{' '}
                                 <span className="text-rose-600">*</span>
                               </label>
                               <div className="flex items-center gap-2">
