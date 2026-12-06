@@ -81,17 +81,6 @@ interface MeetingContactItem {
 
 type CaseFilterType = 'ALL' | 'new_contract' | 'renew' | 'return_inspection';
 
-const DOC_PICKUP_MANDATORY_OPTIONS = [
-  'สำนักงาน / สาขาบริษัท',
-  'นิติบุคคลอาคารชุด',
-  'ผู้เช่า / ผู้ให้เช่าหน้างาน',
-  'จัดส่งเอกสาร / ไปรษณีย์',
-  'สาขาริชพาร์ค @ บางซ่อน (RB)',
-  'สาขายู ดีไลท์ รัตนาธิเบศร์',
-  'สาขายู ดีไลท์ รัชวิภา',
-  'สาขาศุภาลัย ซิตี้ รีสอร์ท จรัญฯ 91',
-] as const;
-
 const THAI_MONTHS = [
   'มกราคม',
   'กุมภาพันธ์',
@@ -311,7 +300,7 @@ function evaluateOfficerForDay(
       return {
         allowed: false,
         reasonType: 'too_close_or_far',
-        badgeText: 'เวลาใกล้คิวเดิม',
+        badgeText: 'เวลาใกล้คิวเดิมเกินไป',
         distanceKm: distKm,
       };
     }
@@ -370,7 +359,6 @@ function cleanFieldOfficerName(rawOfficer?: string | null): string {
   return stripped || base;
 }
 
-// ดึงเวลานัดจริง / เวลาที่ระบุชัด (เช่น 15:00 หรือ Time 11.00) เพื่อแยกจากช่วงเวลา Slot กว้าง
 function extractExactAppointmentTime(item: Appointment): string {
   if (item.actual_time && String(item.actual_time).trim()) {
     return String(item.actual_time).trim();
@@ -378,7 +366,7 @@ function extractExactAppointmentTime(item: Appointment): string {
 
   const notes = String(item.notes || '');
   const timeMatch =
-    notes.match(/(?:เวลานัด|นัดเวลา|เวลาเริ่ม|Time)\s*:?\s*(\d{1,2}[:.]\d{2})/i) ||
+    notes.match(/(?:เวลานัดจริง|เวลานัด|นัดเวลา|เวลาเริ่ม|Time)\s*:?\s*(\d{1,2}[:.]\d{2})/i) ||
     notes.match(/นัดทำสัญญา\s*(\d{1,2}[:.]\d{2})/i);
 
   if (timeMatch && timeMatch[1]) {
@@ -386,7 +374,6 @@ function extractExactAppointmentTime(item: Appointment): string {
   }
 
   const rawTime = String(item.time || '').trim();
-  // ถ้าคอลัมน์ time เป็นเวลาเฉพาะจุด (ไม่ใช่ช่วง 13:30 - 15:00) และต่างจากช่วง slot
   if (rawTime && !rawTime.includes('-') && !rawTime.includes('–')) {
     return rawTime.slice(0, 5);
   }
@@ -424,7 +411,6 @@ function getFieldReportedPickupLocation(item: Appointment): string {
   return fromOfficerMatch ? fromOfficerMatch[1].trim() : '';
 }
 
-// ดึงจุดที่นำไปส่งมอบ/จัดเก็บเอกสารหลังจากเซ็นสัญญาเรียบร้อยแล้ว
 function getDocumentReturnLocation(item: Appointment): string {
   const direct =
     item.doc_return_location || item.document_return_location || '';
@@ -466,7 +452,6 @@ function getEquipmentPickupLocation(item: Appointment): string {
   return fromNote || '';
 }
 
-// ดึงจุดคืนอุปกรณ์ (กุญแจ / คีย์การ์ด / อุปกรณ์ต่างๆ) สำหรับเคสตรวจห้อง / คืนห้อง
 function getEquipmentReturnLocation(item: Appointment): string {
   if (item.equipment_return_location && String(item.equipment_return_location).trim()) {
     return String(item.equipment_return_location).trim();
@@ -829,10 +814,6 @@ export default function CalendarPage() {
   const [currentMonth, setCurrentMonth] = useState(11);
   const [selectedDate, setSelectedDate] = useState('');
   const [caseFilter, setCaseFilter] = useState<CaseFilterType>('ALL');
-
-  const [docPickupSelection, setDocPickupSelection] = useState<Record<string, string>>({});
-  const [docPickupError, setDocPickupError] = useState<Record<string, string>>({});
-  const [savingDocPickupId, setSavingDocPickupId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -884,17 +865,7 @@ export default function CalendarPage() {
         .order('time', { ascending: true });
 
       if (!apptError && apptData) {
-        const rows = apptData as Appointment[];
-        setAppointments(rows);
-
-        const initialDocMap: Record<string, string> = {};
-        rows.forEach((r) => {
-          const existing = getFieldReportedPickupLocation(r);
-          if (existing && !existing.includes('รอภาคสนามแจ้ง')) {
-            initialDocMap[r.id] = existing;
-          }
-        });
-        setDocPickupSelection(initialDocMap);
+        setAppointments(apptData as Appointment[]);
       }
 
       const { data: availData } = await supabase
@@ -908,64 +879,6 @@ export default function CalendarPage() {
       console.error('Error loading calendar:', err);
     } finally {
       setLoading(false);
-    }
-  }
-
-  async function handleSaveMandatoryDocPickup(item: Appointment) {
-    const chosen = (docPickupSelection[item.id] || '').trim();
-    if (!chosen) {
-      setDocPickupError((prev) => ({
-        ...prev,
-        [item.id]: 'กรุณาเลือกจุดรับเอกสารก่อนบันทึก',
-      }));
-      return;
-    }
-
-    setDocPickupError((prev) => ({ ...prev, [item.id]: '' }));
-    setSavingDocPickupId(item.id);
-
-    try {
-      const cleanedNotes = String(item.notes || '')
-        .replace(/\n?\[จุดรับเอกสาร:\s*[^\]]+\]/g, '')
-        .trim();
-      const nextNotes = `${cleanedNotes}\n[จุดรับเอกสาร: ${chosen}]`.trim();
-
-      const { error } = await supabase
-        .from('appointments')
-        .update({
-          doc_pickup_location: chosen,
-          pickup_location: chosen,
-          notes: nextNotes,
-        })
-        .eq('id', item.id);
-
-      if (error) {
-        const fallback = await supabase
-          .from('appointments')
-          .update({ notes: nextNotes })
-          .eq('id', item.id);
-        if (fallback.error) throw fallback.error;
-      }
-
-      setAppointments((prev) =>
-        prev.map((row) =>
-          row.id === item.id
-            ? {
-                ...row,
-                doc_pickup_location: chosen,
-                pickup_location: chosen,
-                notes: nextNotes,
-              }
-            : row
-        )
-      );
-    } catch (err: any) {
-      setDocPickupError((prev) => ({
-        ...prev,
-        [item.id]: err?.message || 'บันทึกจุดรับเอกสารไม่สำเร็จ',
-      }));
-    } finally {
-      setSavingDocPickupId(null);
     }
   }
 
@@ -1283,7 +1196,6 @@ export default function CalendarPage() {
         </header>
 
         <main className="p-4 sm:p-8 max-w-7xl w-full mx-auto space-y-6">
-          {/* Hero Header */}
           <div className="relative rounded-2xl overflow-hidden bg-gradient-to-br from-[#031929] via-[#063250] to-[#094c75] text-white shadow-md border border-sky-500/20 p-6 sm:p-7">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div>
@@ -1319,7 +1231,6 @@ export default function CalendarPage() {
             </div>
           </div>
 
-          {/* ตัวกรองประเภทเคสบนหน้าปฏิทิน */}
           <div className="bg-white rounded-2xl border border-sky-900/10 px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold text-slate-700 mr-1">
@@ -1386,9 +1297,7 @@ export default function CalendarPage() {
             )}
           </div>
 
-          {/* Calendar + Day Detail Layout */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left: Calendar Grid (8 cols) */}
             <div className="lg:col-span-8 bg-white rounded-2xl border border-sky-900/10 shadow-xs overflow-hidden">
               <div className="px-5 py-4 bg-[#f3f8fc] border-b border-sky-900/10 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
@@ -1656,8 +1565,6 @@ export default function CalendarPage() {
                         item.doc_status === 'ยกเลิก' ||
                         item.status === 'cancelled';
                       const summary = buildSummaryCardData(item, todayStr);
-                      const chosenDocPickup = docPickupSelection[item.id] || '';
-                      const docErr = docPickupError[item.id] || '';
 
                       return (
                         <div
@@ -1822,7 +1729,6 @@ export default function CalendarPage() {
                               </span>
                             </div>
 
-                            {/* แสดงจุดรับเอกสารที่ภาคสนามแจ้งไว้ */}
                             <div className="flex items-start justify-between gap-2 border-t border-slate-200 pt-2">
                               <span className="font-semibold text-slate-800 shrink-0">
                                 จุดรับเอกสาร (ภาคสนามแจ้ง):
@@ -1833,22 +1739,18 @@ export default function CalendarPage() {
                             </div>
 
                             {summary.isInspectionOrReturn ? (
-                              <>
-                                {/* เคสตรวจห้อง / คืนห้อง: แสดงจุดคืนอุปกรณ์ แทนสถานะเซ็นสัญญา */}
-                                <div className="flex items-start justify-between gap-2 border-t border-slate-200 pt-2">
-                                  <span className="font-semibold text-pink-900 shrink-0">
-                                    จุดคืนอุปกรณ์ (กุญแจ/คีย์การ์ด):
-                                  </span>
-                                  <span className="font-bold text-pink-950 text-right">
-                                    {summary.equipmentReturnText ||
-                                      summary.equipmentPickupText ||
-                                      'ยังไม่ระบุจุดคืนอุปกรณ์'}
-                                  </span>
-                                </div>
-                              </>
+                              <div className="flex items-start justify-between gap-2 border-t border-slate-200 pt-2">
+                                <span className="font-semibold text-pink-900 shrink-0">
+                                  จุดคืนอุปกรณ์ (กุญแจ/คีย์การ์ด):
+                                </span>
+                                <span className="font-bold text-pink-950 text-right">
+                                  {summary.equipmentReturnText ||
+                                    summary.equipmentPickupText ||
+                                    'ยังไม่ระบุจุดคืนอุปกรณ์'}
+                                </span>
+                              </div>
                             ) : (
                               <>
-                                {/* เคสทำสัญญา / ต่อสัญญา: แสดงสถานะเซ็นสัญญา + จุดส่งมอบเอกสารหลังเซ็นเสร็จ */}
                                 <div className="flex items-start justify-between gap-2 border-t border-slate-200 pt-2">
                                   <span className="font-semibold text-slate-800 shrink-0">
                                     สถานะเซ็นสัญญา:
@@ -1869,52 +1771,6 @@ export default function CalendarPage() {
                                 </div>
                               </>
                             )}
-
-                            <div className="border-t border-slate-200 pt-2.5 space-y-1.5">
-                              <label className="block font-bold text-slate-800">
-                                บันทึก / ยืนยันจุดรับเอกสาร{' '}
-                                <span className="text-rose-600">*</span>
-                              </label>
-                              <div className="flex items-center gap-2">
-                                <select
-                                  value={chosenDocPickup}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setDocPickupSelection((prev) => ({
-                                      ...prev,
-                                      [item.id]: val,
-                                    }));
-                                    if (val) {
-                                      setDocPickupError((prev) => ({
-                                        ...prev,
-                                        [item.id]: '',
-                                      }));
-                                    }
-                                  }}
-                                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
-                                >
-                                  <option value="">-- เลือกจุดรับเอกสาร --</option>
-                                  {DOC_PICKUP_MANDATORY_OPTIONS.map((opt) => (
-                                    <option key={opt} value={opt}>
-                                      {opt}
-                                    </option>
-                                  ))}
-                                </select>
-                                <button
-                                  type="button"
-                                  disabled={savingDocPickupId === item.id}
-                                  onClick={() => handleSaveMandatoryDocPickup(item)}
-                                  className="px-3 py-1.5 rounded-lg bg-[#07395a] hover:bg-[#041f33] text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer shrink-0"
-                                >
-                                  {savingDocPickupId === item.id ? 'บันทึก...' : 'บันทึก'}
-                                </button>
-                              </div>
-                              {docErr && (
-                                <p className="text-[11px] font-semibold text-rose-600">
-                                  {docErr}
-                                </p>
-                              )}
-                            </div>
                           </div>
                         </div>
                       );
