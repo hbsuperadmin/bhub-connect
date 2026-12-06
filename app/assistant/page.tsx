@@ -126,6 +126,17 @@ interface SalesInvoiceRow {
   matched_unit_id?: string | null;
 }
 
+interface AssistantBellItem {
+  id: string;
+  unitId: string;
+  roomTitle: string;
+  senderAg: string;
+  actionText: string;
+  detailText: string;
+  dateText: string;
+  isUnread: boolean;
+}
+
 const PORTFOLIO_STATUS_OPTIONS = [
   'เช่าปกติ',
   'เจ้าของอยู่เอง',
@@ -277,6 +288,9 @@ export default function BHubAssistantPage() {
 
   const [currentAccountLabel, setCurrentAccountLabel] = useState<string>('ผู้ใช้งานในระบบ');
 
+  const [bellOpen, setBellOpen] = useState(false);
+  const [ackedBellIds, setAckedBellIds] = useState<string[]>([]);
+
   const [search, setSearch] = useState('');
   const [projectFilter, setProjectFilter] = useState<string>('ALL');
   const [employeeFilter, setEmployeeFilter] = useState<string>('ALL');
@@ -357,6 +371,16 @@ export default function BHubAssistantPage() {
     setEventDate(todayIso);
     detectCurrentAccount();
     loadAllTables();
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const saved = localStorage.getItem('bhub_assistant_bell_ack_v1');
+      if (saved) setAckedBellIds(JSON.parse(saved));
+    } catch {
+      // ignore
+    }
   }, []);
 
   useEffect(() => {
@@ -494,6 +518,157 @@ export default function BHubAssistantPage() {
     } finally {
       setLoading(false);
     }
+  }
+
+  // กระดิ่งแจ้งเตือนฝั่งหน้า BHub Assistant: แสดงว่าห้องไหน / ใครส่งมา / มี Action อะไร
+  const assistantBellItems = useMemo<AssistantBellItem[]>(() => {
+    const unitById = new Map(units.map((u) => [u.id, u]));
+    const unitByCode = new Map(
+      units.map((u) => [String(u.bhub_code || '').trim().toLowerCase(), u])
+    );
+
+    const items: AssistantBellItem[] = [];
+
+    careLogs.forEach((log) => {
+      const summary = String(log.detail_summary || '');
+      const agMatch = summary.match(/แจ้ง\s*BHub\s*โดย\s*AG:\s*([^(\n]+)/i);
+      const isFromAg = Boolean(agMatch) || /\[แจ้ง\s*BHub:/i.test(summary);
+      if (!isFromAg) return;
+
+      const matchedUnit =
+        (log.unit_id ? unitById.get(log.unit_id) : null) ||
+        (log.bhub_code ? unitByCode.get(String(log.bhub_code).trim().toLowerCase()) : null);
+
+      const roomTitle = matchedUnit
+        ? `${matchedUnit.project_name} ห้อง ${matchedUnit.room_no}`
+        : `${log.bhub_code || 'โครงการ'} ห้อง ${log.room_no || '-'}`;
+
+      const senderAg = agMatch
+        ? agMatch[1].trim()
+        : matchedUnit?.ag_pc || 'AG ผู้ดูแลพอร์ท';
+
+      const actionText = log.category || 'แจ้งอัปเดตสถานะลูกค้า';
+      const cleanDetail = summary
+        .replace(/•?\s*แจ้ง\s*BHub\s*โดย\s*AG:\s*[^\n]+/i, '')
+        .trim();
+
+      const notifId = `ag-req:${log.id}:${log.event_date || ''}`;
+      items.push({
+        id: notifId,
+        unitId: matchedUnit?.id || '',
+        roomTitle,
+        senderAg,
+        actionText,
+        detailText: cleanDetail || summary,
+        dateText: log.event_date || '-',
+        isUnread: !ackedBellIds.includes(notifId),
+      });
+    });
+
+    units.forEach((u) => {
+      const note = String(u.last_contact_note || '');
+      const tagMatch = note.match(/\[แจ้ง\s*BHub:\s*([^\]]+)\]/i);
+      if (tagMatch && !items.some((it) => it.unitId === u.id)) {
+        const notifId = `unit-req:${u.id}:${note}`;
+        items.push({
+          id: notifId,
+          unitId: u.id,
+          roomTitle: `${u.project_name} ห้อง ${u.room_no}`,
+          senderAg: u.last_contact_by || u.ag_pc || 'AG ผู้ดูแลพอร์ท',
+          actionText: tagMatch[1].trim(),
+          detailText: note,
+          dateText: u.last_contact_at ? u.last_contact_at.slice(0, 10) : '-',
+          isUnread: !ackedBellIds.includes(notifId),
+        });
+      }
+    });
+
+    return items;
+  }, [careLogs, units, ackedBellIds]);
+
+  const unreadAssistantBellCount = useMemo(
+    () => assistantBellItems.filter((i) => i.isUnread).length,
+    [assistantBellItems]
+  );
+
+  function markAssistantBellIdsRead(ids: string[]) {
+    const next = Array.from(new Set([...ackedBellIds, ...ids]));
+    setAckedBellIds(next);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('bhub_assistant_bell_ack_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  function handleSelectBellItem(item: AssistantBellItem) {
+    markAssistantBellIdsRead([item.id]);
+    setBellOpen(false);
+    if (item.unitId) {
+      setStatusFilter('ALL');
+      setProjectFilter('ALL');
+      setEmployeeFilter('ALL');
+      setGroupFilter('ALL');
+      setMonthFilter('');
+      setSearch('');
+      setSelectedUnitId(item.unitId);
+      setActiveTab('OVERVIEW');
+    }
+  }
+
+  // ส่งแจ้งเตือนกลับไปยังกระดิ่งฝั่ง AG หน้าพอร์ท เมื่อ BHub มีการดำเนินการกับข้อมูลลูกค้า
+  async function pushBhubActionNotificationToAg(
+    targetUnit: BHubUnit,
+    actionTitle: string,
+    actionDetail: string
+  ) {
+    const nowIso = new Date().toISOString();
+    const agNoticeNote = `[BHub ดำเนินการแล้ว: ${actionTitle}] ${actionDetail} (โดย ${currentAccountLabel})`;
+
+    await supabase
+      .from('bhub_units')
+      .update({
+        last_contact_note: agNoticeNote,
+        last_contact_at: nowIso,
+        last_contact_by: currentAccountLabel,
+        updated_at: nowIso,
+      })
+      .eq('id', targetUnit.id);
+
+    const { data: insertedLog } = await supabase
+      .from('bhub_unit_care_logs')
+      .insert([
+        {
+          unit_id: targetUnit.id,
+          bhub_code: targetUnit.bhub_code || null,
+          room_no: targetUnit.room_no || null,
+          event_date: todayStr || nowIso.slice(0, 10),
+          category: actionTitle,
+          inspector_or_staff: currentAccountLabel,
+          ag_pc_snapshot: targetUnit.ag_pc || '-',
+          detail_summary: `${actionDetail} • ดำเนินการโดย BHub Assistant (${currentAccountLabel})`,
+        },
+      ])
+      .select('*')
+      .single();
+
+    if (insertedLog) {
+      setCareLogs((prev) => [insertedLog as UnitCareLogRow, ...prev]);
+    }
+    setUnits((prev) =>
+      prev.map((u) =>
+        u.id === targetUnit.id
+          ? {
+              ...u,
+              last_contact_note: agNoticeNote,
+              last_contact_at: nowIso,
+              last_contact_by: currentAccountLabel,
+            }
+          : u
+      )
+    );
   }
 
   const filteredMasterProjects = useMemo(() => {
@@ -1099,10 +1274,16 @@ export default function BHubAssistantPage() {
         setEditLogs((prev) => [logData as UnitEditLogRow, ...prev]);
       }
 
+      await pushBhubActionNotificationToAg(
+        activeUnit,
+        'อัปเดตสถานะกลุ่มลูกบ้าน',
+        nextVal ? 'สร้างกลุ่มลูกบ้านเรียบร้อยแล้ว' : 'ยกเลิกเครื่องหมายสร้างกลุ่มลูกบ้าน'
+      );
+
       setStatusMessage(
         nextVal
-          ? 'บันทึกสถานะ "สร้างกลุ่มลูกบ้านเรียบร้อยแล้ว" ✓'
-          : 'อัปเดตสถานะกลุ่มลูกบ้านเรียบร้อยแล้ว'
+          ? 'บันทึกสถานะ "สร้างกลุ่มลูกบ้านเรียบร้อยแล้ว" และแจ้ง AG แล้ว ✓'
+          : 'อัปเดตสถานะกลุ่มลูกบ้านและแจ้ง AG เรียบร้อยแล้ว'
       );
     } catch (err: any) {
       setErrorMessage(err?.message || 'อัปเดตสถานะกลุ่มลูกบ้านไม่สำเร็จ');
@@ -1126,10 +1307,32 @@ export default function BHubAssistantPage() {
       const nowIso = new Date().toISOString();
       const noteText = lastContactNoteInput.trim();
 
+      const { data: careData } = await supabase
+        .from('bhub_unit_care_logs')
+        .insert([
+          {
+            unit_id: activeUnit.id,
+            bhub_code: activeUnit.bhub_code,
+            room_no: activeUnit.room_no,
+            event_date: todayStr || nowIso.slice(0, 10),
+            category: 'BHub ดำเนินการอัปเดตลูกค้า',
+            inspector_or_staff: currentAccountLabel,
+            ag_pc_snapshot: `${activeUnit.ag_pc || '-'} (${pcStatus})`,
+            detail_summary: `${noteText} • ดำเนินการโดย BHub Assistant (${currentAccountLabel})`,
+          },
+        ])
+        .select('*')
+        .single();
+
+      if (careData) {
+        setCareLogs((prev) => [careData as UnitCareLogRow, ...prev]);
+      }
+
+      const agNoticeNote = `[BHub ดำเนินการแล้ว: อัปเดตลูกค้า] ${noteText} (โดย ${currentAccountLabel})`;
       const { data, error } = await supabase
         .from('bhub_units')
         .update({
-          last_contact_note: noteText,
+          last_contact_note: agNoticeNote,
           last_contact_at: nowIso,
           last_contact_by: currentAccountLabel,
           updated_at: nowIso,
@@ -1143,29 +1346,10 @@ export default function BHubAssistantPage() {
         setUnits((prev) => prev.map((u) => (u.id === activeUnit.id ? (data as BHubUnit) : u)));
       }
 
-      const { data: careData } = await supabase
-        .from('bhub_unit_care_logs')
-        .insert([
-          {
-            unit_id: activeUnit.id,
-            bhub_code: activeUnit.bhub_code,
-            room_no: activeUnit.room_no,
-            event_date: todayStr || nowIso.slice(0, 10),
-            category: 'บันทึกการติดต่อลูกค้า/เจ้าของ',
-            inspector_or_staff: currentAccountLabel,
-            ag_pc_snapshot: `${activeUnit.ag_pc || '-'} (${pcStatus})`,
-            detail_summary: `${noteText} [บันทึกโดยบัญชี: ${currentAccountLabel}]`,
-          },
-        ])
-        .select('*')
-        .single();
-
-      if (careData) {
-        setCareLogs((prev) => [careData as UnitCareLogRow, ...prev]);
-      }
-
       setLastContactNoteInput('');
-      setStatusMessage(`บันทึกการติดต่อล่าสุดเรียบร้อย (โดยบัญชี ${currentAccountLabel})`);
+      setStatusMessage(
+        `บันทึกการดำเนินการและส่งแจ้งเตือนไปที่กระดิ่งหน้าพอร์ท AG แล้ว (โดย ${currentAccountLabel})`
+      );
     } catch (err: any) {
       setErrorMessage(err?.message || 'บันทึกการติดต่อไม่สำเร็จ');
     } finally {
@@ -1270,6 +1454,7 @@ export default function BHubAssistantPage() {
     setSavingUnit(true);
     try {
       const nowIso = new Date().toISOString();
+      const reasonClean = editReasonInput.trim();
       const payload = {
         project_name: cleanProjectName,
         project_name_raw: activeUnit.project_name_raw || activeUnit.project_name,
@@ -1311,7 +1496,7 @@ export default function BHubAssistantPage() {
             bhub_code: activeUnit.bhub_code,
             room_no: cleanRoomNo,
             edited_by: currentAccountLabel,
-            edit_reason: editReasonInput.trim(),
+            edit_reason: reasonClean,
             changes_summary: diffs.length > 0 ? diffs.join(' | ') : 'ยืนยันตรวจสอบข้อมูลห้อง',
             edited_at: nowIso,
           },
@@ -1323,9 +1508,15 @@ export default function BHubAssistantPage() {
         setEditLogs((prev) => [logData as UnitEditLogRow, ...prev]);
       }
 
+      await pushBhubActionNotificationToAg(
+        { ...activeUnit, project_name: cleanProjectName, room_no: cleanRoomNo },
+        'แก้ไขข้อมูลแฟ้มห้อง',
+        `${reasonClean}${diffs.length > 0 ? ` (${diffs.join(', ')})` : ''}`
+      );
+
       setEditReasonInput('');
       setStatusMessage(
-        `บันทึกการแก้ไขและเก็บประวัติเรียบร้อยแล้ว (แก้ไขโดย: ${currentAccountLabel})`
+        `บันทึกการแก้ไข แจ้งเตือน AG และเก็บประวัติเรียบร้อยแล้ว (แก้ไขโดย: ${currentAccountLabel})`
       );
     } catch (err: any) {
       setErrorMessage(err?.message || 'อัปเดตข้อมูลห้องไม่สำเร็จ');
@@ -1398,9 +1589,17 @@ export default function BHubAssistantPage() {
         if (leaseEndDate) setLatestLeaseEnd(leaseEndDate);
       }
 
+      await pushBhubActionNotificationToAg(
+        activeUnit,
+        `อัปเดตรอบสัญญา (${leaseType})`,
+        `ค่าเช่า ${formatMoney(newNum)}${
+          leaseEndDate ? ` • สิ้นสุด ${leaseEndDate}` : ''
+        }${leaseRemarks.trim() ? ` • ${leaseRemarks.trim()}` : ''}`
+      );
+
       setLeaseRemarks('');
       setShowAddLeaseForm(false);
-      setStatusMessage('เพิ่มประวัติรอบสัญญาใหม่เรียบร้อยแล้ว');
+      setStatusMessage('เพิ่มประวัติรอบสัญญาใหม่และแจ้ง AG เรียบร้อยแล้ว');
     } catch (err: any) {
       setErrorMessage(err?.message || 'บันทึกประวัติรอบสัญญาไม่สำเร็จ');
     } finally {
@@ -1416,6 +1615,7 @@ export default function BHubAssistantPage() {
     setErrorMessage(null);
 
     try {
+      const cleanDetail = detailSummary.trim() || 'บันทึกการดำเนินการเรียบร้อยแล้ว';
       const { data, error } = await supabase
         .from('bhub_unit_care_logs')
         .insert([
@@ -1432,7 +1632,7 @@ export default function BHubAssistantPage() {
             return_date: returnDate || null,
             photo_before_handover: photoBefore.trim() || null,
             photo_after_return: photoAfter.trim() || null,
-            detail_summary: detailSummary.trim() || null,
+            detail_summary: `${cleanDetail} • ดำเนินการโดย BHub Assistant (${currentAccountLabel})`,
           },
         ])
         .select('*')
@@ -1443,9 +1643,34 @@ export default function BHubAssistantPage() {
         setCareLogs((prev) => [data as UnitCareLogRow, ...prev]);
       }
 
+      const nowIso = new Date().toISOString();
+      const agNoticeNote = `[BHub ดำเนินการแล้ว: ${careCategory}] ${cleanDetail} (โดย ${currentAccountLabel})`;
+      await supabase
+        .from('bhub_units')
+        .update({
+          last_contact_note: agNoticeNote,
+          last_contact_at: nowIso,
+          last_contact_by: currentAccountLabel,
+          updated_at: nowIso,
+        })
+        .eq('id', activeUnit.id);
+
+      setUnits((prev) =>
+        prev.map((u) =>
+          u.id === activeUnit.id
+            ? {
+                ...u,
+                last_contact_note: agNoticeNote,
+                last_contact_at: nowIso,
+                last_contact_by: currentAccountLabel,
+              }
+            : u
+        )
+      );
+
       setDetailSummary('');
       setShowAddCareForm(false);
-      setStatusMessage('เพิ่มบันทึกการดูแลเรียบร้อยแล้ว');
+      setStatusMessage('เพิ่มบันทึกการดูแลและแจ้งเตือน AG เรียบร้อยแล้ว');
     } catch (err: any) {
       setErrorMessage(err?.message || 'บันทึกประวัติการดูแลไม่สำเร็จ');
     } finally {
@@ -1546,6 +1771,78 @@ export default function BHubAssistantPage() {
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
+            {/* กระดิ่งแจ้งเตือนฝั่ง BHub Assistant: ห้องไหน / ใครส่งมา / มี Action อะไร */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setBellOpen((prev) => !prev)}
+                className="relative px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
+              >
+                <span>🔔</span>
+                <span>แจ้งเตือนจาก AG</span>
+                {unreadAssistantBellCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-extrabold">
+                    {unreadAssistantBellCount}
+                  </span>
+                )}
+              </button>
+
+              {bellOpen && (
+                <div className="absolute right-0 mt-2 w-80 sm:w-[26rem] rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-300 z-40 overflow-hidden">
+                  <div className="bg-[#0B2545] text-white px-4 py-3 flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-white">
+                      🔔 รายการแจ้งเตือนจาก AG ({assistantBellItems.length})
+                    </span>
+                    {unreadAssistantBellCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          markAssistantBellIdsRead(assistantBellItems.map((i) => i.id))
+                        }
+                        className="text-[11px] font-bold text-amber-300 hover:underline cursor-pointer"
+                      >
+                        อ่านทั้งหมด
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-96 overflow-y-auto divide-y divide-slate-200">
+                    {assistantBellItems.length === 0 ? (
+                      <div className="p-5 text-center text-xs font-medium text-slate-600">
+                        ยังไม่มีรายการแจ้งต่อสัญญาหรือขอยกเลิกสัญญาจาก AG
+                      </div>
+                    ) : (
+                      assistantBellItems.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleSelectBellItem(item)}
+                          className={`w-full text-left p-3.5 hover:bg-sky-50 transition cursor-pointer space-y-1 ${
+                            item.isUnread ? 'bg-amber-50/90' : 'bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold text-[#0B2545]">
+                              🏢 {item.roomTitle}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-extrabold shrink-0">
+                              {item.actionText}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-bold text-slate-800">
+                            👤 ส่งโดย: {item.senderAg} • 📅 {item.dateText}
+                          </div>
+                          <div className="text-[11px] text-slate-600 line-clamp-2">
+                            {item.detailText}
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={() => setShowAlertsDrawer((prev) => !prev)}
@@ -1555,7 +1852,7 @@ export default function BHubAssistantPage() {
                   : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <span>🔔 เคสใกล้หมดสัญญา 45/30 วัน</span>
+              <span>⏳ หมดสัญญา 45/30 วัน</span>
               <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[11px] font-bold">
                 {totalAlerts}
               </span>
@@ -2080,11 +2377,11 @@ export default function BHubAssistantPage() {
                   <div className="p-4 rounded-xl bg-indigo-50/50 border border-indigo-200/80 space-y-2.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-bold text-indigo-950">
-                        📞 บันทึกการติดต่อล่าสุด (ระบบบันทึกชื่อบัญชีผู้ติดต่ออัตโนมัติ)
+                        📞 บันทึกการดำเนินการ / การติดต่อ (บันทึกแล้วจะแจ้งเตือนที่กระดิ่งหน้าพอร์ท AG)
                       </span>
                       {activeUnit.last_contact_by ? (
                         <span className="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-900 font-semibold text-[11px]">
-                          ผู้ติดต่อล่าสุด: {activeUnit.last_contact_by} •{' '}
+                          อัปเดตล่าสุด: {activeUnit.last_contact_by} •{' '}
                           {formatThaiDateTime(activeUnit.last_contact_at)}
                         </span>
                       ) : (
@@ -2106,7 +2403,7 @@ export default function BHubAssistantPage() {
                         type="text"
                         value={lastContactNoteInput}
                         onChange={(e) => setLastContactNoteInput(e.target.value)}
-                        placeholder={`พิมพ์บันทึกการติดต่อใหม่ (ระบบจะบันทึกในนามบัญชี ${currentAccountLabel})...`}
+                        placeholder="พิมพ์รายละเอียดการดำเนินการกับลูกค้า/เจ้าของ (เช่น ออกหนังสือยกเลิกสัญญาแล้ว / ยืนยันต่อสัญญาแล้ว)..."
                         className="flex-1 px-3.5 py-2 rounded-xl border border-indigo-200 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
                       />
                       <button
@@ -2115,7 +2412,7 @@ export default function BHubAssistantPage() {
                         onClick={handleSaveLatestContact}
                         className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-semibold transition cursor-pointer shrink-0 disabled:opacity-50"
                       >
-                        {savingContactNote ? 'กำลังบันทึก...' : 'บันทึกการติดต่อ'}
+                        {savingContactNote ? 'กำลังบันทึก...' : 'บันทึกและแจ้ง AG'}
                       </button>
                     </div>
                   </div>
@@ -2573,13 +2870,13 @@ export default function BHubAssistantPage() {
                     <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-300 space-y-2">
                       <label className="block font-bold text-amber-950">
                         ✍️ เหตุผลในการแก้ไขข้อมูลแฟ้ม (บังคับระบุก่อนบันทึก • ระบบจะบันทึกชื่อ{' '}
-                        {currentAccountLabel} และวันเวลาอัตโนมัติ)
+                        {currentAccountLabel} และแจ้ง AG อัตโนมัติ)
                       </label>
                       <input
                         type="text"
                         value={editReasonInput}
                         onChange={(e) => setEditReasonInput(e.target.value)}
-                        placeholder="เช่น ปรับสถานะเป็น เจ้าของอยู่เอง หรือแก้ชื่อโครงการให้ตรงกับหน้า Booking..."
+                        placeholder="เช่น ออกหนังสือยกเลิกสัญญาเรียบร้อยแล้ว หรือยืนยันต่อสัญญาให้ลูกค้าแล้ว..."
                         className="w-full px-3.5 py-2.5 rounded-xl border border-amber-300 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-amber-600"
                       />
                     </div>
@@ -2590,7 +2887,7 @@ export default function BHubAssistantPage() {
                         disabled={savingUnit}
                         className="px-5 py-2.5 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white font-semibold transition cursor-pointer disabled:opacity-50"
                       >
-                        {savingUnit ? 'กำลังบันทึก...' : 'บันทึกการแก้ไขและเก็บประวัติ'}
+                        {savingUnit ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข แจ้ง AG และเก็บประวัติ'}
                       </button>
                     </div>
                   </form>
