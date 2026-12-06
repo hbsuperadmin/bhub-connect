@@ -925,6 +925,7 @@ export default function AgentDashboardPage() {
     );
   }, [currentUser]);
 
+  // กรองเฉพาะงานที่เกี่ยวกับเราในฐานะ AG (ไม่ดึงงานที่รับเป็นภาคสนามเข้ามาปนในหน้า AG)
   const relatedBookings = useMemo(() => {
     if (myCandidateNames.length === 0) return [];
 
@@ -932,16 +933,13 @@ export default function AgentDashboardPage() {
       const agentField = String(item.agent_name || '').trim().toLowerCase();
       const agPcField = String(item.ag_pc || '').trim().toLowerCase();
       const agFoField = String(item.ag_fo || '').trim().toLowerCase();
-      const foField = String(item.field_officer || '').trim().toLowerCase();
 
       return myCandidateNames.some(
         (myName) =>
           agentField === myName ||
           agentField.includes(myName) ||
           (agPcField !== 'ไม่มี' && agPcField.includes(myName)) ||
-          (agFoField !== 'ไม่มี' && agFoField.includes(myName)) ||
-          foField === myName ||
-          foField.includes(myName)
+          (agFoField !== 'ไม่มี' && agFoField.includes(myName))
       );
     });
   }, [appointments, myCandidateNames]);
@@ -1216,7 +1214,6 @@ export default function AgentDashboardPage() {
           </div>
         </div>
 
-        {/* ส่วนสรุปคิวงานของฉันประจำเดือน */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
             <div>
