@@ -41,40 +41,6 @@ interface Appointment {
   lease_contract_url?: string | null;
 }
 
-interface BHubUnit {
-  id: string;
-  bhub_code: string;
-  project_name: string;
-  zone_location?: string | null;
-  room_no: string;
-  floor_no?: string | null;
-  portfolio_status: string;
-  current_owner_name?: string | null;
-  current_owner_phone?: string | null;
-  current_tenant_name?: string | null;
-  current_tenant_phone?: string | null;
-  current_rent?: number | null;
-  latest_lease_end?: string | null;
-  ag_pc?: string | null;
-  ag_fo?: string | null;
-  pc_status?: string | null;
-  center_assignee?: string | null;
-  has_resident_group?: boolean | null;
-  last_contact_note?: string | null;
-  last_contact_at?: string | null;
-  last_contact_by?: string | null;
-}
-
-interface UnitCareLogItem {
-  id: string;
-  unit_id?: string | null;
-  bhub_code?: string | null;
-  room_no?: string | null;
-  event_date?: string | null;
-  category?: string | null;
-  detail_summary?: string | null;
-}
-
 interface FieldAvailability {
   id: string;
   date: string;
@@ -97,8 +63,6 @@ interface UserProfile {
   role: string;
 }
 
-type PortfolioCardFilter = 'ALL' | 'EXPIRING_45' | 'ISSUE' | 'ACTIVE_CARE' | 'TRANSFERRED_IN';
-
 function getCurrentYearMonth(): string {
   return '';
 }
@@ -107,28 +71,6 @@ function buildYearMonthFromDate(d: Date): string {
   const yyyy = d.getFullYear();
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   return `${yyyy}-${mm}`;
-}
-
-function getLocalTodayIso(): string {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
-
-function calculateDaysUntil(isoDateStr?: string | null, referenceIsoDate?: string): number | null {
-  if (!isoDateStr || !referenceIsoDate) return null;
-  const cleanDate = isoDateStr.slice(0, 10);
-  const target = new Date(`${cleanDate}T00:00:00`);
-  const base = new Date(`${referenceIsoDate}T00:00:00`);
-  if (Number.isNaN(target.getTime()) || Number.isNaN(base.getTime())) return null;
-  return Math.round((target.getTime() - base.getTime()) / (1000 * 60 * 60 * 24));
-}
-
-function formatMoney(val?: number | null): string {
-  if (val === null || val === undefined || Number.isNaN(Number(val))) return '-';
-  return `${Number(val).toLocaleString('th-TH')} ฿`;
 }
 
 function parseAppointmentDateTime(dateStr?: string, slotStr?: string): Date | null {
@@ -186,7 +128,6 @@ function isAppointmentTimeConfirmed(item: Appointment): boolean {
   if (/\[สถานะเวลา:\s*ยืนยันเวลานัดแล้ว\]/i.test(notes)) {
     return true;
   }
-  // หากระบุเวลานัดจริงเฉพาะจุดไว้แล้วและไม่ได้ระบุว่ายังไม่คอนเฟิร์ม ให้ถือว่ายืนยันเวลาแล้ว
   return Boolean(extractExactAppointmentTime(item));
 }
 
@@ -245,31 +186,22 @@ export default function AgentDashboardPage() {
   const router = useRouter();
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
-  const [portfolioUnits, setPortfolioUnits] = useState<BHubUnit[]>([]);
-  const [careLogs, setCareLogs] = useState<UnitCareLogItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [todayStr, setTodayStr] = useState<string>('');
 
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'WAITING' | 'IN_PROGRESS' | 'DONE'>('ALL');
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentYearMonth());
   const [searchTerm, setSearchTerm] = useState('');
 
-  const [portfolioCardFilter, setPortfolioCardFilter] = useState<PortfolioCardFilter>('ALL');
-  const [portfolioSearch, setPortfolioSearch] = useState('');
-  const [copiedUnitId, setCopiedUnitId] = useState<string | null>(null);
-
   const [isEditingName, setIsEditingName] = useState(false);
   const [editNameInput, setEditNameInput] = useState('');
   const [savingName, setSavingName] = useState(false);
 
-  // Modal ยืนยัน / แก้ไขเวลานัดจริงกับลูกค้า
   const [timeTarget, setTimeTarget] = useState<Appointment | null>(null);
   const [exactTimeInput, setExactTimeInput] = useState<string>('');
   const [timeConfirmedInput, setTimeConfirmedInput] = useState<boolean>(true);
   const [timeNoteInput, setTimeNoteInput] = useState<string>('');
   const [savingExactTime, setSavingExactTime] = useState<boolean>(false);
 
-  // Modal เลื่อนนัด
   const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(null);
   const [newDate, setNewDate] = useState<string>('');
   const [newSlot, setNewSlot] = useState<string>('09:00 - 10:30');
@@ -293,7 +225,6 @@ export default function AgentDashboardPage() {
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    setTodayStr(getLocalTodayIso());
     setSelectedMonth(buildYearMonthFromDate(new Date()));
     loadAgentDashboard();
   }, []);
@@ -393,23 +324,13 @@ export default function AgentDashboardPage() {
       setCurrentUser(resolvedUser);
       setEditNameInput(resolvedUser.full_name || resolvedUser.name || '');
 
-      const [{ data: apptData }, { data: unitData }, { data: careData }] = await Promise.all([
-        supabase.from('appointments').select('*').order('date', { ascending: true }),
-        supabase.from('bhub_units').select('*').order('bhub_code', { ascending: true }),
-        supabase
-          .from('bhub_unit_care_logs')
-          .select('id, unit_id, bhub_code, room_no, event_date, category, detail_summary')
-          .order('event_date', { ascending: false }),
-      ]);
+      const { data: apptData } = await supabase
+        .from('appointments')
+        .select('*')
+        .order('date', { ascending: true });
 
       if (apptData) {
         setAppointments(apptData);
-      }
-      if (unitData) {
-        setPortfolioUnits(unitData as BHubUnit[]);
-      }
-      if (careData) {
-        setCareLogs(careData as UnitCareLogItem[]);
       }
     } catch (err) {
       console.error('Error loading AG dashboard:', err);
@@ -486,7 +407,6 @@ export default function AgentDashboardPage() {
         .eq('id', timeTarget.id);
 
       if (error) {
-        // กรณียังไม่ได้เพิ่มคอลัมน์ actual_time / time_confirmed ใน DB ให้บันทึกลง notes ได้ทันที
         const fallbackRes = await supabase
           .from('appointments')
           .update({ notes: updatedNotes })
@@ -976,29 +896,6 @@ export default function AgentDashboardPage() {
     return `${parts[2]}/${parts[1]}/${parts[0]}`;
   }
 
-  function handleCopyUnitSummary(unit: BHubUnit, daysLeft: number | null) {
-    const text = [
-      `[พอร์ทห้องเช่าของฉัน] ${unit.project_name} ห้อง ${unit.room_no}`,
-      `สถานะ: ${unit.portfolio_status} | ค่าเช่า: ${formatMoney(unit.current_rent)}`,
-      unit.latest_lease_end
-        ? `วันสิ้นสุดสัญญา: ${unit.latest_lease_end}${
-            daysLeft !== null && daysLeft >= 0 ? ` (เหลือ ${daysLeft} วัน)` : ''
-          }`
-        : '',
-      `ผู้เช่า: ${unit.current_tenant_name || '-'} (${unit.current_tenant_phone || '-'})`,
-      `เจ้าของ: ${unit.current_owner_name || '-'} (${unit.current_owner_phone || '-'})`,
-      unit.last_contact_note ? `ติดต่อล่าสุด: ${unit.last_contact_note}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(text);
-      setCopiedUnitId(unit.id);
-      setTimeout(() => setCopiedUnitId(null), 2000);
-    }
-  }
-
   const normalizedUserRole = useMemo(() => {
     return String(currentUser?.role || '').trim().toLowerCase();
   }, [currentUser]);
@@ -1027,118 +924,6 @@ export default function AgentDashboardPage() {
       )
     );
   }, [currentUser]);
-
-  const myPortfolioUnits = useMemo(() => {
-    if (myCandidateNames.length === 0) return [];
-    return portfolioUnits.filter((u) => {
-      const pc = String(u.ag_pc || '').trim().toLowerCase();
-      const fo = String(u.ag_fo || '').trim().toLowerCase();
-      const assignee = String(u.center_assignee || '').trim().toLowerCase();
-
-      return myCandidateNames.some(
-        (myName) =>
-          pc === myName ||
-          pc.includes(myName) ||
-          fo === myName ||
-          fo.includes(myName) ||
-          assignee === myName ||
-          assignee.includes(myName)
-      );
-    });
-  }, [portfolioUnits, myCandidateNames]);
-
-  const issueUnitKeysSet = useMemo(() => {
-    const keys = new Set<string>();
-    careLogs.forEach((log) => {
-      const cat = String(log.category || '');
-      if (
-        /ร้องเรียน|ซ่อม|ใบเตือน|ยกเลิก|ข้อพิพาท|ปัญหา/i.test(cat) ||
-        /ปัญหา|ซ่อม|ร้องเรียน|ยกเลิก/i.test(String(log.detail_summary || ''))
-      ) {
-        if (log.unit_id) keys.add(`id:${log.unit_id}`);
-        if (log.bhub_code) keys.add(`code:${String(log.bhub_code).trim().toLowerCase()}`);
-      }
-    });
-    return keys;
-  }, [careLogs]);
-
-  const portfolioMetrics = useMemo(() => {
-    const expiring45: Array<{ unit: BHubUnit; daysLeft: number }> = [];
-    const issueUnits: BHubUnit[] = [];
-    const activeCareUnits: BHubUnit[] = [];
-    const transferredInUnits: BHubUnit[] = [];
-
-    myPortfolioUnits.forEach((u) => {
-      const assigneeLower = String(u.center_assignee || '').trim().toLowerCase();
-      const isTransferredIn =
-        Boolean(assigneeLower) &&
-        myCandidateNames.some((myName) => assigneeLower.includes(myName));
-
-      if (isTransferredIn) {
-        transferredInUnits.push(u);
-      }
-
-      if (u.portfolio_status === 'เช่าปกติ') {
-        activeCareUnits.push(u);
-
-        if (todayStr) {
-          const daysLeft = calculateDaysUntil(u.latest_lease_end, todayStr);
-          if (daysLeft !== null && daysLeft >= 0 && daysLeft <= 45) {
-            expiring45.push({ unit: u, daysLeft });
-          }
-        }
-      }
-
-      const hasLogIssue =
-        issueUnitKeysSet.has(`id:${u.id}`) ||
-        issueUnitKeysSet.has(`code:${String(u.bhub_code || '').trim().toLowerCase()}`);
-
-      if (
-        u.portfolio_status === 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)' ||
-        hasLogIssue
-      ) {
-        issueUnits.push(u);
-      }
-    });
-
-    expiring45.sort((a, b) => a.daysLeft - b.daysLeft);
-
-    return {
-      totalPortfolio: myPortfolioUnits.length,
-      expiring45,
-      expiring30Count: expiring45.filter((x) => x.daysLeft <= 30).length,
-      issueUnits,
-      activeCareUnits,
-      transferredInUnits,
-    };
-  }, [myPortfolioUnits, myCandidateNames, todayStr, issueUnitKeysSet]);
-
-  const filteredPortfolioUnits = useMemo(() => {
-    const expiringIdSet = new Set(portfolioMetrics.expiring45.map((x) => x.unit.id));
-    const issueIdSet = new Set(portfolioMetrics.issueUnits.map((x) => x.id));
-    const activeCareIdSet = new Set(portfolioMetrics.activeCareUnits.map((x) => x.id));
-    const transferredIdSet = new Set(portfolioMetrics.transferredInUnits.map((x) => x.id));
-
-    return myPortfolioUnits.filter((u) => {
-      if (portfolioCardFilter === 'EXPIRING_45' && !expiringIdSet.has(u.id)) return false;
-      if (portfolioCardFilter === 'ISSUE' && !issueIdSet.has(u.id)) return false;
-      if (portfolioCardFilter === 'ACTIVE_CARE' && !activeCareIdSet.has(u.id)) return false;
-      if (portfolioCardFilter === 'TRANSFERRED_IN' && !transferredIdSet.has(u.id)) return false;
-
-      if (portfolioSearch.trim()) {
-        const q = portfolioSearch.toLowerCase();
-        return (
-          (u.project_name || '').toLowerCase().includes(q) ||
-          (u.room_no || '').toLowerCase().includes(q) ||
-          (u.current_tenant_name || '').toLowerCase().includes(q) ||
-          (u.current_owner_name || '').toLowerCase().includes(q) ||
-          (u.portfolio_status || '').toLowerCase().includes(q)
-        );
-      }
-
-      return true;
-    });
-  }, [myPortfolioUnits, portfolioCardFilter, portfolioSearch, portfolioMetrics]);
 
   const relatedBookings = useMemo(() => {
     if (myCandidateNames.length === 0) return [];
@@ -1302,7 +1087,7 @@ export default function AgentDashboardPage() {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600 text-sm">
-        กำลังโหลด Dashboard งานของฉัน...
+        กำลังโหลด Dashboard คิวงานที่เพิ่งลงระบบ...
       </div>
     );
   }
@@ -1325,10 +1110,10 @@ export default function AgentDashboardPage() {
         <div className="bg-slate-900 text-white p-6 rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1.5">
             <div className="text-xs font-semibold text-amber-400">
-              AG Personal Dashboard • พอร์ทห้องเช่าของฉัน &amp; ติดตามคิวงาน
+              AG Personal Dashboard • คิวงานที่เพิ่งส่งเข้าระบบ &amp; ติดตามสถานะ
             </div>
             <h1 className="text-xl md:text-2xl font-bold">
-              พอร์ทลูกค้าที่ฉันดูแล &amp; สถานะคิวงาน
+              ติดตามคิวงานที่ฉันเพิ่งส่งเข้าระบบ
             </h1>
 
             {!isEditingName ? (
@@ -1387,6 +1172,13 @@ export default function AgentDashboardPage() {
               emptyText="ยังไม่มีรายการอัปเดตใหม่ในเคสของคุณ"
             />
 
+            <Link
+              href="/my-work/portfolio"
+              className="px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold transition"
+            >
+              🏠 พอร์ทลูกค้าเก่า &amp; เตือนหมดสัญญา
+            </Link>
+
             {isContractUser && (
               <Link
                 href="/queue"
@@ -1424,251 +1216,7 @@ export default function AgentDashboardPage() {
           </div>
         </div>
 
-        {/* ส่วนพอร์ทห้องเช่าที่ AG ดูแลอยู่: 4 ตัวเลขหลัก + รายการห้องที่คลิกกรองได้ */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                🏠 พอร์ทลูกค้าที่ฉันดูแล ({portfolioMetrics.totalPortfolio} ห้อง)
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                กดที่การ์ดตัวเลขเพื่อกรองดูรายห้องที่ใกล้ครบสัญญา ห้องที่มีปัญหา ลูกค้าที่ยังดูแลอยู่ และเคสที่ได้รับการโอนมา
-              </p>
-            </div>
-            {portfolioCardFilter !== 'ALL' && (
-              <button
-                type="button"
-                onClick={() => setPortfolioCardFilter('ALL')}
-                className="text-xs font-bold text-rose-600 hover:underline cursor-pointer w-fit"
-              >
-                ดูพอร์ททั้งหมด ({portfolioMetrics.totalPortfolio} ห้อง) ✕
-              </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <button
-              type="button"
-              onClick={() =>
-                setPortfolioCardFilter(
-                  portfolioCardFilter === 'EXPIRING_45' ? 'ALL' : 'EXPIRING_45'
-                )
-              }
-              className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
-                portfolioCardFilter === 'EXPIRING_45'
-                  ? 'bg-amber-50 border-amber-500 ring-2 ring-amber-500/20'
-                  : 'bg-amber-50/40 border-amber-200 hover:border-amber-400'
-              }`}
-            >
-              <div className="text-xs font-bold text-amber-900">
-                1. สัญญาเช่าใกล้ครบกำหนด
-              </div>
-              <div className="text-2xl font-extrabold text-amber-700 mt-1">
-                {portfolioMetrics.expiring45.length}{' '}
-                <span className="text-xs font-semibold">ห้อง (≤45 วัน)</span>
-              </div>
-              <div className="text-[11px] text-amber-800 mt-1">
-                เร่งด่วน ≤30 วัน: <strong>{portfolioMetrics.expiring30Count}</strong> ห้อง
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                setPortfolioCardFilter(portfolioCardFilter === 'ISSUE' ? 'ALL' : 'ISSUE')
-              }
-              className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
-                portfolioCardFilter === 'ISSUE'
-                  ? 'bg-rose-50 border-rose-500 ring-2 ring-rose-500/20'
-                  : 'bg-rose-50/40 border-rose-200 hover:border-rose-400'
-              }`}
-            >
-              <div className="text-xs font-bold text-rose-900">2. ห้องที่มีปัญหา</div>
-              <div className="text-2xl font-extrabold text-rose-700 mt-1">
-                {portfolioMetrics.issueUnits.length}{' '}
-                <span className="text-xs font-semibold">ห้อง</span>
-              </div>
-              <div className="text-[11px] text-rose-800 mt-1">
-                เคสปัญหา / ซ่อม / ร้องเรียน
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                setPortfolioCardFilter(
-                  portfolioCardFilter === 'ACTIVE_CARE' ? 'ALL' : 'ACTIVE_CARE'
-                )
-              }
-              className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
-                portfolioCardFilter === 'ACTIVE_CARE'
-                  ? 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-500/20'
-                  : 'bg-emerald-50/40 border-emerald-200 hover:border-emerald-400'
-              }`}
-            >
-              <div className="text-xs font-bold text-emerald-900">
-                3. ลูกค้าที่ยังดูแลอยู่
-              </div>
-              <div className="text-2xl font-extrabold text-emerald-700 mt-1">
-                {portfolioMetrics.activeCareUnits.length}{' '}
-                <span className="text-xs font-semibold">ห้อง</span>
-              </div>
-              <div className="text-[11px] text-emerald-800 mt-1">
-                สถานะเช่าปกติในความดูแล
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                setPortfolioCardFilter(
-                  portfolioCardFilter === 'TRANSFERRED_IN' ? 'ALL' : 'TRANSFERRED_IN'
-                )
-              }
-              className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
-                portfolioCardFilter === 'TRANSFERRED_IN'
-                  ? 'bg-sky-50 border-sky-500 ring-2 ring-sky-500/20'
-                  : 'bg-sky-50/40 border-sky-200 hover:border-sky-400'
-              }`}
-            >
-              <div className="text-xs font-bold text-sky-900">
-                4. ลูกค้าที่ได้รับการโอนมา
-              </div>
-              <div className="text-2xl font-extrabold text-sky-700 mt-1">
-                {portfolioMetrics.transferredInUnits.length}{' '}
-                <span className="text-xs font-semibold">ห้อง</span>
-              </div>
-              <div className="text-[11px] text-sky-800 mt-1">
-                รับโอนดูแลต่อจากคลังกลาง/ทีม
-              </div>
-            </button>
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <input
-              type="text"
-              value={portfolioSearch}
-              onChange={(e) => setPortfolioSearch(e.target.value)}
-              placeholder="ค้นหาในพอร์ทห้องของฉัน (โครงการ, เลขห้อง, ผู้เช่า, เจ้าของ)..."
-              className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900"
-            />
-            {(portfolioSearch.trim() || portfolioCardFilter !== 'ALL') && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPortfolioSearch('');
-                  setPortfolioCardFilter('ALL');
-                }}
-                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer whitespace-nowrap"
-              >
-                ล้างตัวกรองพอร์ท
-              </button>
-            )}
-          </div>
-
-          {filteredPortfolioUnits.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-400 rounded-xl bg-slate-50 border border-slate-100">
-              ไม่พบห้องในพอร์ทของฉันตามเงื่อนไขที่เลือก
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-96 overflow-y-auto pr-1">
-              {filteredPortfolioUnits.map((u) => {
-                const daysLeft =
-                  u.portfolio_status === 'เช่าปกติ'
-                    ? calculateDaysUntil(u.latest_lease_end, todayStr)
-                    : null;
-                const isExpiring =
-                  daysLeft !== null && daysLeft >= 0 && daysLeft <= 45;
-                const isUrgent30 =
-                  daysLeft !== null && daysLeft >= 0 && daysLeft <= 30;
-                const isTransferred =
-                  String(u.center_assignee || '').trim() &&
-                  myCandidateNames.some((n) =>
-                    String(u.center_assignee || '').toLowerCase().includes(n)
-                  );
-                const hasLogIssue =
-                  issueUnitKeysSet.has(`id:${u.id}`) ||
-                  issueUnitKeysSet.has(
-                    `code:${String(u.bhub_code || '').trim().toLowerCase()}`
-                  );
-                const isIssue =
-                  u.portfolio_status === 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)' ||
-                  hasLogIssue;
-
-                return (
-                  <div
-                    key={u.id}
-                    className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2 text-xs"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-bold text-slate-900 text-sm">
-                          {u.project_name} • ห้อง {u.room_no}
-                          {u.floor_no ? ` (ชั้น ${u.floor_no})` : ''}
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          ค่าเช่า {formatMoney(u.current_rent)} •{' '}
-                          {u.latest_lease_end ? `หมดสัญญา ${u.latest_lease_end}` : 'ไม่ระบุวันหมดสัญญา'}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyUnitSummary(u, daysLeft)}
-                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-semibold cursor-pointer shrink-0"
-                      >
-                        {copiedUnitId === u.id ? '✓ คัดลอกแล้ว' : 'คัดลอก'}
-                      </button>
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5">
-                      <span className="px-2 py-0.5 rounded-md font-semibold bg-white border border-slate-200 text-slate-800">
-                        {u.portfolio_status}
-                      </span>
-                      {isExpiring && (
-                        <span
-                          className={`px-2 py-0.5 rounded-md font-bold border ${
-                            isUrgent30
-                              ? 'bg-rose-100 text-rose-800 border-rose-300'
-                              : 'bg-amber-100 text-amber-900 border-amber-300'
-                          }`}
-                        >
-                          ⏳ เหลือ {daysLeft} วัน
-                        </span>
-                      )}
-                      {isIssue && (
-                        <span className="px-2 py-0.5 rounded-md font-bold bg-rose-100 text-rose-800 border border-rose-300">
-                          ⚠️ มีปัญหา/ต้องดูแล
-                        </span>
-                      )}
-                      {isTransferred && (
-                        <span className="px-2 py-0.5 rounded-md font-bold bg-sky-100 text-sky-900 border border-sky-300">
-                          🔄 ได้รับการโอนมา
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="text-[11px] text-slate-600 space-y-0.5">
-                      <div>
-                        ผู้เช่า: <strong>{u.current_tenant_name || '-'}</strong>{' '}
-                        {u.current_tenant_phone ? `(${u.current_tenant_phone})` : ''}
-                      </div>
-                      <div>
-                        เจ้าของ: <strong>{u.current_owner_name || '-'}</strong>{' '}
-                        {u.current_owner_phone ? `(${u.current_owner_phone})` : ''}
-                      </div>
-                      {u.last_contact_note && (
-                        <div className="text-indigo-900 bg-indigo-50/70 px-2.5 py-1 rounded-lg border border-indigo-100 mt-1">
-                          ติดต่อล่าสุด: {u.last_contact_note}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
+        {/* ส่วนสรุปคิวงานของฉันประจำเดือน */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
             <div>
@@ -1676,7 +1224,7 @@ export default function AgentDashboardPage() {
                 📊 สรุปคิวงานของฉันประจำเดือน
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                ดูจำนวนเคสและสัดส่วนแยกตามประเภทงานในเดือนที่เลือก
+                ดูจำนวนเคสที่ลงระบบและสัดส่วนแยกตามประเภทงานในเดือนที่เลือก
               </p>
             </div>
 
@@ -2145,7 +1693,6 @@ export default function AgentDashboardPage() {
         </div>
       </div>
 
-      {/* Modal ยืนยัน / แก้ไขเวลานัดจริงกับลูกค้า */}
       {timeTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <form
