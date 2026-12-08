@@ -355,6 +355,8 @@ export default function BookingPage() {
   const [projectDropdownOpen, setProjectDropdownOpen] = useState<boolean>(false);
 
   const [roomNo, setRoomNo] = useState<string>('');
+  const [buildingNo, setBuildingNo] = useState<string>('');
+  const [floorNo, setFloorNo] = useState<string>('');
   const [caseType, setCaseType] = useState<string>(CASE_TYPES[0]);
   const [renewalNeedsField, setRenewalNeedsField] = useState<boolean>(false);
   const [terminationReason, setTerminationReason] = useState<string>(
@@ -477,6 +479,13 @@ export default function BookingPage() {
     () => buildStandardUnitKey(resolvedProjectNameEn, roomNo),
     [resolvedProjectNameEn, roomNo]
   );
+
+  const formattedBuildingFloor = useMemo(() => {
+    const parts: string[] = [];
+    if (buildingNo.trim()) parts.push(`ตึก ${buildingNo.trim()}`);
+    if (floorNo.trim()) parts.push(`ชั้น ${floorNo.trim()}`);
+    return parts.join(' ');
+  }, [buildingNo, floorNo]);
 
   const hasContractAdminStep = useMemo(() => isContractCaseType(caseType), [caseType]);
   const isRenewalCase = caseType === 'ต่อสัญญาเช่ารายปี (ออกสัญญาต่ออายุ)';
@@ -816,6 +825,7 @@ export default function BookingPage() {
     const lines: string[] = [];
 
     if (!hasContractAdminStep) {
+      if (formattedBuildingFloor) lines.push(`ตำแหน่งห้อง: ${formattedBuildingFloor}`);
       lines.push(`ประเภทงานภาคสนาม: ${caseType}`);
       if (isMoveOutCase && terminationReason) {
         lines.push(`เหตุผลย้ายออก/ไม่ต่อสัญญา: ${terminationReason}`);
@@ -824,6 +834,9 @@ export default function BookingPage() {
       return `[ข้อมูลภาคสนามจาก AG: ${lines.join(' | ')}]`;
     }
 
+    if (formattedBuildingFloor) {
+      lines.push(`ตำแหน่งห้อง: ${formattedBuildingFloor}`);
+    }
     if (date) {
       lines.push(`วันที่นัดทำสัญญา: ${formatThaiDateFromIso(date)}`);
     }
@@ -875,6 +888,8 @@ export default function BookingPage() {
     setSelectedProject(null);
     setProjectQuery('');
     setRoomNo('');
+    setBuildingNo('');
+    setFloorNo('');
     setCaseType(CASE_TYPES[0]);
     setRenewalNeedsField(false);
     setContractType(CONTRACT_TYPES[0]);
@@ -967,11 +982,12 @@ export default function BookingPage() {
         cleanExactTime
       );
 
+      const locationTag = formattedBuildingFloor ? `${formattedBuildingFloor} | ` : '';
       const tagText = !hasContractAdminStep
-        ? `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | เฉพาะภาคสนาม (ไม่มีงานธุรการ) | ส่งงาน: เจ้าหน้าที่ BHub ภาคสนาม]`
+        ? `[${locationTag}AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | เฉพาะภาคสนาม (ไม่มีงานธุรการ) | ส่งงาน: เจ้าหน้าที่ BHub ภาคสนาม]`
         : needsFieldOfficer
-        ? `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญา & เจ้าหน้าที่ BHub | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`
-        : `[AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญาอย่างเดียว (ไม่ลงภาคสนาม) | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`;
+        ? `[${locationTag}AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญา & เจ้าหน้าที่ BHub | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`
+        : `[${locationTag}AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญาอย่างเดียว (ไม่ลงภาคสนาม) | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`;
 
       const timeTags = [
         cleanExactTime ? `[เวลานัดจริง: ${cleanExactTime}]` : '',
@@ -1015,6 +1031,8 @@ export default function BookingPage() {
 
       const fullPayload = {
         ...basePayload,
+        building_no: buildingNo.trim() || null,
+        floor_no: floorNo.trim() || null,
         actual_time: cleanExactTime || null,
         time_confirmed: Boolean(cleanExactTime && isClientTimeConfirmed),
         booking_slip_url: hasContractAdminStep ? bookingSlipUrl.trim() || null : null,
@@ -1041,7 +1059,9 @@ export default function BookingPage() {
 
       if (hasContractAdminStep) {
         const queueNotes = [
-          `${resolvedProjectNameEn} ห้อง ${roomNo.trim()}`,
+          `${resolvedProjectNameEn} ห้อง ${roomNo.trim()}${
+            formattedBuildingFloor ? ` (${formattedBuildingFloor})` : ''
+          }`,
           isRenewalCase ? 'ต่อสัญญาเช่ารายปี' : 'ทำสัญญาเช่าใหม่',
           needsFieldOfficer ? `รอบ ${selectedSlot}` : 'ไม่ลงภาคสนาม',
           cleanExactTime ? `นัดจริง ${cleanExactTime} น. (${timeStatusLabel})` : timeStatusLabel,
@@ -1171,15 +1191,15 @@ export default function BookingPage() {
             <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h2 className="text-lg font-extrabold text-[#0B2545]">
-1. ข้อมูลห้องและประเภทเคส
+                  1. ข้อมูลห้องและประเภทเคส
                 </h2>
                 <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#0B2545] text-[#F5B041] border border-[#E89D25]">
                   BHub Connect • AG
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div ref={projectDropdownRef} className="relative">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                <div ref={projectDropdownRef} className="md:col-span-6 relative">
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="block text-sm font-bold text-black">
                       ชื่อโครงการ <span className="text-rose-600">*</span>
@@ -1245,7 +1265,7 @@ export default function BookingPage() {
                   )}
                 </div>
 
-                <div>
+                <div className="md:col-span-2">
                   <label className="block text-sm font-bold text-black mb-1.5">
                     เลขห้อง <span className="text-rose-600">*</span>
                   </label>
@@ -1255,6 +1275,32 @@ export default function BookingPage() {
                     value={roomNo}
                     onChange={(e) => setRoomNo(e.target.value)}
                     placeholder="เช่น 888/1"
+                    className={INPUT_CLASS}
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-sm font-bold text-black mb-1.5">
+                    ตึก / อาคาร
+                  </label>
+                  <input
+                    type="text"
+                    value={buildingNo}
+                    onChange={(e) => setBuildingNo(e.target.value)}
+                    placeholder="เช่น A / B1"
+                    className={INPUT_CLASS}
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-sm font-bold text-black mb-1.5">
+                    ชั้น
+                  </label>
+                  <input
+                    type="text"
+                    value={floorNo}
+                    onChange={(e) => setFloorNo(e.target.value)}
+                    placeholder="เช่น 12A"
                     className={INPUT_CLASS}
                   />
                 </div>
@@ -1486,7 +1532,7 @@ export default function BookingPage() {
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
                   <div>
                     <h2 className="text-lg font-extrabold text-[#0B2545]">
-2. ข้อมูลสำหรับ Admin ฝ่ายออกสัญญา &amp; การส่งเอกสาร
+                      2. ข้อมูลสำหรับ Admin ฝ่ายออกสัญญา &amp; การส่งเอกสาร
                     </h2>
                     <p className="text-sm text-slate-700 mt-0.5">
                       ระบุรายละเอียดสัญญาและแนบลิงก์ใบจองเพื่อให้แอดมินออกสัญญาได้ถูกต้อง
@@ -2517,7 +2563,7 @@ export default function BookingPage() {
                               key={item.id}
                               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold border ${badgeColorClass}`}
                             >
-- {officer} ({slotText}) • โซน: {zoneText}
+                              • {officer} ({slotText}) • โซน: {zoneText}
                             </span>
                           );
                         })}
@@ -2570,6 +2616,7 @@ export default function BookingPage() {
             <p className="text-sm text-slate-800 leading-relaxed">
               โครงการ <span className="font-bold text-[#0B2545]">{resolvedProjectNameEn}</span> ห้อง{' '}
               <span className="font-bold text-[#0B2545]">{roomNo}</span>
+              {formattedBuildingFloor ? ` (${formattedBuildingFloor})` : ''}
               <br />
               วันนัดทำสัญญา {formattedThaiDate}
               {needsFieldOfficer ? ` รอบ ${selectedSlot}` : ''}
