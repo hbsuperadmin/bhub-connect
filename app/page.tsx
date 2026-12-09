@@ -109,6 +109,16 @@ function extractExactTimeFromAppt(item: Appointment): string {
   return match && match[1] ? match[1].trim().replace('.', ':') : '';
 }
 
+function isExactTimeConfirmedFromAppt(item: Appointment): boolean {
+  if (typeof item.time_confirmed === 'boolean') {
+    return item.time_confirmed;
+  }
+  const notes = String(item.notes || '');
+  if (/\[สถานะเวลา:\s*รอยืนยัน/i.test(notes)) return false;
+  if (/\[สถานะเวลา:\s*ยืนยันเวลานัดแล้ว\]/i.test(notes)) return true;
+  return Boolean(extractExactTimeFromAppt(item));
+}
+
 function extractAdminAssigneeFromNotes(notes?: string | null): string {
   if (!notes) return '';
   const match = notes.match(/\[ธุรการรับงาน:\s*([^\]]+)\]/);
@@ -164,6 +174,8 @@ export default function DashboardPage() {
   const [editRoomNo, setEditRoomNo] = useState('');
   const [editDate, setEditDate] = useState('');
   const [editTimeSlot, setEditTimeSlot] = useState('');
+  const [editActualTime, setEditActualTime] = useState('');
+  const [editTimeConfirmed, setEditTimeConfirmed] = useState(true);
   const [editCaseType, setEditCaseType] = useState('');
   const [changeReason, setChangeReason] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
@@ -602,6 +614,8 @@ export default function DashboardPage() {
     setEditRoomNo(item.room_no || '');
     setEditDate(item.date || '');
     setEditTimeSlot(item.time_slot || item.time || '');
+    setEditActualTime(extractExactTimeFromAppt(item));
+    setEditTimeConfirmed(isExactTimeConfirmedFromAppt(item));
     setEditCaseType(item.case_type || 'ทำสัญญาเช่าใหม่ (ออกสัญญา + นัดหน้างาน)');
     setChangeReason('');
   }
@@ -611,11 +625,15 @@ export default function DashboardPage() {
     if (!editingItem) return;
 
     const oldSlot = editingItem.time_slot || editingItem.time || '';
+    const oldActual = extractExactTimeFromAppt(editingItem);
+    const cleanActual = editActualTime.trim();
     const isScheduleChanged =
-      editDate !== editingItem.date || editTimeSlot !== oldSlot;
+      editDate !== editingItem.date ||
+      editTimeSlot !== oldSlot ||
+      cleanActual !== oldActual;
 
     if (isScheduleChanged && !changeReason.trim()) {
-      alert('กรุณาระบุเหตุผลการเลื่อนวันนัดทำสัญญาก่อนบันทึก');
+      alert('กรุณาระบุเหตุผลการเลื่อนวันนัดทำสัญญาหรือปรับเวลานัดจริงก่อนบันทึก');
       return;
     }
 
@@ -623,16 +641,41 @@ export default function DashboardPage() {
     try {
       const previousOfficer = editingItem.field_officer;
       const previousOfficerLineId = getOfficerLineId(previousOfficer);
+      const timeStatusLabel =
+        cleanActual && editTimeConfirmed
+          ? 'ยืนยันเวลานัดแล้ว'
+          : 'รอยืนยันเวลานัดจริง';
 
-      const updatePayload: Partial<Appointment> = {
+      const cleanedNotes = String(editingItem.notes || '')
+        .replace(/\n?\[เวลานัดจริง:\s*[^\]]*\]/gi, '')
+        .replace(/\n?\[สถานะเวลา:\s*[^\]]*\]/gi, '')
+        .trim();
+
+      const nextNotes = [
+        cleanedNotes,
+        cleanActual ? `[เวลานัดจริง: ${cleanActual}]` : '',
+        `[สถานะเวลา: ${timeStatusLabel}]`,
+        isScheduleChanged
+          ? `[เลื่อนนัด/ยืนยันเวลาจริง: ${formatDisplayDate(editDate)} (${editTimeSlot})${
+              cleanActual ? ` • นัดจริง ${cleanActual} น. (${timeStatusLabel})` : ''
+            }${changeReason.trim() ? ` • เหตุผล: ${changeReason.trim()}` : ''}]`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const updatePayload: Record<string, any> = {
         project_name: editProjectName.trim(),
         room_no: editRoomNo.trim(),
         date: editDate,
         time_slot: editTimeSlot,
+        actual_time: cleanActual || null,
+        time_confirmed: Boolean(cleanActual && editTimeConfirmed),
         case_type: editCaseType,
+        notes: nextNotes,
       };
 
-      if (isScheduleChanged) {
+      if (editDate !== editingItem.date || editTimeSlot !== oldSlot) {
         updatePayload.field_officer = null;
         updatePayload.assign_status = 'รอรับงาน';
       }
@@ -642,7 +685,25 @@ export default function DashboardPage() {
         .update(updatePayload)
         .eq('id', editingItem.id);
 
-      if (error) throw error;
+      if (error) {
+        const fallbackPayload: Record<string, any> = {
+          project_name: editProjectName.trim(),
+          room_no: editRoomNo.trim(),
+          date: editDate,
+          time_slot: editTimeSlot,
+          case_type: editCaseType,
+          notes: nextNotes,
+        };
+        if (editDate !== editingItem.date || editTimeSlot !== oldSlot) {
+          fallbackPayload.field_officer = null;
+          fallbackPayload.assign_status = 'รอรับงาน';
+        }
+        const fallbackRes = await supabase
+          .from('appointments')
+          .update(fallbackPayload)
+          .eq('id', editingItem.id);
+        if (fallbackRes.error) throw fallbackRes.error;
+      }
 
       setAppointments((prev) =>
         prev.map((item) =>
@@ -652,10 +713,11 @@ export default function DashboardPage() {
 
       const alertText = [
         isScheduleChanged
-          ? '🔄 BHub Connect: แจ้งเลื่อนวันนัดทำสัญญา (เปิดให้กดรับงานใหม่)'
+          ? '🔄 BHub Connect: แจ้งเลื่อนวันนัดทำสัญญา / ยืนยันเวลานัดจริง'
           : '✏️ BHub Connect: แก้ไขรายละเอียดคิวทำสัญญา',
         `โครงการ: ${editProjectName.trim()} ห้อง ${editRoomNo.trim()}`,
         `วันนัดทำสัญญา / เวลา: ${formatDisplayDate(editDate)} (${editTimeSlot})`,
+        cleanActual ? `เวลานัดจริง: ${cleanActual} น. (${timeStatusLabel})` : null,
         `ประเภท: ${editCaseType}`,
         previousOfficer ? `ผู้รับเคสเดิม: ${previousOfficer}` : null,
         changeReason.trim() ? `เหตุผล: ${changeReason.trim()}` : null,
@@ -1469,6 +1531,52 @@ export default function DashboardPage() {
                   />
                 </div>
               </div>
+
+              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-300 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-extrabold text-slate-900">
+                    🕒 เวลานัดจริงที่ยืนยันแล้ว (กรณีแอดมิน / Super Admin เลื่อนนัดให้)
+                  </label>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                      editActualTime.trim() && editTimeConfirmed
+                        ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                        : 'bg-amber-100 text-amber-900 border-amber-300'
+                    }`}
+                  >
+                    {editActualTime.trim() && editTimeConfirmed
+                      ? `✓ ยืนยันนัดจริง ${editActualTime.trim()} น.`
+                      : '⏳ รอยืนยันเวลานัดจริง'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      เวลานัดจริง (เช่น 14:30)
+                    </label>
+                    <input
+                      type="time"
+                      value={editActualTime}
+                      onChange={(e) => setEditActualTime(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                    />
+                  </div>
+
+                  <div className="pt-4 sm:pt-5">
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-900 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={editTimeConfirmed}
+                        onChange={(e) => setEditTimeConfirmed(e.target.checked)}
+                        className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                      />
+                      <span>ยืนยันการนัดเวลานี้จริงแล้ว</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-slate-700 font-semibold mb-1">ประเภทเคส</label>
                 <input
