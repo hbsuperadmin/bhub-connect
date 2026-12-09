@@ -42,6 +42,15 @@ interface Appointment {
   lng?: number | null;
 }
 
+interface BHubUnitContactLookup {
+  project_name?: string | null;
+  room_no?: string | null;
+  current_owner_name?: string | null;
+  current_owner_phone?: string | null;
+  current_tenant_name?: string | null;
+  current_tenant_phone?: string | null;
+}
+
 interface OfficerAvailability {
   id: string;
   officer_name: string;
@@ -480,9 +489,25 @@ function getEquipmentReturnLocation(item: Appointment): string {
   return keyMatch && keyMatch[1] ? keyMatch[1].trim() : '';
 }
 
-function getMeetingContacts(item: Appointment): MeetingContactItem[] {
+function getMeetingContacts(
+  item: Appointment,
+  unitsLookup: BHubUnitContactLookup[] = []
+): MeetingContactItem[] {
   const notes = String(item.notes || '');
-  const contextText = `${item.case_type || ''} ${notes}`;
+  const partyLabel = extractNoteTag(notes, ['พบ', 'ภาคสนามพบ', 'วันนัดพบ', 'วันทำสัญญาพบ']);
+  const contextText = `${partyLabel} ${item.case_type || ''} ${notes}`;
+
+  if (/ตรวจเอง/i.test(partyLabel)) {
+    return [];
+  }
+
+  const normProj = normalizeProjectName(item.project_name);
+  const normRoom = String(item.room_no || '').trim().toLowerCase();
+  const matchedUnit = unitsLookup.find(
+    (u) =>
+      String(u.room_no || '').trim().toLowerCase() === normRoom &&
+      (!normProj || normalizeProjectName(u.project_name) === normProj)
+  );
 
   const tenantPhones: string[] = [];
   const ownerPhones: string[] = [];
@@ -510,14 +535,18 @@ function getMeetingContacts(item: Appointment): MeetingContactItem[] {
     if (p && !ownerPhones.includes(p)) ownerPhones.push(p);
   }
 
-  const hasOwnerCondition =
-    /พบ\s*เจ้าของ|พบ\s*ผู้ให้เช่า|เจ้าของ\s*(?:มาทำสัญญา|เซ็นสัญญา|พบหน้างาน)|วันทำสัญญาพบ\s*:\s*เจ้าของ/i.test(
-      contextText
-    );
-  const hasTenantCondition =
-    /ผู้เช่าคนเดียว|พบ\s*ผู้เช่า|ผู้เช่า\s*(?:มาทำสัญญา|เซ็นสัญญา|พบหน้างาน)|วันทำสัญญาพบ\s*:\s*ผู้เช่า/i.test(
-      contextText
-    );
+  if (tenantPhones.length === 0 && matchedUnit?.current_tenant_phone) {
+    const uTenantPhone = String(matchedUnit.current_tenant_phone).trim();
+    if (uTenantPhone) tenantPhones.push(uTenantPhone);
+  }
+
+  if (ownerPhones.length === 0 && matchedUnit?.current_owner_phone) {
+    const uOwnerPhone = String(matchedUnit.current_owner_phone).trim();
+    if (uOwnerPhone) ownerPhones.push(uOwnerPhone);
+  }
+
+  const hasOwnerCondition = /เจ้าของ|ตัวแทนเจ้าของ/i.test(contextText);
+  const hasTenantCondition = /ผู้เช่า/i.test(contextText);
 
   const list: MeetingContactItem[] = [];
 
@@ -700,7 +729,11 @@ function resolveSigningStatus(item: Appointment, todayIso: string): string {
   return 'รอดำเนินการ / รออัปเดตจากภาคสนาม';
 }
 
-function buildSummaryCardData(item: Appointment, todayIso: string) {
+function buildSummaryCardData(
+  item: Appointment,
+  todayIso: string,
+  unitsLookup: BHubUnitContactLookup[] = []
+) {
   const notes = item.notes || '';
   const slotText =
     item.time_slot || (item.time ? item.time.slice(0, 5) : '-');
@@ -724,7 +757,7 @@ function buildSummaryCardData(item: Appointment, todayIso: string) {
   ].filter(Boolean);
   const roomDisplay = roomParts.join(' ') || '-';
 
-  const meetingFromNote = extractNoteTag(notes, ['พบ']);
+  const meetingFromNote = extractNoteTag(notes, ['พบ', 'ภาคสนามพบ', 'วันนัดพบ']);
   const partyPair = [item.tenant_name, item.owner_name]
     .filter(Boolean)
     .join(' + ');
@@ -734,7 +767,7 @@ function buildSummaryCardData(item: Appointment, todayIso: string) {
   const docReturnLocationText = getDocumentReturnLocation(item);
   const equipmentPickupText = getEquipmentPickupLocation(item);
   const equipmentReturnText = getEquipmentReturnLocation(item);
-  const meetingContacts = getMeetingContacts(item);
+  const meetingContacts = getMeetingContacts(item, unitsLookup);
   const agNoteText = extractAgNote(item);
   const assigneeBase = cleanFieldOfficerName(item.field_officer);
   const signingStatusDisplay = resolveSigningStatus(item, todayIso);
@@ -811,6 +844,7 @@ export default function CalendarPage() {
   }>({ name: 'YADA', email: '', role: 'superadmin' });
 
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [unitsLookup, setUnitsLookup] = useState<BHubUnitContactLookup[]>([]);
   const [availabilities, setAvailabilities] = useState<OfficerAvailability[]>([]);
   const [loading, setLoading] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -864,22 +898,34 @@ export default function CalendarPage() {
         });
       }
 
-      const { data: apptData, error: apptError } = await supabase
-        .from('appointments')
-        .select('*')
-        .order('date', { ascending: true })
-        .order('time', { ascending: true });
+      const [
+        { data: apptData, error: apptError },
+        { data: availData },
+        { data: unitContactData },
+      ] = await Promise.all([
+        supabase
+          .from('appointments')
+          .select('*')
+          .order('date', { ascending: true })
+          .order('time', { ascending: true }),
+        supabase.from('officer_availability').select('*'),
+        supabase
+          .from('bhub_units')
+          .select(
+            'project_name, room_no, current_owner_name, current_owner_phone, current_tenant_name, current_tenant_phone'
+          ),
+      ]);
 
       if (!apptError && apptData) {
         setAppointments(apptData as Appointment[]);
       }
 
-      const { data: availData } = await supabase
-        .from('officer_availability')
-        .select('*');
-
       if (availData) {
         setAvailabilities(availData as OfficerAvailability[]);
+      }
+
+      if (unitContactData) {
+        setUnitsLookup(unitContactData as BHubUnitContactLookup[]);
       }
     } catch (err) {
       console.error('Error loading calendar:', err);
@@ -1571,7 +1617,7 @@ export default function CalendarPage() {
                 ) : (
                   <div className="space-y-4">
                     {selectedDayAppointments.map((item) => {
-                      const summary = buildSummaryCardData(item, todayStr);
+                      const summary = buildSummaryCardData(item, todayStr, unitsLookup);
 
                       return (
                         <div
@@ -1690,7 +1736,11 @@ export default function CalendarPage() {
                                 เบอร์โทรผู้พบในวันที่ทำเคส:
                               </div>
                               {summary.meetingContacts.length === 0 ? (
-                                <div className="text-slate-500">ไม่ระบุเบอร์โทร</div>
+                                <div className="text-slate-500">
+                                  {/ตรวจเอง/i.test(summary.lesseeLessorDisplay)
+                                    ? 'ตรวจเอง (ไม่มีลูกค้าหน้างาน)'
+                                    : 'ไม่ระบุเบอร์โทร'}
+                                </div>
                               ) : (
                                 <div className="space-y-1">
                                   {summary.meetingContacts.map((c, idx) => (
