@@ -13,8 +13,10 @@ const TIME_SLOTS = [
 ];
 
 const MEETING_PARTIES_OPTIONS = [
+  'ผู้เช่า',
   'ผู้เช่า+เจ้าของ',
   'ผู้เช่า+ตัวแทนเจ้าของ',
+  'ตรวจเอง (ไม่มีลูกค้า)',
   'ผู้เช่าคนเดียว',
   'ยังไม่แน่ใจ',
 ] as const;
@@ -359,6 +361,10 @@ export default function BookingPage() {
   const [floorNo, setFloorNo] = useState<string>('');
   const [caseType, setCaseType] = useState<string>(CASE_TYPES[0]);
   const [renewalNeedsField, setRenewalNeedsField] = useState<boolean>(false);
+  const [renewalSeparateFieldSchedule, setRenewalSeparateFieldSchedule] =
+    useState<boolean>(false);
+  const [fieldVisitDate, setFieldVisitDate] = useState<string>('');
+  const [fieldVisitSlot, setFieldVisitSlot] = useState<string>('09:00 - 10:30');
   const [terminationReason, setTerminationReason] = useState<string>(
     TERMINATION_REASONS[0]
   );
@@ -369,7 +375,7 @@ export default function BookingPage() {
   const [agFoMode, setAgFoMode] = useState<CoAgentMode>('none');
   const [agFoCustom, setAgFoCustom] = useState<string>('');
 
-  // วันนัดทำสัญญา (ใช้เป็นค่าเดียวทั้งตารางคิวและฝ่ายออกสัญญา เพื่อไม่ให้สับสนกับวันเริ่มสัญญา)
+  // วันนัดทำสัญญา
   const [date, setDate] = useState<string>('');
   const [selectedSlot, setSelectedSlot] = useState<string>('09:00 - 10:30');
   const [actualClientTime, setActualClientTime] = useState<string>('');
@@ -436,14 +442,46 @@ export default function BookingPage() {
   useEffect(() => {
     const today = getTodayIsoDate();
     setDate(today);
+    setFieldVisitDate(today);
     loadInitialData();
   }, []);
 
-  useEffect(() => {
-    if (date) {
-      fetchFieldAvailability(date);
+  const hasContractAdminStep = useMemo(() => isContractCaseType(caseType), [caseType]);
+  const isRenewalCase = caseType === 'ต่อสัญญาเช่ารายปี (ออกสัญญาต่ออายุ)';
+  const isMoveOutCase = caseType === 'ย้ายออก / ตรวจรับคืนห้อง';
+
+  const needsFieldOfficer = useMemo(() => {
+    if (!hasContractAdminStep) return true;
+    if (isRenewalCase) {
+      return renewalNeedsField || renewalSeparateFieldSchedule;
     }
-  }, [date]);
+    return true;
+  }, [
+    hasContractAdminStep,
+    isRenewalCase,
+    renewalNeedsField,
+    renewalSeparateFieldSchedule,
+  ]);
+
+  const effectiveFieldDate = useMemo(() => {
+    if (isRenewalCase && renewalSeparateFieldSchedule) {
+      return fieldVisitDate || date;
+    }
+    return date;
+  }, [isRenewalCase, renewalSeparateFieldSchedule, fieldVisitDate, date]);
+
+  const effectiveFieldSlot = useMemo(() => {
+    if (isRenewalCase && renewalSeparateFieldSchedule) {
+      return fieldVisitSlot;
+    }
+    return selectedSlot;
+  }, [isRenewalCase, renewalSeparateFieldSchedule, fieldVisitSlot, selectedSlot]);
+
+  useEffect(() => {
+    if (effectiveFieldDate) {
+      fetchFieldAvailability(effectiveFieldDate);
+    }
+  }, [effectiveFieldDate]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -486,16 +524,6 @@ export default function BookingPage() {
     if (floorNo.trim()) parts.push(`ชั้น ${floorNo.trim()}`);
     return parts.join(' ');
   }, [buildingNo, floorNo]);
-
-  const hasContractAdminStep = useMemo(() => isContractCaseType(caseType), [caseType]);
-  const isRenewalCase = caseType === 'ต่อสัญญาเช่ารายปี (ออกสัญญาต่ออายุ)';
-  const isMoveOutCase = caseType === 'ย้ายออก / ตรวจรับคืนห้อง';
-
-  const needsFieldOfficer = useMemo(() => {
-    if (!hasContractAdminStep) return true;
-    if (isRenewalCase) return renewalNeedsField;
-    return true;
-  }, [hasContractAdminStep, isRenewalCase, renewalNeedsField]);
 
   const durationInfo = useMemo(
     () => calculateContractDuration(contractStartDate, contractEndDate),
@@ -710,8 +738,12 @@ export default function BookingPage() {
     if (nextCaseType === 'ต่อสัญญาเช่ารายปี (ออกสัญญาต่ออายุ)') {
       setContractType('ต่อสัญญาเช่า');
       setRenewalNeedsField(false);
+      setRenewalSeparateFieldSchedule(false);
     } else if (nextCaseType === 'ทำสัญญาเช่าใหม่ (ออกสัญญา + นัดหน้างาน)') {
       setContractType('สัญญาเช่าใหม่ (1 ปี)');
+      setRenewalSeparateFieldSchedule(false);
+    } else {
+      setRenewalSeparateFieldSchedule(false);
     }
   }
 
@@ -719,8 +751,8 @@ export default function BookingPage() {
     const matched = availabilities.filter((item) => {
       const slot = (item.shift_period || item.time_slot || 'ทั้งวัน').trim();
       if (!slot || slot.includes('ทั้งวัน')) return true;
-      if (slot === selectedSlot || slot.includes(selectedSlot)) return true;
-      if (Array.isArray(item.time_slots) && item.time_slots.includes(selectedSlot)) {
+      if (slot === effectiveFieldSlot || slot.includes(effectiveFieldSlot)) return true;
+      if (Array.isArray(item.time_slots) && item.time_slots.includes(effectiveFieldSlot)) {
         return true;
       }
       return false;
@@ -733,7 +765,7 @@ export default function BookingPage() {
       seen.add(nameKey);
       return true;
     });
-  }, [availabilities, selectedSlot]);
+  }, [availabilities, effectiveFieldSlot]);
 
   const formattedThaiDate = useMemo(() => {
     if (!date) return '';
@@ -741,6 +773,13 @@ export default function BookingPage() {
     if (parts.length !== 3) return date;
     return `${parts[2]}/${parts[1]}/${parts[0]}`;
   }, [date]);
+
+  const formattedThaiFieldDate = useMemo(() => {
+    if (!effectiveFieldDate) return '';
+    const parts = effectiveFieldDate.split('-');
+    if (parts.length !== 3) return effectiveFieldDate;
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }, [effectiveFieldDate]);
 
   const resolvedAgPc = useMemo(() => {
     if (agPcMode === 'none') return 'ไม่มี';
@@ -827,6 +866,7 @@ export default function BookingPage() {
     if (!hasContractAdminStep) {
       if (formattedBuildingFloor) lines.push(`ตำแหน่งห้อง: ${formattedBuildingFloor}`);
       lines.push(`ประเภทงานภาคสนาม: ${caseType}`);
+      lines.push(`ภาคสนามพบ: ${meetingParties}`);
       if (isMoveOutCase && terminationReason) {
         lines.push(`เหตุผลย้ายออก/ไม่ต่อสัญญา: ${terminationReason}`);
       }
@@ -840,12 +880,22 @@ export default function BookingPage() {
     if (date) {
       lines.push(`วันที่นัดทำสัญญา: ${formatThaiDateFromIso(date)}`);
     }
-    lines.push(`วันทำสัญญาพบ: ${meetingParties}`);
+    lines.push(`วันนัดพบ: ${meetingParties}`);
     if (contractType.trim()) lines.push(`ประเภทสัญญา: ${contractType.trim()}`);
     if (isRenewalCase) {
-      lines.push(
-        `ภาคสนามหน้างาน: ${needsFieldOfficer ? 'นัดภาคสนามร่วมด้วย' : 'ไม่ลงภาคสนาม (ธุรการอย่างเดียว)'}`
-      );
+      if (renewalSeparateFieldSchedule) {
+        lines.push(
+          `โหมดต่อสัญญา: เซ็นออนไลน์ทั้งคู่ แต่แยกวันนัดภาคสนามเป็น ${formatThaiDateFromIso(
+            effectiveFieldDate
+          )} รอบ ${effectiveFieldSlot}`
+        );
+      } else {
+        lines.push(
+          `ภาคสนามหน้างาน: ${
+            needsFieldOfficer ? 'นัดภาคสนามร่วมด้วย' : 'ไม่ลงภาคสนาม (ธุรการอย่างเดียว)'
+          }`
+        );
+      }
     }
     lines.push(`เอกสารที่ออก: ${documentIssuer}`);
     if (formattedContractTerm) lines.push(`ระยะเวลาสัญญา: ${formattedContractTerm}`);
@@ -892,6 +942,9 @@ export default function BookingPage() {
     setFloorNo('');
     setCaseType(CASE_TYPES[0]);
     setRenewalNeedsField(false);
+    setRenewalSeparateFieldSchedule(false);
+    setFieldVisitDate(today);
+    setFieldVisitSlot('09:00 - 10:30');
     setContractType(CONTRACT_TYPES[0]);
     setTerminationReason(TERMINATION_REASONS[0]);
     setAgPcMode('none');
@@ -952,7 +1005,12 @@ export default function BookingPage() {
       return;
     }
 
-    if (needsFieldOfficer && !selectedSlot) {
+    if (isRenewalCase && renewalSeparateFieldSchedule && !fieldVisitDate) {
+      setErrorMsg('กรุณาระบุวันที่นัดภาคสนามที่แยกจากวันทำสัญญา');
+      return;
+    }
+
+    if (needsFieldOfficer && !effectiveFieldSlot) {
       setErrorMsg('กรุณาเลือกรอบเวลาภาคสนาม');
       return;
     }
@@ -969,7 +1027,7 @@ export default function BookingPage() {
 
     setSubmitting(true);
     try {
-      const resolvedSlotText = needsFieldOfficer ? selectedSlot : 'ไม่ลงคิวภาคสนาม';
+      const resolvedSlotText = needsFieldOfficer ? effectiveFieldSlot : 'ไม่ลงคิวภาคสนาม';
       const cleanExactTime = actualClientTime.trim();
       const timeStatusLabel =
         cleanExactTime && isClientTimeConfirmed
@@ -977,16 +1035,23 @@ export default function BookingPage() {
           : 'รอยืนยันเวลานัดจริง';
 
       const dbStartTime = extractStartTimeForDb(
-        selectedSlot,
+        effectiveFieldSlot,
         needsFieldOfficer,
         cleanExactTime
       );
 
       const locationTag = formattedBuildingFloor ? `${formattedBuildingFloor} | ` : '';
+      const separateFieldTag =
+        isRenewalCase && renewalSeparateFieldSchedule
+          ? ` | เซ็นออนไลน์ทั้งคู่ • นัดภาคสนามแยก: ${formatThaiDateFromIso(
+              effectiveFieldDate
+            )} (${effectiveFieldSlot})`
+          : '';
+
       const tagText = !hasContractAdminStep
-        ? `[${locationTag}AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | เฉพาะภาคสนาม (ไม่มีงานธุรการ) | ส่งงาน: เจ้าหน้าที่ BHub ภาคสนาม]`
+        ? `[${locationTag}AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เฉพาะภาคสนาม (ไม่มีงานธุรการ) | ส่งงาน: เจ้าหน้าที่ BHub ภาคสนาม]`
         : needsFieldOfficer
-        ? `[${locationTag}AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญา & เจ้าหน้าที่ BHub | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`
+        ? `[${locationTag}AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เอกสาร: ${documentIssuer}${separateFieldTag} | ส่งงาน: แอดมินฝ่ายออกสัญญา & เจ้าหน้าที่ BHub | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`
         : `[${locationTag}AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญาอย่างเดียว (ไม่ลงภาคสนาม) | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`;
 
       const timeTags = [
@@ -1014,7 +1079,7 @@ export default function BookingPage() {
         tenant_nationality: isForeignTenant ? 'ชาวต่างชาติ' : 'คนไทย',
         requires_tm30: hasContractAdminStep ? isForeignTenant : false,
         termination_reason: isMoveOutCase ? terminationReason : null,
-        date,
+        date: effectiveFieldDate,
         time: dbStartTime,
         time_slot: resolvedSlotText,
         agent_name: agentName.trim() || 'Agent',
@@ -1062,8 +1127,14 @@ export default function BookingPage() {
           `${resolvedProjectNameEn} ห้อง ${roomNo.trim()}${
             formattedBuildingFloor ? ` (${formattedBuildingFloor})` : ''
           }`,
-          isRenewalCase ? 'ต่อสัญญาเช่ารายปี' : 'ทำสัญญาเช่าใหม่',
-          needsFieldOfficer ? `รอบ ${selectedSlot}` : 'ไม่ลงภาคสนาม',
+          isRenewalCase
+            ? renewalSeparateFieldSchedule
+              ? `ต่อสัญญา (เซ็นออนไลน์ทั้งคู่ • นัดภาคสนามแยก ${formatThaiDateFromIso(
+                  effectiveFieldDate
+                )} รอบ ${effectiveFieldSlot})`
+              : 'ต่อสัญญาเช่ารายปี'
+            : 'ทำสัญญาเช่าใหม่',
+          needsFieldOfficer ? `รอบภาคสนาม ${effectiveFieldSlot}` : 'ไม่ลงภาคสนาม',
           cleanExactTime ? `นัดจริง ${cleanExactTime} น. (${timeStatusLabel})` : timeStatusLabel,
           `พบ: ${meetingParties}`,
           `AG: ${agentName.trim() || 'Agent'} (PC: ${resolvedAgPc} | FO: ${resolvedAgFo})`,
@@ -1101,10 +1172,12 @@ export default function BookingPage() {
           body: JSON.stringify({
             type: !hasContractAdminStep ? 'NEW_FIELD_ONLY_BOOKING' : 'NEW_BOOKING_DISPATCH',
             targets,
-            meeting_parties: hasContractAdminStep ? meetingParties : null,
+            meeting_parties: meetingParties,
             contract_admin_status: hasContractAdminStep ? 'รอแอดมินยืนยันรับงาน' : null,
             bhub_field_status: needsFieldOfficer ? 'รอรับงาน' : 'ไม่ลงภาคสนาม',
             contract_signing_appointment_date: hasContractAdminStep ? date : null,
+            separate_field_visit_date:
+              isRenewalCase && renewalSeparateFieldSchedule ? effectiveFieldDate : null,
             ...fullPayload,
           }),
         });
@@ -1328,34 +1401,103 @@ export default function BookingPage() {
                   🛠️ <strong>งานภาคสนามโดยตรง:</strong> ระบบตัดส่วนงานและคิวของฝ่ายออกสัญญา (ธุรการ) ออกเรียบร้อยแล้ว เพื่อส่งตรงเข้ากระดานภาคสนามค่ะ
                 </div>
               ) : isRenewalCase ? (
-                <div className="p-4 rounded-xl bg-amber-50/70 border border-[#E89D25] space-y-2.5">
+                <div className="p-4 rounded-xl bg-amber-50/70 border border-[#E89D25] space-y-3">
                   <div className="text-sm font-bold text-[#0B2545]">
-                    🔄 เคสต่อสัญญาเช่ารายปี — เลือกรูปแบบการนัดภาคสนาม:
+                    🔄 เคสต่อสัญญาเช่ารายปี — เลือกรูปแบบการดำเนินการและนัดภาคสนาม:
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <button
                       type="button"
-                      onClick={() => setRenewalNeedsField(false)}
+                      onClick={() => {
+                        setRenewalNeedsField(false);
+                        setRenewalSeparateFieldSchedule(false);
+                      }}
                       className={`p-3 rounded-xl border text-left text-sm font-bold transition cursor-pointer ${
-                        !renewalNeedsField
+                        !renewalNeedsField && !renewalSeparateFieldSchedule
                           ? 'bg-[#0B2545] text-white border-[#0B2545]'
                           : 'bg-white text-black border-slate-300 hover:bg-sky-50'
                       }`}
                     >
-                      📄 ฝ่ายออกสัญญาอย่างเดียว (ไม่ลงภาคสนาม)
+                      📄 ฝ่ายออกสัญญาอย่างเดียว
+                      <div className="text-[11px] font-normal mt-0.5 opacity-85">
+                        ไม่นัดภาคสนาม
+                      </div>
                     </button>
+
                     <button
                       type="button"
-                      onClick={() => setRenewalNeedsField(true)}
+                      onClick={() => {
+                        setRenewalNeedsField(true);
+                        setRenewalSeparateFieldSchedule(false);
+                      }}
                       className={`p-3 rounded-xl border text-left text-sm font-bold transition cursor-pointer ${
-                        renewalNeedsField
+                        renewalNeedsField && !renewalSeparateFieldSchedule
                           ? 'bg-[#2596BE] text-white border-[#2596BE]'
                           : 'bg-white text-black border-slate-300 hover:bg-sky-50'
                       }`}
                     >
-                      🤝 ฝ่ายออกสัญญา + นัดภาคสนามร่วมด้วย
+                      🤝 ออกสัญญา + นัดภาคสนามวันเดียวกัน
+                      <div className="text-[11px] font-normal mt-0.5 opacity-85">
+                        ใช้วันและรอบเดียวกัน
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenewalNeedsField(false);
+                        setRenewalSeparateFieldSchedule(true);
+                        setSigningMode('เซ็นออนไลน์ทั้งสองฝ่าย (สั่งปริ้นเฉพาะชุดของบริษัท)');
+                        if (!fieldVisitDate && date) {
+                          setFieldVisitDate(date);
+                        }
+                      }}
+                      className={`p-3 rounded-xl border text-left text-sm font-bold transition cursor-pointer ${
+                        renewalSeparateFieldSchedule
+                          ? 'bg-[#E89D25] text-black border-[#D48817]'
+                          : 'bg-white text-black border-slate-300 hover:bg-amber-50'
+                      }`}
+                    >
+                      🗓️ เซ็นออนไลน์ทั้งคู่ + นัดภาคสนามวัน/เวลาอื่น
+                      <div className="text-[11px] font-normal mt-0.5">
+                        แยกวันและรอบภาคสนามต่างหาก
+                      </div>
                     </button>
                   </div>
+
+                  {renewalSeparateFieldSchedule && (
+                    <div className="p-3.5 rounded-xl bg-white border border-[#E89D25] grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-black mb-1">
+                          วันที่นัดภาคสนาม (แยกจากวันนัดทำสัญญา) <span className="text-rose-600">*</span>
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={fieldVisitDate}
+                          onChange={(e) => setFieldVisitDate(e.target.value)}
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-black mb-1">
+                          รอบเวลาภาคสนามที่นัดแยก <span className="text-rose-600">*</span>
+                        </label>
+                        <select
+                          value={fieldVisitSlot}
+                          onChange={(e) => setFieldVisitSlot(e.target.value)}
+                          className={SELECT_CLASS}
+                        >
+                          {TIME_SLOTS.map((slot) => (
+                            <option key={slot.id} value={slot.time} className="text-black bg-white">
+                              {slot.label} ({slot.time})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-300 text-sm text-emerald-950 font-semibold">
@@ -1543,11 +1685,11 @@ export default function BookingPage() {
                   </span>
                 </div>
 
-                {/* วันนัดทำสัญญา (ซิงก์ตรงกับวันที่นัดคิวในหมวด 3 เสมอ) */}
+                {/* วันนัดทำสัญญา */}
                 <div className="p-4 rounded-xl bg-amber-50/60 border border-[#E89D25] space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-sm font-bold text-[#0B2545]">
-                      🗓️ วันนัดทำสัญญา (ใช้เป็นวันที่นัดคิวงานหลักของทุกฝ่าย)
+                      🗓️ วันนัดทำสัญญา (ใช้เป็นวันที่นัดออกสัญญาของฝ่ายธุรการ)
                     </label>
                     <span className="text-xs font-bold px-3 py-1 rounded-full bg-white text-[#0B2545] border border-[#E89D25]">
                       {date ? `วันนัดทำสัญญา: ${formatThaiDateFromIso(date)}` : 'ยังไม่ได้ระบุวัน'}
@@ -1563,7 +1705,7 @@ export default function BookingPage() {
                       className={INPUT_CLASS}
                     />
                     <p className="text-xs text-slate-700 leading-relaxed">
-                      <strong>หมายเหตุ:</strong> ช่องนี้คือ <strong>วันนัดทำสัญญา</strong> (ไม่ใช่ วันเริ่มสัญญา) ซึ่งจะซิงก์กับตารางคิวงานและปฏิทินโดยอัตโนมัติ
+                      <strong>หมายเหตุ:</strong> ช่องนี้คือ <strong>วันนัดทำสัญญา</strong> (ไม่ใช่ วันเริ่มสัญญา) หากต่อสัญญาเซ็นออนไลน์ทั้งคู่และนัดภาคสนามแยกวัน สามารถระบุวันที่ภาคสนามด้านบนหรือด้านล่างได้ค่ะ
                     </p>
                   </div>
                 </div>
@@ -2346,12 +2488,16 @@ export default function BookingPage() {
                     {!hasContractAdminStep
                       ? '2. นัดวันและลงคิวเวลาภาคสนาม (B-HUB Slot)'
                       : needsFieldOfficer
-                      ? '3. วันนัดทำสัญญาและลงคิวเวลา (B-HUB Slot)'
+                      ? renewalSeparateFieldSchedule
+                        ? '3. คิวเวลาภาคสนามที่นัดแยก & ยืนยันลงคิว'
+                        : '3. วันนัดทำสัญญาและลงคิวเวลา (B-HUB Slot)'
                       : '3. วันนัดทำสัญญาต่ออายุ & ยืนยันลงคิว'}
                   </h2>
                   <p className="text-sm text-slate-700 mt-0.5">
                     {!hasContractAdminStep
                       ? 'ส่งคิวเข้ากระดานให้เจ้าหน้าที่ BHub ภาคสนามกดรับงานโดยตรง (ไม่ผ่านฝ่ายออกสัญญา)'
+                      : renewalSeparateFieldSchedule
+                      ? 'ออกสัญญาออนไลน์ตามวันนัดทำสัญญา และส่งคิวภาคสนามลงหน้างานตามวัน/รอบเวลาที่นัดแยก'
                       : needsFieldOfficer
                       ? 'ส่งงานให้แอดมิน (ฝ่ายออกสัญญา) ยืนยันรับงาน และส่งเข้ากระดานให้เจ้าหน้าที่ BHub กดยืนยันรับงาน'
                       : 'ส่งงานให้แอดมิน (ฝ่ายออกสัญญา) ออกสัญญาต่ออายุโดยตรง (ไม่ลงคิวภาคสนาม)'}
@@ -2369,14 +2515,22 @@ export default function BookingPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-bold text-black mb-1.5">
-                    {hasContractAdminStep ? 'วันนัดทำสัญญา (ซิงก์กับหมวด 2)' : 'วันที่นัดหมาย'}{' '}
+                    {renewalSeparateFieldSchedule
+                      ? 'วันที่นัดภาคสนาม (แยกจากวันทำสัญญา)'
+                      : hasContractAdminStep
+                      ? 'วันนัดทำสัญญา'
+                      : 'วันที่นัดหมาย'}{' '}
                     <span className="text-rose-600">*</span>
                   </label>
                   <input
                     type="date"
                     required
-                    value={date}
-                    onChange={(e) => setDate(e.target.value)}
+                    value={renewalSeparateFieldSchedule ? fieldVisitDate : date}
+                    onChange={(e) =>
+                      renewalSeparateFieldSchedule
+                        ? setFieldVisitDate(e.target.value)
+                        : setDate(e.target.value)
+                    }
                     className={INPUT_CLASS}
                   />
                 </div>
@@ -2395,37 +2549,35 @@ export default function BookingPage() {
                 </div>
               </div>
 
-              {hasContractAdminStep && (
-                <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-sm font-bold text-[#0B2545]">
-                      🤝 วันทำสัญญาพบใครบ้าง
-                    </label>
-                    <span className="text-xs font-bold text-[#0B2545]">
-                      {meetingParties}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    {MEETING_PARTIES_OPTIONS.map((party) => {
-                      const active = meetingParties === party;
-                      return (
-                        <button
-                          key={party}
-                          type="button"
-                          onClick={() => setMeetingParties(party)}
-                          className={`py-2.5 px-3 rounded-xl text-sm font-bold border transition cursor-pointer ${
-                            active
-                              ? 'bg-[#0B2545] text-white border-[#0B2545] shadow-xs'
-                              : 'bg-white text-black border-slate-300 hover:bg-sky-50'
-                          }`}
-                        >
-                          {party}
-                        </button>
-                      );
-                    })}
-                  </div>
+              <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-bold text-[#0B2545]">
+                    🤝 วันนัดหน้างานพบใครบ้าง
+                  </label>
+                  <span className="text-xs font-bold text-[#0B2545]">
+                    {meetingParties}
+                  </span>
                 </div>
-              )}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {MEETING_PARTIES_OPTIONS.map((party) => {
+                    const active = meetingParties === party;
+                    return (
+                      <button
+                        key={party}
+                        type="button"
+                        onClick={() => setMeetingParties(party)}
+                        className={`py-2.5 px-3 rounded-xl text-sm font-bold border transition cursor-pointer ${
+                          active
+                            ? 'bg-[#0B2545] text-white border-[#0B2545] shadow-xs'
+                            : 'bg-white text-black border-slate-300 hover:bg-sky-50'
+                        }`}
+                      >
+                        {party}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               {needsFieldOfficer && (
                 <>
@@ -2435,12 +2587,16 @@ export default function BookingPage() {
                     </label>
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                       {TIME_SLOTS.map((slot) => {
-                        const isSelected = selectedSlot === slot.time;
+                        const isSelected = effectiveFieldSlot === slot.time;
                         return (
                           <button
                             key={slot.id}
                             type="button"
-                            onClick={() => setSelectedSlot(slot.time)}
+                            onClick={() =>
+                              renewalSeparateFieldSchedule
+                                ? setFieldVisitSlot(slot.time)
+                                : setSelectedSlot(slot.time)
+                            }
                             className={`p-3 rounded-xl border text-left transition cursor-pointer ${
                               isSelected
                                 ? 'bg-[#0B2545] border-[#0B2545] text-white shadow-sm'
@@ -2541,7 +2697,7 @@ export default function BookingPage() {
 
                   <div className="p-4 rounded-xl bg-[#F8FAFD] border border-[#0B2545]/15 space-y-2.5">
                     <div className="text-sm font-bold text-[#0B2545]">
-                      รายชื่อเจ้าหน้าที่ BHub ที่ว่าง ({formattedThaiDate || '-'} • รอบ {selectedSlot}):
+                      รายชื่อเจ้าหน้าที่ BHub ที่ว่าง ({formattedThaiFieldDate || '-'} • รอบ {effectiveFieldSlot}):
                     </div>
 
                     {matchingAvailabilities.length === 0 ? (
@@ -2595,6 +2751,8 @@ export default function BookingPage() {
                   ? 'กำลังบันทึกและส่งคิวงาน...'
                   : !hasContractAdminStep
                   ? 'ยืนยันลงคิวภาคสนาม (ส่งงานให้เจ้าหน้าที่ BHub โดยตรง)'
+                  : renewalSeparateFieldSchedule
+                  ? 'ยืนยันลงคิว (ออกสัญญาออนไลน์ & นัดภาคสนามวัน/เวลาแยก)'
                   : needsFieldOfficer
                   ? 'ยืนยันลงคิว (ส่งงานให้ฝ่ายออกสัญญา & เจ้าหน้าที่ BHub)'
                   : 'ยืนยันลงคิวต่อสัญญา (ส่งงานให้ฝ่ายออกสัญญาอย่างเดียว)'}
@@ -2619,17 +2777,25 @@ export default function BookingPage() {
               {formattedBuildingFloor ? ` (${formattedBuildingFloor})` : ''}
               <br />
               วันนัดทำสัญญา {formattedThaiDate}
-              {needsFieldOfficer ? ` รอบ ${selectedSlot}` : ''}
+              {renewalSeparateFieldSchedule
+                ? ` • นัดภาคสนามแยก ${formattedThaiFieldDate} รอบ ${effectiveFieldSlot}`
+                : needsFieldOfficer
+                ? ` รอบ ${effectiveFieldSlot}`
+                : ''}
               {actualClientTime.trim()
                 ? ` • นัดจริง ${actualClientTime.trim()} น. (${
                     isClientTimeConfirmed ? 'ยืนยันแล้ว' : 'รอยืนยัน'
                   })`
                 : ''}
-              {hasContractAdminStep ? ` • พบ: ${meetingParties}` : ''}
+              {` • พบ: ${meetingParties}`}
               <br />
               {!hasContractAdminStep ? (
                 <>
                   ส่งคิวให้ <strong className="text-[#2596BE]">เจ้าหน้าที่ BHub ภาคสนาม</strong> โดยตรงแล้วค่ะ (ไม่ผ่านฝ่ายออกสัญญา)
+                </>
+              ) : renewalSeparateFieldSchedule ? (
+                <>
+                  ส่งงานให้ <strong className="text-[#0B2545]">ฝ่ายออกสัญญา (เซ็นออนไลน์ทั้งคู่)</strong> และนัดคิว <strong className="text-[#2596BE]">เจ้าหน้าที่ BHub ภาคสนาม</strong> ตามวัน/เวลาที่แยกไว้แล้วค่ะ
                 </>
               ) : needsFieldOfficer ? (
                 <>
