@@ -77,6 +77,15 @@ interface SlotAvailabilityResult {
   distanceKm: number | null;
 }
 
+interface FieldCardMeta {
+  locationBadge: string;
+  meetingParties: string;
+  isSeparateFieldRenewal: boolean;
+  separateFieldText: string;
+  exactTime: string;
+  isTimeConfirmed: boolean;
+}
+
 const ADMIN_DASHBOARD_ROLES = new Set([
   'superadmin',
   'admin',
@@ -474,6 +483,95 @@ function extractPostalNoteFromNotes(rawNotes?: string | null): string {
   if (!rawNotes) return '';
   const match = rawNotes.match(/หมายเหตุไปรษณีย์:\s*([^\]|\n]+)/);
   return match ? match[1].trim() : '';
+}
+
+function parseFieldCardMeta(item: Appointment): FieldCardMeta {
+  const rawNotes = String(item.notes || '');
+
+  const building = rawNotes.match(/ตึก\s*([^\s|\]]+)/)?.[1] || '';
+  const floor = rawNotes.match(/ชั้น\s*([^\s|\]]+)/)?.[1] || '';
+  const locationBadge = [
+    building ? `ตึก ${building}` : '',
+    floor ? `ชั้น ${floor}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const meetingMatch = rawNotes.match(
+    /(?:พบ|ภาคสนามพบ|วันนัดพบ):\s*([^|\]]+)/
+  );
+  const meetingParties = meetingMatch ? meetingMatch[1].trim() : '';
+
+  const separateFieldMatch = rawNotes.match(
+    /นัดภาคสนามแยก:\s*([0-9/]+)\s*\(([^)]+)\)/
+  );
+  const isSeparateFieldRenewal = Boolean(separateFieldMatch);
+  const separateFieldText = separateFieldMatch
+    ? `เซ็นออนไลน์ทั้งคู่ • นัดภาคสนามแยก: ${separateFieldMatch[1]} (${separateFieldMatch[2]})`
+    : '';
+
+  const exactTime = extractExactTimeFromNotesOrItem(item);
+  const isTimeConfirmed = /\[สถานะเวลา:\s*ยืนยันเวลานัดแล้ว\]/.test(rawNotes);
+
+  return {
+    locationBadge,
+    meetingParties,
+    isSeparateFieldRenewal,
+    separateFieldText,
+    exactTime,
+    isTimeConfirmed,
+  };
+}
+
+function FieldCardDispatchTags({ item }: { item: Appointment }) {
+  const meta = parseFieldCardMeta(item);
+  const hasAnyBadge =
+    Boolean(meta.locationBadge) ||
+    Boolean(meta.meetingParties) ||
+    meta.isSeparateFieldRenewal ||
+    Boolean(meta.exactTime);
+
+  if (!hasAnyBadge) return null;
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+      {meta.locationBadge && (
+        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-800 border border-slate-300">
+          🏢 {meta.locationBadge}
+        </span>
+      )}
+
+      {meta.meetingParties && (
+        <span
+          className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+            meta.meetingParties.includes('ตรวจเอง')
+              ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+              : 'bg-sky-50 text-[#0B2545] border-[#2596BE]/40'
+          }`}
+        >
+          🤝 พบ: {meta.meetingParties}
+        </span>
+      )}
+
+      {meta.isSeparateFieldRenewal && (
+        <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-amber-100 text-amber-950 border border-[#E89D25]">
+          🗓️ {meta.separateFieldText}
+        </span>
+      )}
+
+      {meta.exactTime && (
+        <span
+          className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+            meta.isTimeConfirmed
+              ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+              : 'bg-amber-50 text-amber-900 border-amber-300'
+          }`}
+        >
+          🕒 นัดจริง {meta.exactTime} น. ({meta.isTimeConfirmed ? 'ยืนยันแล้ว' : 'รอยืนยัน'})
+        </span>
+      )}
+    </div>
+  );
 }
 
 export default function FieldOfficerDashboardPage() {
@@ -1371,7 +1469,7 @@ export default function FieldOfficerDashboardPage() {
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-[#0B2545]">
-                1. ปฏิทินลงวันว่างเจ้าหน้าที่ BHub (เลือก Slot เวลา &amp; โซน แล้วคลิกวันที่)
+1. ปฏิทินลงวันว่างเจ้าหน้าที่ BHub (เลือก Slot เวลา &amp; โซน แล้วคลิกวันที่)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 ข้อมูลวันว่างและช่วงเวลาจะไปแสดงให้ AG เห็นตอนลงคิวทำสัญญาในหน้า /booking
@@ -1550,7 +1648,7 @@ export default function FieldOfficerDashboardPage() {
 
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
           <h2 className="text-base font-bold text-[#0B2545]">
-            2. งานที่ฉันรับผิดชอบอยู่ ({myJobs.length})
+2. งานที่ฉันรับผิดชอบอยู่ ({myJobs.length})
           </h2>
 
           {myJobs.length === 0 ? (
@@ -1607,6 +1705,9 @@ export default function FieldOfficerDashboardPage() {
                             </span>
                           )}
                         </div>
+
+                        <FieldCardDispatchTags item={job} />
+
                         <div className="text-xs text-slate-600">
                           📅 {formatDisplayDate(job.date)} • ⏰ รอบ{' '}
                           {job.time_slot || job.time || '-'} • ผู้ลงคิว:{' '}
@@ -1779,7 +1880,7 @@ export default function FieldOfficerDashboardPage() {
                           <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                             <div>
                               <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                                1. สัญญาฉบับจริงอยู่ที่ไหน
+1. สัญญาฉบับจริงอยู่ที่ไหน
                               </label>
                               <select
                                 value={
@@ -1804,7 +1905,7 @@ export default function FieldOfficerDashboardPage() {
 
                             <div>
                               <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                                2. การส่งไปรษณีย์ให้เจ้าของ
+2. การส่งไปรษณีย์ให้เจ้าของ
                               </label>
                               <div className="flex items-center gap-2 pt-1">
                                 <button
@@ -2059,7 +2160,7 @@ export default function FieldOfficerDashboardPage() {
 
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
           <h2 className="text-base font-bold text-[#0B2545]">
-            3. คิวที่เปิดให้กดรับงาน ({openJobs.length})
+3. คิวที่เปิดให้กดรับงาน ({openJobs.length})
           </h2>
 
           {openJobs.length === 0 ? (
@@ -2092,6 +2193,9 @@ export default function FieldOfficerDashboardPage() {
                         </span>
                       )}
                     </div>
+
+                    <FieldCardDispatchTags item={job} />
+
                     <div className="text-xs text-slate-600">
                       📅 {formatDisplayDate(job.date)} • ⏰{' '}
                       {job.time_slot || job.time || '-'} • ผู้ลงคิว:{' '}
