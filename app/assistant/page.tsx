@@ -1948,6 +1948,7 @@ export default function BHubAssistantPage() {
       latestLeaseEnd
         ? `วันสิ้นสุดสัญญา: ${latestLeaseEnd}${daysLeft !== null ? ` (เหลืออีก ${daysLeft} วัน)` : ''}`
         : '',
+      tm30Ref.trim() ? `ข้อมูล TM30 / รหัสผ่าน: ${tm30Ref.trim()}` : '',
       activeUnit.last_contact_note
         ? `ติดต่อล่าสุด (${formatThaiDateTime(activeUnit.last_contact_at)} โดย ${
             activeUnit.last_contact_by || '-'
@@ -1976,6 +1977,7 @@ export default function BHubAssistantPage() {
     pcStatus,
     centerAssignee,
     latestLeaseEnd,
+    tm30Ref,
   ]);
 
   function handleCopySummary() {
@@ -1994,6 +1996,9 @@ export default function BHubAssistantPage() {
     employeeFilter !== 'ALL' ||
     groupFilter !== 'ALL' ||
     Boolean(monthFilter);
+
+  const isTm30Requested =
+    /\[TM30:\s*ต้องทำ\]|Email เจ้าของ:|Email ผู้เช่า:|Password ผู้เช่า:/i.test(tm30Ref);
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-800 antialiased">
@@ -3195,16 +3200,130 @@ export default function BHubAssistantPage() {
                       </div>
                     </div>
 
-                    <div>
-                      <label className="block font-semibold text-slate-600 mb-1.5">
-                        บันทึก TM30 / จุดอ้างอิงรหัสผ่าน
-                      </label>
-                      <input
-                        type="text"
-                        value={tm30Ref}
-                        onChange={(e) => setTm30Ref(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-800 focus:bg-white focus:outline-none focus:border-[#2596BE]"
-                      />
+                    {/* กล่องบันทึก TM30 (แอดมินเพิ่ม Email เจ้าของ / Email ผู้เช่า / Password ผู้เช่า ทีหลังได้) */}
+                    <div className="p-4 rounded-xl bg-sky-50/50 border border-sky-200 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="flex items-center gap-2 font-bold text-[#0B2545] cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={isTm30Requested}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                if (!/\[TM30:\s*ต้องทำ\]/i.test(tm30Ref)) {
+                                  setTm30Ref((prev) =>
+                                    `[TM30: ต้องทำ] ${prev}`.trim()
+                                  );
+                                }
+                              } else {
+                                setTm30Ref((prev) =>
+                                  prev
+                                    .replace(/\[TM30:\s*ต้องทำ\]/gi, '')
+                                    .replace(/Email เจ้าของ:\s*[^|\n]+\|?/gi, '')
+                                    .replace(/Email ผู้เช่า:\s*[^|\n]+\|?/gi, '')
+                                    .replace(/Password ผู้เช่า:\s*[^|\n]+\|?/gi, '')
+                                    .trim()
+                                );
+                              }
+                            }}
+                            className="w-4 h-4 accent-[#0B2545] rounded cursor-pointer"
+                          />
+                          <span>
+                            🌏 ขอทำ TM30 (ผู้เช่าชาวต่างชาติ — บันทึก Email เจ้าของ / ผู้เช่า / Password)
+                          </span>
+                        </label>
+                      </div>
+
+                      {isTm30Requested && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                          <div>
+                            <label className="block font-semibold text-slate-700 mb-1">
+                              Email เจ้าของ
+                            </label>
+                            <input
+                              type="email"
+                              value={
+                                tm30Ref.match(/Email เจ้าของ:\s*([^|\n]+)/i)?.[1]?.trim() || ''
+                              }
+                              onChange={(e) => {
+                                const val = e.target.value.trim();
+                                setTm30Ref((prev) => {
+                                  const cleaned = prev
+                                    .replace(/\|?\s*Email เจ้าของ:\s*[^|\n]+/gi, '')
+                                    .trim();
+                                  return val
+                                    ? `${cleaned} | Email เจ้าของ: ${val}`.replace(/^\|\s*/, '')
+                                    : cleaned;
+                                });
+                              }}
+                              placeholder="owner@email.com"
+                              className="w-full px-3.5 py-2 rounded-xl border border-sky-300 bg-white text-slate-900 font-semibold"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block font-semibold text-slate-700 mb-1">
+                              Email ผู้เช่า
+                            </label>
+                            <input
+                              type="email"
+                              value={
+                                tm30Ref.match(/Email ผู้เช่า:\s*([^|\n]+)/i)?.[1]?.trim() || ''
+                              }
+                              onChange={(e) => {
+                                const val = e.target.value.trim();
+                                setTm30Ref((prev) => {
+                                  const cleaned = prev
+                                    .replace(/\|?\s*Email ผู้เช่า:\s*[^|\n]+/gi, '')
+                                    .trim();
+                                  return val
+                                    ? `${cleaned} | Email ผู้เช่า: ${val}`.replace(/^\|\s*/, '')
+                                    : cleaned;
+                                });
+                              }}
+                              placeholder="tenant@email.com"
+                              className="w-full px-3.5 py-2 rounded-xl border border-sky-300 bg-white text-slate-900 font-semibold"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block font-semibold text-slate-700 mb-1">
+                              Password ผู้เช่า
+                            </label>
+                            <input
+                              type="text"
+                              value={
+                                tm30Ref.match(/Password ผู้เช่า:\s*([^|\n]+)/i)?.[1]?.trim() || ''
+                              }
+                              onChange={(e) => {
+                                const val = e.target.value.trim();
+                                setTm30Ref((prev) => {
+                                  const cleaned = prev
+                                    .replace(/\|?\s*Password ผู้เช่า:\s*[^|\n]+/gi, '')
+                                    .trim();
+                                  return val
+                                    ? `${cleaned} | Password ผู้เช่า: ${val}`.replace(/^\|\s*/, '')
+                                    : cleaned;
+                                });
+                              }}
+                              placeholder="รหัสผ่าน / Password ผู้เช่า"
+                              className="w-full px-3.5 py-2 rounded-xl border border-sky-300 bg-white text-slate-900 font-semibold"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1">
+                          บันทึก TM30 / จุดอ้างอิงรหัสผ่าน
+                        </label>
+                        <input
+                          type="text"
+                          value={tm30Ref}
+                          onChange={(e) => setTm30Ref(e.target.value)}
+                          placeholder="เช่น ยื่น TM30 เรียบร้อยแล้ว / อ้างอิงรหัสผ่าน..."
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:border-[#2596BE]"
+                        />
+                      </div>
                     </div>
 
                     <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-300 space-y-2">
