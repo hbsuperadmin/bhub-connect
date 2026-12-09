@@ -388,6 +388,15 @@ export default function QueuePage() {
   const [newNotes, setNewNotes] = useState<string>('');
   const [creatingTask, setCreatingTask] = useState<boolean>(false);
 
+  const [rescheduleModalTask, setRescheduleModalTask] = useState<Task | null>(null);
+  const [rescheduleDateInput, setRescheduleDateInput] = useState<string>('');
+  const [rescheduleSlotInput, setRescheduleSlotInput] = useState<string>('');
+  const [rescheduleActualTimeInput, setRescheduleActualTimeInput] = useState<string>('');
+  const [rescheduleTimeConfirmedInput, setRescheduleTimeConfirmedInput] =
+    useState<boolean>(true);
+  const [rescheduleReasonInput, setRescheduleReasonInput] = useState<string>('');
+  const [savingReschedule, setSavingReschedule] = useState<boolean>(false);
+
   const [docModalTask, setDocModalTask] = useState<Task | null>(null);
   const [docHolderInput, setDocHolderInput] = useState<string>(DOC_HOLDER_OPTIONS[0]);
   const [contractNoInput, setContractNoInput] = useState<string>('');
@@ -754,6 +763,128 @@ export default function QueuePage() {
       setBusyId(null);
     }
   };
+
+  function openRescheduleModal(task: Task) {
+    const info = parseStructuredDetails(task);
+    setRescheduleModalTask(task);
+    setRescheduleDateInput(info.signingDateIso || '');
+    setRescheduleSlotInput(task.appt_time_slot || '11:00 - 12:30');
+    setRescheduleActualTimeInput(info.exactTimeFromTag || '');
+    setRescheduleTimeConfirmedInput(true);
+    setRescheduleReasonInput('');
+  }
+
+  async function handleSaveRescheduleConfirmedTime(e: React.FormEvent) {
+    e.preventDefault();
+    if (!rescheduleModalTask || !rescheduleDateInput) return;
+
+    setSavingReschedule(true);
+    try {
+      const cleanActualTime = rescheduleActualTimeInput.trim();
+      const timeStatusLabel =
+        cleanActualTime && rescheduleTimeConfirmedInput
+          ? 'ยืนยันเวลานัดแล้ว'
+          : 'รอยืนยันเวลานัดจริง';
+      const cleanReason = rescheduleReasonInput.trim();
+
+      const stampParts = [
+        rescheduleDateInput
+          ? `วันที่นัดทำสัญญา: ${formatDisplayDate(rescheduleDateInput)}`
+          : '',
+        rescheduleSlotInput.trim() ? `รอบเวลา: ${rescheduleSlotInput.trim()}` : '',
+        cleanActualTime ? `เวลานัดจริง: ${cleanActualTime}` : '',
+        `สถานะเวลา: ${timeStatusLabel}`,
+        cleanReason ? `เหตุผลเลื่อนนัด: ${cleanReason}` : '',
+        `อัปเดตโดย: ${userName}`,
+      ].filter(Boolean);
+
+      const rescheduleLogTag = `[แอดมินเลื่อนนัด: ${stampParts.join(' | ')}]`;
+
+      const cleanedTaskNotes = String(rescheduleModalTask.notes || '')
+        .replace(/\n?\[เวลานัดจริง:\s*[^\]]*\]/gi, '')
+        .replace(/\n?\[สถานะเวลา:\s*[^\]]*\]/gi, '')
+        .trim();
+
+      const nextTaskNotes = [
+        cleanedTaskNotes,
+        cleanActualTime ? `[เวลานัดจริง: ${cleanActualTime}]` : '',
+        `[สถานะเวลา: ${timeStatusLabel}]`,
+        rescheduleLogTag,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const { error: taskErr } = await supabase
+        .from('task_queue')
+        .update({
+          due_date: rescheduleDateInput,
+          notes: nextTaskNotes,
+        })
+        .eq('id', rescheduleModalTask.id);
+
+      if (taskErr) throw taskErr;
+
+      if (rescheduleModalTask.appointment_id) {
+        const { data: appt } = await supabase
+          .from('appointments')
+          .select('notes')
+          .eq('id', rescheduleModalTask.appointment_id)
+          .maybeSingle();
+
+        const cleanedApptNotes = String(appt?.notes || '')
+          .replace(/\n?\[เวลานัดจริง:\s*[^\]]*\]/gi, '')
+          .replace(/\n?\[สถานะเวลา:\s*[^\]]*\]/gi, '')
+          .trim();
+
+        const nextApptNotes = [
+          cleanedApptNotes,
+          cleanActualTime ? `[เวลานัดจริง: ${cleanActualTime}]` : '',
+          `[สถานะเวลา: ${timeStatusLabel}]`,
+          rescheduleLogTag,
+        ]
+          .filter(Boolean)
+          .join('\n');
+
+        const apptUpdate: Record<string, any> = {
+          date: rescheduleDateInput,
+          time_slot: rescheduleSlotInput.trim() || rescheduleModalTask.appt_time_slot || null,
+          actual_time: cleanActualTime || null,
+          time_confirmed: Boolean(cleanActualTime && rescheduleTimeConfirmedInput),
+          notes: nextApptNotes,
+        };
+
+        const { error: apptErr } = await supabase
+          .from('appointments')
+          .update(apptUpdate)
+          .eq('id', rescheduleModalTask.appointment_id);
+
+        if (apptErr) {
+          await supabase
+            .from('appointments')
+            .update({
+              date: rescheduleDateInput,
+              time_slot:
+                rescheduleSlotInput.trim() || rescheduleModalTask.appt_time_slot || null,
+              notes: nextApptNotes,
+            })
+            .eq('id', rescheduleModalTask.appointment_id);
+        }
+      }
+
+      showToast(
+        'success',
+        cleanActualTime
+          ? `บันทึกเลื่อนนัดและเวลานัดจริง ${cleanActualTime} น. (${timeStatusLabel}) เรียบร้อยแล้ว`
+          : 'บันทึกการเลื่อนนัดเรียบร้อยแล้ว'
+      );
+      setRescheduleModalTask(null);
+      await fetchAllTasks();
+    } catch (err: any) {
+      showToast('error', err?.message || 'บันทึกการเลื่อนนัดไม่สำเร็จ');
+    } finally {
+      setSavingReschedule(false);
+    }
+  }
 
   function openDocModal(task: Task) {
     const info = parseStructuredDetails(task);
@@ -1457,6 +1588,15 @@ export default function QueuePage() {
                       <button
                         type="button"
                         disabled={isBusy}
+                        onClick={() => openRescheduleModal(task)}
+                        className="px-3.5 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer"
+                      >
+                        🕒 เลื่อนนัด / ยืนยันเวลาจริง
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
                         onClick={() => openIssueModal(task)}
                         className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer"
                       >
@@ -1497,7 +1637,7 @@ export default function QueuePage() {
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleUpdateStatus(task, 'cancelled')}
-                            className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs sm:text-sm font-bold transition disabled:opacity-50 cursor-pointer"
+                            className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer"
                           >
                             ยกเลิก
                           </button>
@@ -1616,6 +1756,136 @@ export default function QueuePage() {
           )}
         </div>
       </div>
+
+      {rescheduleModalTask && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveRescheduleConfirmedTime}
+            className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl border border-slate-200"
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-lg font-extrabold text-[#0B2545]">
+                  🕒 แก้ไข / เลื่อนวันนัดทำสัญญา &amp; ยืนยันเวลานัดจริง
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                  {parseStructuredDetails(rescheduleModalTask).headerLine || 'คิวออกสัญญา'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRescheduleModalTask(null)}
+                className="text-slate-400 hover:text-slate-700 text-base font-bold px-2 py-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              <div>
+                <label className="block font-bold text-slate-800 mb-1">
+                  วันนัดทำสัญญา <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={rescheduleDateInput}
+                  onChange={(e) => setRescheduleDateInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-950 font-semibold focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-800 mb-1">
+                  ช่วงเวลา / กรอบรอบ
+                </label>
+                <input
+                  type="text"
+                  value={rescheduleSlotInput}
+                  onChange={(e) => setRescheduleSlotInput(e.target.value)}
+                  placeholder="เช่น 11:00 - 12:30"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-950 font-semibold focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                />
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-300 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs sm:text-sm font-extrabold text-slate-900">
+                  🕒 เวลานัดจริงที่ยืนยันแล้ว (กรณีแอดมิน / Super Admin เลื่อนนัดให้)
+                </label>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                    rescheduleActualTimeInput.trim() && rescheduleTimeConfirmedInput
+                      ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                      : 'bg-amber-100 text-amber-900 border-amber-300'
+                  }`}
+                >
+                  {rescheduleActualTimeInput.trim() && rescheduleTimeConfirmedInput
+                    ? `✓ ยืนยันนัดจริง ${rescheduleActualTimeInput.trim()} น.`
+                    : '⏳ รอยืนยันเวลานัดจริง'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    เวลานัดจริง (เช่น 14:30)
+                  </label>
+                  <input
+                    type="time"
+                    value={rescheduleActualTimeInput}
+                    onChange={(e) => setRescheduleActualTimeInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                  />
+                </div>
+
+                <div className="pt-4 sm:pt-5">
+                  <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-900 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={rescheduleTimeConfirmedInput}
+                      onChange={(e) => setRescheduleTimeConfirmedInput(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                    />
+                    <span>ยืนยันการนัดเวลานี้จริงแล้ว</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-bold text-slate-800 mb-1">
+                เหตุผลการเลื่อนวันนัดทำสัญญา / หมายเหตุเพิ่มเติม
+              </label>
+              <input
+                type="text"
+                value={rescheduleReasonInput}
+                onChange={(e) => setRescheduleReasonInput(e.target.value)}
+                placeholder="เช่น ลูกค้าขอเลื่อนเวลาและยืนยันเวลานัดจริงเรียบร้อยแล้ว..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-950 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+              />
+            </div>
+
+            <div className="pt-2 flex flex-col sm:flex-row gap-2">
+              <button
+                type="submit"
+                disabled={savingReschedule}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white border-b-2 border-[#E89D25] text-sm font-bold transition disabled:opacity-50 cursor-pointer"
+              >
+                {savingReschedule ? 'กำลังบันทึก...' : '✓ บันทึกการเลื่อนนัดและเวลานัดจริง'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setRescheduleModalTask(null)}
+                className="py-2.5 px-4 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-semibold transition cursor-pointer"
+              >
+                ปิดหน้าต่าง
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {inspectTask && inspectedInfo && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs overflow-y-auto p-3 sm:p-6">
@@ -1829,6 +2099,13 @@ export default function QueuePage() {
               </div>
 
               <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => openRescheduleModal(inspectTask)}
+                  className="px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 rounded-xl text-sm font-bold cursor-pointer"
+                >
+                  🕒 เลื่อนนัด / ยืนยันเวลาจริง
+                </button>
                 <button
                   type="button"
                   onClick={() => openIssueModal(inspectTask)}
