@@ -165,6 +165,36 @@ function extractLeaseContractUrlFromNotes(rawNotes?: string | null): string {
   return match ? match[1].trim() : '';
 }
 
+function parseMyWorkCardMeta(rawNotes?: string | null) {
+  const notes = String(rawNotes || '');
+  const building = notes.match(/ตึก\s*([^\s|\]]+)/)?.[1] || '';
+  const floor = notes.match(/ชั้น\s*([^\s|\]]+)/)?.[1] || '';
+  const locationBadge = [
+    building ? `ตึก ${building}` : '',
+    floor ? `ชั้น ${floor}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const meetingMatch = notes.match(/(?:พบ|ภาคสนามพบ|วันนัดพบ):\s*([^|\]]+)/);
+  const meetingParties = meetingMatch ? meetingMatch[1].trim() : '';
+
+  const separateFieldMatch = notes.match(
+    /นัดภาคสนามแยก:\s*([0-9/]+)\s*\(([^)]+)\)/
+  );
+  const isSeparateFieldRenewal = Boolean(separateFieldMatch);
+  const separateFieldText = separateFieldMatch
+    ? `เซ็นออนไลน์ทั้งคู่ • นัดภาคสนามแยก: ${separateFieldMatch[1]} (${separateFieldMatch[2]})`
+    : '';
+
+  return {
+    locationBadge,
+    meetingParties,
+    isSeparateFieldRenewal,
+    separateFieldText,
+  };
+}
+
 function cleanAgTagFromText(raw?: string | null): string {
   if (!raw) return '';
   return raw
@@ -1397,6 +1427,7 @@ export default function AgentDashboardPage() {
                 item.doc_status === 'ทำสัญญาเรียบร้อย' && !hasPendingSign;
               const isDocIssue = item.doc_status === 'ต้องแก้ไขเอกสาร';
               const { baseNote, historyItems } = parseNotesAndHistory(item.notes);
+              const cardMeta = parseMyWorkCardMeta(item.notes);
 
               const exactApptTime = extractExactAppointmentTime(item);
               const timeConfirmed = isAppointmentTimeConfirmed(item);
@@ -1429,9 +1460,24 @@ export default function AgentDashboardPage() {
                         <span className="text-base font-bold text-slate-900">
                           {item.project_name} (ห้อง {item.room_no})
                         </span>
+                        {cardMeta.locationBadge && (
+                          <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-800 border border-slate-300">
+                            🏢 {cardMeta.locationBadge}
+                          </span>
+                        )}
                         <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
                           {item.case_type}
                         </span>
+                        {cardMeta.meetingParties && (
+                          <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/40">
+                            🤝 พบ: {cardMeta.meetingParties}
+                          </span>
+                        )}
+                        {cardMeta.isSeparateFieldRenewal && (
+                          <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-amber-100 text-amber-950 border border-amber-300">
+                            🗓️ {cardMeta.separateFieldText}
+                          </span>
+                        )}
                         {trackingDisplay && (
                           <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-100 text-[#0B2545] border border-sky-200">
                             📮 พัสดุ: {item.tracking_carrier ? `${item.tracking_carrier} ` : ''}
