@@ -96,23 +96,32 @@ function getHoursUntilAppointment(dateStr?: string, slotStr?: string): number | 
   return (apptDate.getTime() - Date.now()) / (1000 * 60 * 60);
 }
 
-function extractExactAppointmentTime(item: Appointment): string {
-  if (item.actual_time && String(item.actual_time).trim()) {
-    return String(item.actual_time).trim();
-  }
-  const notes = String(item.notes || '');
-  const tagMatch =
-    notes.match(/\[เวลานัดจริง:\s*([^\]]+)\]/i) ||
-    notes.match(/(?:เวลานัดจริง|เวลานัด|นัดเวลา|เวลาเริ่ม|Time)\s*:?\s*(\d{1,2}[:.]\d{2})/i) ||
-    notes.match(/นัดทำสัญญา\s*(\d{1,2}[:.]\d{2})/i);
+function sanitizeHhMm(raw?: string | null): string {
+  if (!raw) return '';
+  const m = String(raw).trim().match(/\b(\d{1,2})[:.](\d{2})\b/);
+  if (!m) return '';
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return '';
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
 
-  if (tagMatch && tagMatch[1]) {
-    return tagMatch[1].trim().replace('.', ':');
+function extractExactAppointmentTime(item: Appointment): string {
+  const fromItem = sanitizeHhMm(item.actual_time);
+  if (fromItem) return fromItem;
+
+  const notes = String(item.notes || '');
+  const tagMatches = Array.from(
+    notes.matchAll(/(?:เวลานัดจริง|เวลานัด|นัดเวลา|เวลาเริ่ม)\s*:?\s*([0-9:.]{4,5})/gi)
+  );
+  for (let i = tagMatches.length - 1; i >= 0; i--) {
+    const valid = sanitizeHhMm(tagMatches[i][1]);
+    if (valid) return valid;
   }
 
   const rawTime = String(item.time || '').trim();
   if (rawTime && !rawTime.includes('-') && !rawTime.includes('–')) {
-    return rawTime.slice(0, 5);
+    return sanitizeHhMm(rawTime);
   }
   return '';
 }
@@ -409,9 +418,9 @@ export default function AgentDashboardPage() {
     e.preventDefault();
     if (!timeTarget) return;
 
-    const cleanTime = exactTimeInput.trim();
+    const cleanTime = sanitizeHhMm(exactTimeInput);
     if (!cleanTime) {
-      showToast('error', 'กรุณาระบุเวลานัดจริงกับลูกค้าค่ะ');
+      showToast('error', 'กรุณาระบุเวลานัดจริงกับลูกค้าในรูปแบบ HH:mm ค่ะ');
       return;
     }
 
@@ -545,7 +554,7 @@ export default function AgentDashboardPage() {
       const oldDateStr = formatDisplayDate(rescheduleTarget.date);
       const oldSlotStr = rescheduleTarget.time_slot || rescheduleTarget.time || '-';
       const newDateStr = formatDisplayDate(newDate);
-      const cleanNewActual = newActualTime.trim();
+      const cleanNewActual = sanitizeHhMm(newActualTime);
       const timeStatusLabel = newTimeConfirmed ? 'ยืนยันเวลานัดแล้ว' : 'รอยืนยันเวลานัดจริง';
 
       const historyEntry = `[เลื่อนนัดจาก ${oldDateStr} (${oldSlotStr}) → ${newDateStr} (${newSlot})${
@@ -1631,13 +1640,15 @@ export default function AgentDashboardPage() {
                             </button>
                           )}
 
-                          <button
-                            type="button"
-                            onClick={() => openTrackingModal(item)}
-                            className="px-3.5 py-2 rounded-xl border border-sky-300 bg-sky-50 hover:bg-sky-100 text-[#0B2545] text-xs font-bold transition cursor-pointer"
-                          >
-                            📮 ประสานงาน / แจ้งแก้ไขเสร็จ
-                          </button>
+                          {!isSignedComplete && (
+                            <button
+                              type="button"
+                              onClick={() => openTrackingModal(item)}
+                              className="px-3.5 py-2 rounded-xl border border-sky-300 bg-sky-50 hover:bg-sky-100 text-[#0B2545] text-xs font-bold transition cursor-pointer"
+                            >
+                              📮 ประสานงาน / แจ้งแก้ไขเสร็จ
+                            </button>
+                          )}
 
                           {!isSignedComplete && (
                             <>
