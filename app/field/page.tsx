@@ -422,15 +422,32 @@ function extractNoteTag(rawNotes: string | null | undefined, labels: string[]): 
   return '';
 }
 
+function sanitizeHhMm(raw?: string | null): string {
+  if (!raw) return '';
+  const m = String(raw).trim().match(/\b(\d{1,2})[:.](\d{2})\b/);
+  if (!m) return '';
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return '';
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
 function extractExactTimeFromNotesOrItem(item: Appointment): string {
-  if (item.actual_time && String(item.actual_time).trim()) {
-    return String(item.actual_time).trim();
+  const fromItem = sanitizeHhMm(item.actual_time);
+  if (fromItem) return fromItem;
+
+  const notes = String(item.notes || '');
+  const tagMatches = Array.from(
+    notes.matchAll(/(?:เวลานัดจริง|เวลานัด|นัดเวลา)\s*:?\s*([0-9:.]{4,5})/gi)
+  );
+  for (let i = tagMatches.length - 1; i >= 0; i--) {
+    const valid = sanitizeHhMm(tagMatches[i][1]);
+    if (valid) return valid;
   }
-  const fromTag = extractNoteTag(item.notes, ['เวลานัดจริง', 'เวลานัด', 'นัดเวลา', 'Time']);
-  if (fromTag) return fromTag.replace('.', ':');
+
   const rawTime = String(item.time || '').trim();
   if (rawTime && !rawTime.includes('-') && !rawTime.includes('–')) {
-    return rawTime.slice(0, 5);
+    return sanitizeHhMm(rawTime);
   }
   return '';
 }
@@ -584,6 +601,8 @@ export default function FieldOfficerDashboardPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [togglingDate, setTogglingDate] = useState<string | null>(null);
 
+  const [expandedPostSignIds, setExpandedPostSignIds] = useState<Record<string, boolean>>({});
+
   const [actualTimeInputs, setActualTimeInputs] = useState<Record<string, string>>({});
   const [inspectionInputs, setInspectionInputs] = useState<Record<string, string>>({});
   const [printBranchInputs, setPrintBranchInputs] = useState<Record<string, string>>({});
@@ -627,6 +646,13 @@ export default function FieldOfficerDashboardPage() {
   function showToast(type: 'success' | 'error', text: string) {
     setToast({ type, text });
     setTimeout(() => setToast(null), 4000);
+  }
+
+  function togglePostSignSection(jobId: string) {
+    setExpandedPostSignIds((prev) => ({
+      ...prev,
+      [jobId]: !prev[jobId],
+    }));
   }
 
   async function loadFieldDashboard() {
@@ -717,9 +743,7 @@ export default function FieldOfficerDashboardPage() {
         initialPostalNotes[r.id] =
           r.postal_recipient_note || extractPostalNoteFromNotes(r.notes) || '';
         initialSignStatus[r.id] =
-          r.doc_status === 'ทำสัญญาเรียบร้อย'
-            ? SIGN_STATUS_OPTIONS[0]
-            : SIGN_STATUS_OPTIONS[1];
+          r.doc_status === 'ทำสัญญาเรียบร้อย' ? SIGN_STATUS_OPTIONS[0] : '';
         initialDocBranch[r.id] = DOC_STORAGE_BRANCH_OPTIONS[0];
       });
 
@@ -1036,7 +1060,10 @@ export default function FieldOfficerDashboardPage() {
             : a
         )
       );
-      showToast('success', `รับงาน ${job.project_name} ห้อง ${job.room_no} เรียบร้อยแล้ว`);
+      showToast(
+        'success',
+        `รับงาน ${job.project_name} ห้อง ${job.room_no} แล้ว (AG ยังแก้ไขข้อมูลได้จนกว่าจะปิดจ๊อบจริง)`
+      );
     } catch (err: any) {
       showToast('error', err?.message || 'รับงานไม่สำเร็จ');
     } finally {
@@ -1091,6 +1118,74 @@ export default function FieldOfficerDashboardPage() {
     return Boolean(assignedAdmin && assignedAdmin.trim().length > 0);
   }
 
+  async function handleSavePrepBeforeMeeting(job: Appointment) {
+    setBusyId(job.id);
+    try {
+      const exactTime = sanitizeHhMm(actualTimeInputs[job.id]);
+      const printBranch = printBranchInputs[job.id] || PRINT_BRANCH_OPTIONS[0];
+      const docReturnLoc = (docReturnLocInputs[job.id] || '').trim();
+
+      const cleanedBase = String(job.notes || '')
+        .replace(/\n?\[เวลานัดจริง:\s*[^\]]*\]/gi, '')
+        .replace(/\n?\[สถานะเวลา:\s*[^\]]*\]/gi, '')
+        .trim();
+
+      const prepParts = [
+        `เตรียมงานโดย: ${displayName}`,
+        exactTime ? `เวลานัดจริง: ${exactTime}` : '',
+        printBranch ? `จุดรับเอกสาร/ปริ้นสัญญา: ${printBranch}` : '',
+        docReturnLoc ? `จุดส่งเอกสาร: ${docReturnLoc}` : '',
+      ].filter(Boolean);
+
+      const updatedNotes = [
+        cleanedBase,
+        exactTime ? `[เวลานัดจริง: ${exactTime}]` : '',
+        exactTime ? `[สถานะเวลา: ยืนยันเวลานัดแล้ว]` : '',
+        `[ภาคสนามเตรียมงาน: ${prepParts.join(' | ')}]`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const { error } = await supabase
+        .from('appointments')
+        .update({
+          actual_time: exactTime || null,
+          doc_return_location: docReturnLoc || null,
+          notes: updatedNotes,
+        })
+        .eq('id', job.id);
+
+      if (error) {
+        await supabase
+          .from('appointments')
+          .update({ notes: updatedNotes })
+          .eq('id', job.id);
+      }
+
+      setAppointments((prev) =>
+        prev.map((a) =>
+          a.id === job.id
+            ? {
+                ...a,
+                actual_time: exactTime || null,
+                doc_return_location: docReturnLoc || null,
+                notes: updatedNotes,
+              }
+            : a
+        )
+      );
+
+      showToast(
+        'success',
+        'บันทึกเวลานัดจริง & จุดรับเอกสารแล้ว (ยังไม่ปิดงาน — AG ยังแก้ไขข้อมูลได้ตามปกติ)'
+      );
+    } catch (err: any) {
+      showToast('error', err?.message || 'บันทึกข้อมูลเตรียมงานไม่สำเร็จ');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function handleSubmitFieldHandover(job: Appointment, markCompleted = false) {
     setBusyId(job.id);
     try {
@@ -1098,6 +1193,16 @@ export default function FieldOfficerDashboardPage() {
       const isInspectionCase = isInspectionOrReturnCase(job.case_type);
       const assignedAdmin = extractAdminAssignee(job.notes);
       const hasAdmin = Boolean(assignedAdmin);
+
+      const signStatus = signStatusInputs[job.id] || '';
+      if (!isInspectionCase && !signStatus) {
+        showToast(
+          'error',
+          'กรุณาเลือก "สถานะการเซ็นสัญญา" ก่อนกดส่งงานหลังทำสัญญาค่ะ (หากยังไม่ถึงวันนัด ให้ใช้ปุ่ม "บันทึกเวลานัด & จุดรับเอกสาร" ด้านบนแทน)'
+        );
+        setBusyId(null);
+        return;
+      }
 
       if (markCompleted && needsAdmin && !hasAdmin) {
         showToast(
@@ -1108,7 +1213,7 @@ export default function FieldOfficerDashboardPage() {
         return;
       }
 
-      const exactTime = (actualTimeInputs[job.id] || '').trim();
+      const exactTime = sanitizeHhMm(actualTimeInputs[job.id]);
       const contractLoc =
         contractLocInputs[job.id] || CONTRACT_LOCATION_OPTIONS[0];
       const docReturnLoc = (docReturnLocInputs[job.id] || '').trim();
@@ -1120,7 +1225,6 @@ export default function FieldOfficerDashboardPage() {
       const printBranch =
         printBranchInputs[job.id] || PRINT_BRANCH_OPTIONS[0];
       const fileLink = (inspectionInputs[job.id] || '').trim();
-      const signStatus = signStatusInputs[job.id] || SIGN_STATUS_OPTIONS[0];
       const docBranch = docBranchInputs[job.id] || DOC_STORAGE_BRANCH_OPTIONS[0];
       const followupTags = adminFollowupTagsInputs[job.id] || [];
       const followupNote = (adminFollowupNoteInputs[job.id] || '').trim();
@@ -1469,7 +1573,7 @@ export default function FieldOfficerDashboardPage() {
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-[#0B2545]">
-1. ปฏิทินลงวันว่างเจ้าหน้าที่ BHub (เลือก Slot เวลา &amp; โซน แล้วคลิกวันที่)
+                1. ปฏิทินลงวันว่างเจ้าหน้าที่ BHub (เลือก Slot เวลา &amp; โซน แล้วคลิกวันที่)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 ข้อมูลวันว่างและช่วงเวลาจะไปแสดงให้ AG เห็นตอนลงคิวทำสัญญาในหน้า /booking
@@ -1647,9 +1751,14 @@ export default function FieldOfficerDashboardPage() {
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
-          <h2 className="text-base font-bold text-[#0B2545]">
-2. งานที่ฉันรับผิดชอบอยู่ ({myJobs.length})
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-[#0B2545]">
+              2. งานที่ฉันรับผิดชอบอยู่ ({myJobs.length})
+            </h2>
+            <span className="text-[11px] font-semibold text-sky-800 bg-sky-50 border border-sky-200 px-3 py-1 rounded-full">
+              💡 รับงานแล้ว AG ยังแก้ไขข้อมูลได้ตามปกติ จนกว่าจะปิดจ๊อบทำสัญญาเรียบร้อย
+            </span>
+          </div>
 
           {myJobs.length === 0 ? (
             <div className="py-8 text-center text-xs text-slate-400">
@@ -1667,6 +1776,7 @@ export default function FieldOfficerDashboardPage() {
                 const statusSelectOptions = canDirectClose
                   ? DOC_STATUS_OPTIONS_FULL
                   : DOC_STATUS_OPTIONS_LIMITED;
+                const isPostSignOpen = Boolean(expandedPostSignIds[job.id]);
 
                 const leaseContractUrl =
                   job.lease_contract_url || extractLeaseContractUrlFromNotes(job.notes);
@@ -1774,11 +1884,26 @@ export default function FieldOfficerDashboardPage() {
                       </div>
                     </div>
 
-                    <div className="pt-3 border-t border-sky-200/70 space-y-3">
+                    {/* ขั้นตอนที่ 1: เตรียมงาน / ยืนยันเวลานัดจริง & จุดรับเอกสาร (ยังไม่ปิดงานของ AG) */}
+                    <div className="pt-3 border-t border-sky-200/70 space-y-3 bg-white/90 p-3.5 rounded-xl">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-[#0B2545]">
+                          ขั้นตอนที่ 1: ยืนยันเวลานัดจริง &amp; จุดรับเอกสาร (ก่อนออกหน้างาน — ไม่ปิดงานของ AG)
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busyId === job.id}
+                          onClick={() => handleSavePrepBeforeMeeting(job)}
+                          className="px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                        >
+                          💾 บันทึกเวลานัด &amp; จุดรับเอกสาร
+                        </button>
+                      </div>
+
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                            🕒 เวลานัดจริง / เวลาเริ่มปฏิบัติงาน (แยกจากกรอบรอบ)
+                            🕒 เวลานัดจริง (แยกจากกรอบรอบ)
                           </label>
                           <input
                             type="time"
@@ -1795,7 +1920,29 @@ export default function FieldOfficerDashboardPage() {
 
                         <div>
                           <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                            📍 จุดที่นำไปส่งมอบ/เก็บเอกสารหลังเซ็นเสร็จ
+                            🖨️ จุดรับเอกสาร / สาขาที่ปริ้นสัญญา
+                          </label>
+                          <select
+                            value={printBranchInputs[job.id] || PRINT_BRANCH_OPTIONS[0]}
+                            onChange={(e) =>
+                              setPrintBranchInputs((prev) => ({
+                                ...prev,
+                                [job.id]: e.target.value,
+                              }))
+                            }
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+                          >
+                            {PRINT_BRANCH_OPTIONS.map((b) => (
+                              <option key={b} value={b}>
+                                {b}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                            📍 จุดส่งมอบ/เก็บเอกสารหลังเซ็นเสร็จ
                           </label>
                           <input
                             type="text"
@@ -1810,345 +1957,363 @@ export default function FieldOfficerDashboardPage() {
                             className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
                           />
                         </div>
-
-                        <div>
-                          <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                            📄 ลิงก์ / ไฟล์ใบตรวจห้อง
-                          </label>
-                          <input
-                            type="text"
-                            value={inspectionInputs[job.id] || ''}
-                            onChange={(e) =>
-                              setInspectionInputs((prev) => ({
-                                ...prev,
-                                [job.id]: e.target.value,
-                              }))
-                            }
-                            placeholder="วางลิงก์ไฟล์ตรวจห้อง (Drive / PDF / รูป)..."
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
-                          />
-                        </div>
-                      </div>
-
-                      {isInspectionCase ? (
-                        <div className="p-3.5 rounded-xl bg-pink-50/80 border border-pink-200 grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                          <div>
-                            <label className="block text-[11px] font-bold text-pink-950 mb-1">
-                              🔑 จุดคืนอุปกรณ์ (กุญแจ / คีย์การ์ด / อุปกรณ์ต่างๆ)
-                            </label>
-                            <select
-                              value={
-                                equipmentReturnInputs[job.id] ||
-                                EQUIPMENT_RETURN_OPTIONS[0]
-                              }
-                              onChange={(e) =>
-                                setEquipmentReturnInputs((prev) => ({
-                                  ...prev,
-                                  [job.id]: e.target.value,
-                                }))
-                              }
-                              className="w-full px-3 py-2 rounded-xl border border-pink-300 bg-white text-xs font-semibold text-slate-900"
-                            >
-                              {EQUIPMENT_RETURN_OPTIONS.map((opt) => (
-                                <option key={opt} value={opt}>
-                                  {opt}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-pink-950 mb-1">
-                              รายละเอียดการคืนกุญแจ / คีย์การ์ด / อุปกรณ์เพิ่มเติม
-                            </label>
-                            <input
-                              type="text"
-                              value={postalNoteInputs[job.id] || ''}
-                              onChange={(e) =>
-                                setPostalNoteInputs((prev) => ({
-                                  ...prev,
-                                  [job.id]: e.target.value,
-                                }))
-                              }
-                              placeholder="เช่น ฝากกุญแจ 2 ดอก + คีย์การ์ด 2 ใบ ที่นิติฯ..."
-                              className="w-full px-3 py-2 rounded-xl border border-pink-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
-                            />
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                            <div>
-                              <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-1. สัญญาฉบับจริงอยู่ที่ไหน
-                              </label>
-                              <select
-                                value={
-                                  contractLocInputs[job.id] ||
-                                  CONTRACT_LOCATION_OPTIONS[0]
-                                }
-                                onChange={(e) =>
-                                  setContractLocInputs((prev) => ({
-                                    ...prev,
-                                    [job.id]: e.target.value,
-                                  }))
-                                }
-                                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
-                              >
-                                {CONTRACT_LOCATION_OPTIONS.map((loc) => (
-                                  <option key={loc} value={loc}>
-                                    {loc}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-
-                            <div>
-                              <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-2. การส่งไปรษณีย์ให้เจ้าของ
-                              </label>
-                              <div className="flex items-center gap-2 pt-1">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setNeedPostalInputs((prev) => ({
-                                      ...prev,
-                                      [job.id]: !prev[job.id],
-                                    }))
-                                  }
-                                  className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
-                                    needPostalInputs[job.id]
-                                      ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
-                                      : 'bg-white text-slate-700 border-slate-300'
-                                  }`}
-                                >
-                                  {needPostalInputs[job.id]
-                                    ? '📮 ต้องส่งไปรษณีย์ให้เจ้าของ'
-                                    : 'ไม่ต้องส่งไปรษณีย์'}
-                                </button>
-                              </div>
-                            </div>
-
-                            <div>
-                              <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                                🖨️ แจ้งสาขาที่ปริ้นสัญญา / จัดเก็บสำเนา
-                              </label>
-                              <select
-                                value={
-                                  printBranchInputs[job.id] ||
-                                  PRINT_BRANCH_OPTIONS[0]
-                                }
-                                onChange={(e) =>
-                                  setPrintBranchInputs((prev) => ({
-                                    ...prev,
-                                    [job.id]: e.target.value,
-                                  }))
-                                }
-                                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
-                              >
-                                {PRINT_BRANCH_OPTIONS.map((b) => (
-                                  <option key={b} value={b}>
-                                    {b}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                              รายละเอียดการส่งไปรษณีย์ / หมายเหตุเพิ่มเติม
-                            </label>
-                            <input
-                              type="text"
-                              value={postalNoteInputs[job.id] || ''}
-                              onChange={(e) =>
-                                setPostalNoteInputs((prev) => ({
-                                  ...prev,
-                                  [job.id]: e.target.value,
-                                }))
-                              }
-                              placeholder="เช่น รอส่ง EMS ให้เจ้าของ / ฝากเอกสารไว้ที่นิติฯ..."
-                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
-                            />
-                          </div>
-                        </>
-                      )}
-
-                      <div className="pt-3 border-t border-sky-200/70 space-y-3 bg-white/80 p-3.5 rounded-xl">
-                        <div className="text-xs font-extrabold text-[#0B2545]">
-                          📌 สถานะการเซ็นสัญญา • จุดเก็บเอกสาร • สิ่งที่ต้องตามต่อ (สำหรับแอดมิน &amp; AG)
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                          <div>
-                            <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                              สถานะการเซ็นสัญญา
-                            </label>
-                            <select
-                              value={signStatusInputs[job.id] || SIGN_STATUS_OPTIONS[0]}
-                              onChange={(e) =>
-                                setSignStatusInputs((prev) => ({ ...prev, [job.id]: e.target.value }))
-                              }
-                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
-                            >
-                              {SIGN_STATUS_OPTIONS.map((st) => (
-                                <option key={st} value={st}>
-                                  {st}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                              เอกสารผู้เช่า / เจ้าของ / บริษัท (เก็บที่สาขาใด)
-                            </label>
-                            <select
-                              value={docBranchInputs[job.id] || DOC_STORAGE_BRANCH_OPTIONS[0]}
-                              onChange={(e) =>
-                                setDocBranchInputs((prev) => ({ ...prev, [job.id]: e.target.value }))
-                              }
-                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
-                            >
-                              {DOC_STORAGE_BRANCH_OPTIONS.map((br) => (
-                                <option key={br} value={br}>
-                                  {br}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-bold text-rose-800 mb-1.5">
-                            สิ่งที่แอดมิน BHub ต้องติดตามต่อ (เลือกได้หลายข้อ)
-                          </label>
-                          <div className="flex flex-wrap gap-1.5">
-                            {ADMIN_FOLLOWUP_TAGS.map((tag) => {
-                              const currentTags = adminFollowupTagsInputs[job.id] || [];
-                              const active = currentTags.includes(tag);
-                              return (
-                                <button
-                                  key={tag}
-                                  type="button"
-                                  onClick={() => {
-                                    setAdminFollowupTagsInputs((prev) => {
-                                      const list = prev[job.id] || [];
-                                      const next = active
-                                        ? list.filter((item) => item !== tag)
-                                        : [...list, tag];
-                                      return { ...prev, [job.id]: next };
-                                    });
-                                  }}
-                                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
-                                    active
-                                      ? 'bg-rose-600 text-white border-rose-600'
-                                      : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
-                                  }`}
-                                >
-                                  {active ? '✓ ' : '+ '}
-                                  {tag}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                          <div>
-                            <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                              โน้ตย้ำสิ่งที่ต้องตามต่อ (ถึงแอดมิน)
-                            </label>
-                            <input
-                              type="text"
-                              value={adminFollowupNoteInputs[job.id] || ''}
-                              onChange={(e) =>
-                                setAdminFollowupNoteInputs((prev) => ({ ...prev, [job.id]: e.target.value }))
-                              }
-                              placeholder="เช่น รอแอดมินตามเลข EMS / สแกนไฟล์สัญญาเข้ากลาง..."
-                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
-                              สรุปข้อความส่ง AG และเจ้าของ
-                            </label>
-                            <textarea
-                              rows={2}
-                              value={
-                                agOwnerSummaryInputs[job.id] ??
-                                `สรุปงาน ${job.project_name} ห้อง ${job.room_no} (${job.case_type})${
-                                  actualTimeInputs[job.id]
-                                    ? ` • นัดจริง ${actualTimeInputs[job.id]} น.`
-                                    : ''
-                                } • เซ็น: ${
-                                  signStatusInputs[job.id] || SIGN_STATUS_OPTIONS[0]
-                                } • เอกสาร: ${docBranchInputs[job.id] || DOC_STORAGE_BRANCH_OPTIONS[0]}${
-                                  docReturnLocInputs[job.id]
-                                    ? ` • ส่งเอกสาร: ${docReturnLocInputs[job.id]}`
-                                    : ''
-                                }${
-                                  isInspectionCase
-                                    ? ` • คืนอุปกรณ์: ${
-                                        equipmentReturnInputs[job.id] ||
-                                        EQUIPMENT_RETURN_OPTIONS[0]
-                                      }`
-                                    : ''
-                                }${
-                                  (adminFollowupTagsInputs[job.id] || []).length > 0
-                                    ? ` • ตามต่อ: ${(adminFollowupTagsInputs[job.id] || []).join(', ')}`
-                                    : ''
-                                }`
-                              }
-                              onChange={(e) =>
-                                setAgOwnerSummaryInputs((prev) => ({ ...prev, [job.id]: e.target.value }))
-                              }
-                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs text-slate-900"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const textToCopy =
-                                agOwnerSummaryInputs[job.id] ||
-                                `สรุปงาน ${job.project_name} ห้อง ${job.room_no} (${job.case_type})`;
-                              if (typeof navigator !== 'undefined' && navigator.clipboard) {
-                                navigator.clipboard.writeText(textToCopy);
-                                showToast('success', 'คัดลอกข้อความสรุปสำหรับแจ้ง AG และเจ้าของแล้ว');
-                              }
-                            }}
-                            className="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-[#0B2545] border border-[#E89D25] text-xs font-bold transition cursor-pointer"
-                          >
-                            📋 คัดลอกข้อความแจ้ง AG &amp; เจ้าของ
-                          </button>
-                        </div>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                      <button
-                        type="button"
-                        disabled={busyId === job.id}
-                        onClick={() => handleSubmitFieldHandover(job, false)}
-                        className="px-4 py-2 rounded-xl bg-[#0B2545] hover:bg-[#133866] text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-                      >
-                        📤 ส่งงานภาคสนาม (แจ้ง AG &amp; ธุรการ)
-                      </button>
+                    {/* ขั้นตอนที่ 2: บันทึกผลหลังทำสัญญาเสร็จ (พับเก็บไว้เพื่อกันกดผิดตอนยังไม่ได้ทำสัญญา) */}
+                    <div className="border border-amber-300/80 bg-amber-50/40 rounded-xl p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-extrabold text-[#0B2545]">
+                            ขั้นตอนที่ 2: บันทึกผลหลังทำสัญญา / ตรวจห้องเสร็จ
+                          </div>
+                          <div className="text-[11px] text-slate-600">
+                            กรอกเฉพาะเมื่อทำสัญญา/ตรวจห้องหน้างานแล้วเท่านั้น (กดส่งงานหลังเซ็นแล้วจะแจ้ง AG &amp; ธุรการ)
+                          </div>
+                        </div>
 
-                      {!isJobDone && canDirectClose && (
                         <button
                           type="button"
-                          disabled={busyId === job.id}
-                          onClick={() => handleSubmitFieldHandover(job, true)}
-                          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                          onClick={() => togglePostSignSection(job.id)}
+                          className="px-3.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-400 text-xs font-extrabold transition cursor-pointer"
                         >
-                          🎉 ปิดจ๊อบทำสัญญาเรียบร้อย
+                          {isPostSignOpen
+                            ? '▲ พับเก็บฟอร์มหลังทำสัญญา'
+                            : '▼ เปิดกรอกผลหลังทำสัญญา / ตรวจห้องเสร็จ'}
                         </button>
+                      </div>
+
+                      {isPostSignOpen && (
+                        <div className="pt-2 border-t border-amber-200 space-y-3">
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                                📄 ลิงก์ / ไฟล์ใบตรวจห้อง
+                              </label>
+                              <input
+                                type="text"
+                                value={inspectionInputs[job.id] || ''}
+                                onChange={(e) =>
+                                  setInspectionInputs((prev) => ({
+                                    ...prev,
+                                    [job.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="วางลิงก์ไฟล์ตรวจห้อง (Drive / PDF / รูป)..."
+                                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
+                              />
+                            </div>
+
+                            {!isInspectionCase && (
+                              <div>
+                                <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                                  สถานะการเซ็นสัญญา *
+                                </label>
+                                <select
+                                  value={signStatusInputs[job.id] || ''}
+                                  onChange={(e) =>
+                                    setSignStatusInputs((prev) => ({
+                                      ...prev,
+                                      [job.id]: e.target.value,
+                                    }))
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+                                >
+                                  <option value="">-- เลือกสถานะการเซ็นสัญญา --</option>
+                                  {SIGN_STATUS_OPTIONS.map((st) => (
+                                    <option key={st} value={st}>
+                                      {st}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+                          </div>
+
+                          {isInspectionCase ? (
+                            <div className="p-3.5 rounded-xl bg-pink-50/80 border border-pink-200 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                              <div>
+                                <label className="block text-[11px] font-bold text-pink-950 mb-1">
+                                  🔑 จุดคืนอุปกรณ์ (กุญแจ / คีย์การ์ด / อุปกรณ์ต่างๆ)
+                                </label>
+                                <select
+                                  value={
+                                    equipmentReturnInputs[job.id] ||
+                                    EQUIPMENT_RETURN_OPTIONS[0]
+                                  }
+                                  onChange={(e) =>
+                                    setEquipmentReturnInputs((prev) => ({
+                                      ...prev,
+                                      [job.id]: e.target.value,
+                                    }))
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-pink-300 bg-white text-xs font-semibold text-slate-900"
+                                >
+                                  {EQUIPMENT_RETURN_OPTIONS.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                      {opt}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] font-bold text-pink-950 mb-1">
+                                  รายละเอียดการคืนกุญแจ / คีย์การ์ด / อุปกรณ์เพิ่มเติม
+                                </label>
+                                <input
+                                  type="text"
+                                  value={postalNoteInputs[job.id] || ''}
+                                  onChange={(e) =>
+                                    setPostalNoteInputs((prev) => ({
+                                      ...prev,
+                                      [job.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="เช่น ฝากกุญแจ 2 ดอก + คีย์การ์ด 2 ใบ ที่นิติฯ..."
+                                  className="w-full px-3 py-2 rounded-xl border border-pink-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
+                                />
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                                <div>
+                                  <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                                    1. สัญญาฉบับจริงอยู่ที่ไหน
+                                  </label>
+                                  <select
+                                    value={
+                                      contractLocInputs[job.id] ||
+                                      CONTRACT_LOCATION_OPTIONS[0]
+                                    }
+                                    onChange={(e) =>
+                                      setContractLocInputs((prev) => ({
+                                        ...prev,
+                                        [job.id]: e.target.value,
+                                      }))
+                                    }
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+                                  >
+                                    {CONTRACT_LOCATION_OPTIONS.map((loc) => (
+                                      <option key={loc} value={loc}>
+                                        {loc}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                <div>
+                                  <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                                    2. การส่งไปรษณีย์ให้เจ้าของ
+                                  </label>
+                                  <div className="flex items-center gap-2 pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setNeedPostalInputs((prev) => ({
+                                          ...prev,
+                                          [job.id]: !prev[job.id],
+                                        }))
+                                      }
+                                      className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                                        needPostalInputs[job.id]
+                                          ? 'bg-[#E89D25] text-slate-950 border-[#D48817]'
+                                          : 'bg-white text-slate-700 border-slate-300'
+                                      }`}
+                                    >
+                                      {needPostalInputs[job.id]
+                                        ? '📮 ต้องส่งไปรษณีย์ให้เจ้าของ'
+                                        : 'ไม่ต้องส่งไปรษณีย์'}
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div>
+                                  <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                                    เอกสารผู้เช่า / เจ้าของ / บริษัท (เก็บที่สาขาใด)
+                                  </label>
+                                  <select
+                                    value={
+                                      docBranchInputs[job.id] ||
+                                      DOC_STORAGE_BRANCH_OPTIONS[0]
+                                    }
+                                    onChange={(e) =>
+                                      setDocBranchInputs((prev) => ({
+                                        ...prev,
+                                        [job.id]: e.target.value,
+                                      }))
+                                    }
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+                                  >
+                                    {DOC_STORAGE_BRANCH_OPTIONS.map((br) => (
+                                      <option key={br} value={br}>
+                                        {br}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                                  รายละเอียดการส่งไปรษณีย์ / หมายเหตุเพิ่มเติม
+                                </label>
+                                <input
+                                  type="text"
+                                  value={postalNoteInputs[job.id] || ''}
+                                  onChange={(e) =>
+                                    setPostalNoteInputs((prev) => ({
+                                      ...prev,
+                                      [job.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="เช่น รอส่ง EMS ให้เจ้าของ / ฝากเอกสารไว้ที่นิติฯ..."
+                                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
+                                />
+                              </div>
+                            </>
+                          )}
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-rose-800 mb-1.5">
+                              สิ่งที่แอดมิน BHub ต้องติดตามต่อ (เลือกได้หลายข้อ)
+                            </label>
+                            <div className="flex flex-wrap gap-1.5">
+                              {ADMIN_FOLLOWUP_TAGS.map((tag) => {
+                                const currentTags = adminFollowupTagsInputs[job.id] || [];
+                                const active = currentTags.includes(tag);
+                                return (
+                                  <button
+                                    key={tag}
+                                    type="button"
+                                    onClick={() => {
+                                      setAdminFollowupTagsInputs((prev) => {
+                                        const list = prev[job.id] || [];
+                                        const next = active
+                                          ? list.filter((item) => item !== tag)
+                                          : [...list, tag];
+                                        return { ...prev, [job.id]: next };
+                                      });
+                                    }}
+                                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
+                                      active
+                                        ? 'bg-rose-600 text-white border-rose-600'
+                                        : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    {active ? '✓ ' : '+ '}
+                                    {tag}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                                โน้ตย้ำสิ่งที่ต้องตามต่อ (ถึงแอดมิน)
+                              </label>
+                              <input
+                                type="text"
+                                value={adminFollowupNoteInputs[job.id] || ''}
+                                onChange={(e) =>
+                                  setAdminFollowupNoteInputs((prev) => ({
+                                    ...prev,
+                                    [job.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="เช่น รอแอดมินตามเลข EMS / สแกนไฟล์สัญญาเข้ากลาง..."
+                                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
+                                สรุปข้อความส่ง AG และเจ้าของ
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={
+                                  agOwnerSummaryInputs[job.id] ??
+                                  `สรุปงาน ${job.project_name} ห้อง ${job.room_no} (${job.case_type})${
+                                    actualTimeInputs[job.id]
+                                      ? ` • นัดจริง ${actualTimeInputs[job.id]} น.`
+                                      : ''
+                                  }${
+                                    signStatusInputs[job.id]
+                                      ? ` • เซ็น: ${signStatusInputs[job.id]}`
+                                      : ''
+                                  } • เอกสาร: ${
+                                    docBranchInputs[job.id] || DOC_STORAGE_BRANCH_OPTIONS[0]
+                                  }${
+                                    docReturnLocInputs[job.id]
+                                      ? ` • ส่งเอกสาร: ${docReturnLocInputs[job.id]}`
+                                      : ''
+                                  }${
+                                    isInspectionCase
+                                      ? ` • คืนอุปกรณ์: ${
+                                          equipmentReturnInputs[job.id] ||
+                                          EQUIPMENT_RETURN_OPTIONS[0]
+                                        }`
+                                      : ''
+                                  }`
+                                }
+                                onChange={(e) =>
+                                  setAgOwnerSummaryInputs((prev) => ({
+                                    ...prev,
+                                    [job.id]: e.target.value,
+                                  }))
+                                }
+                                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs text-slate-900"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const textToCopy =
+                                  agOwnerSummaryInputs[job.id] ||
+                                  `สรุปงาน ${job.project_name} ห้อง ${job.room_no} (${job.case_type})`;
+                                if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                                  navigator.clipboard.writeText(textToCopy);
+                                  showToast(
+                                    'success',
+                                    'คัดลอกข้อความสรุปสำหรับแจ้ง AG และเจ้าของแล้ว'
+                                  );
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-[#0B2545] border border-[#E89D25] text-xs font-bold transition cursor-pointer"
+                            >
+                              📋 คัดลอกข้อความแจ้ง AG &amp; เจ้าของ
+                            </button>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={busyId === job.id}
+                                onClick={() => handleSubmitFieldHandover(job, false)}
+                                className="px-4 py-2 rounded-xl bg-[#0B2545] hover:bg-[#133866] text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                              >
+                                📤 ส่งงานภาคสนาม (แจ้ง AG &amp; ธุรการ)
+                              </button>
+
+                              {!isJobDone && canDirectClose && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === job.id}
+                                  onClick={() => handleSubmitFieldHandover(job, true)}
+                                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                                >
+                                  🎉 ปิดจ๊อบทำสัญญาเรียบร้อย
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -2160,7 +2325,7 @@ export default function FieldOfficerDashboardPage() {
 
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
           <h2 className="text-base font-bold text-[#0B2545]">
-3. คิวที่เปิดให้กดรับงาน ({openJobs.length})
+            3. คิวที่เปิดให้กดรับงาน ({openJobs.length})
           </h2>
 
           {openJobs.length === 0 ? (
