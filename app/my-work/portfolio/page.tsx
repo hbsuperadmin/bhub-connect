@@ -96,6 +96,20 @@ function formatMoney(val?: number | null): string {
   return `${Number(val).toLocaleString('th-TH')} ฿`;
 }
 
+function getPortfolioStatusBadgeClass(status?: string | null): string {
+  const s = String(status || '').trim();
+  if (s === 'เช่าปกติ') {
+    return 'bg-emerald-50 text-emerald-900 border-emerald-300';
+  }
+  if (s.includes('ยกเลิก') || s.includes('มีปัญหา')) {
+    return 'bg-rose-50 text-rose-800 border-rose-300';
+  }
+  if (s.includes('ย้ายออก') || s.includes('ครบกำหนด')) {
+    return 'bg-amber-50 text-amber-900 border-amber-300';
+  }
+  return 'bg-slate-100 text-slate-800 border-slate-300';
+}
+
 export default function AgPortfolioPage() {
   const router = useRouter();
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
@@ -106,6 +120,7 @@ export default function AgPortfolioPage() {
 
   const [cardFilter, setCardFilter] = useState<PortfolioFilterType>('ALL');
   const [projectFilter, setProjectFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchText, setSearchText] = useState('');
   const [page, setPage] = useState(1);
   const [highlightedUnitId, setHighlightedUnitId] = useState<string | null>(null);
@@ -331,6 +346,7 @@ export default function AgPortfolioPage() {
     setBellOpen(false);
     setCardFilter('ALL');
     setProjectFilter('ALL');
+    setStatusFilter('ALL');
     setSearchText('');
     setHighlightedUnitId(item.unitId);
   }
@@ -400,6 +416,15 @@ export default function AgPortfolioPage() {
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
   }, [myUnits]);
 
+  const statusList = useMemo(() => {
+    const map = new Map<string, number>();
+    myUnits.forEach((u) => {
+      const st = (u.portfolio_status || 'ไม่ระบุสถานะ').trim();
+      map.set(st, (map.get(st) || 0) + 1);
+    });
+    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+  }, [myUnits]);
+
   const filteredUnits = useMemo(() => {
     const expMap = new Map(metrics.expiring45.map((x) => [x.unit.id, x.daysLeft]));
     const issueSet = new Set(metrics.issueUnits.map((x) => x.id));
@@ -416,13 +441,18 @@ export default function AgPortfolioPage() {
         return false;
       }
 
+      if (statusFilter !== 'ALL' && (u.portfolio_status || 'ไม่ระบุสถานะ').trim() !== statusFilter) {
+        return false;
+      }
+
       if (searchText.trim()) {
         const q = searchText.toLowerCase();
         return (
           (u.project_name || '').toLowerCase().includes(q) ||
           (u.room_no || '').toLowerCase().includes(q) ||
           (u.current_tenant_name || '').toLowerCase().includes(q) ||
-          (u.current_owner_name || '').toLowerCase().includes(q)
+          (u.current_owner_name || '').toLowerCase().includes(q) ||
+          (u.last_contact_note || '').toLowerCase().includes(q)
         );
       }
 
@@ -435,7 +465,7 @@ export default function AgPortfolioPage() {
       );
     }
     return list;
-  }, [myUnits, cardFilter, projectFilter, searchText, metrics]);
+  }, [myUnits, cardFilter, projectFilter, statusFilter, searchText, metrics]);
 
   const totalPages = Math.max(1, Math.ceil(filteredUnits.length / PAGE_SIZE));
   const safePage = useMemo(() => {
@@ -495,7 +525,7 @@ export default function AgPortfolioPage() {
 
       showToast(
         'success',
-        `แจ้งอัปเดต "${resolvedCategory}" (วันที่ติดต่อ ${formattedContactDate}) สำหรับ ${noteTarget.project_name} ห้อง ${noteTarget.room_no} เรียบร้อยแล้ว`
+        `แจ้งอัปเดต "${resolvedCategory}" (วันที่ติดต่อ ${formattedContactDate}) สำหรับ ${noteTarget.project_name} ห้อง ${noteTarget.room_no} ไปยังแอดมิน BHub เรียบร้อยแล้ว`
       );
       setNoteTarget(null);
       setNoteDetail('');
@@ -718,7 +748,7 @@ export default function AgPortfolioPage() {
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-300 p-4 shadow-xs space-y-4">
-          <div className="flex flex-col sm:flex-row gap-2.5">
+          <div className="flex flex-col md:flex-row gap-2.5">
             <select
               value={projectFilter}
               onChange={(e) => {
@@ -736,6 +766,23 @@ export default function AgPortfolioPage() {
               ))}
             </select>
 
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setHighlightedUnitId(null);
+                setPage(1);
+              }}
+              className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
+            >
+              <option value="ALL">ทุกสถานะในพอร์ต ({myUnits.length} ห้อง)</option>
+              {statusList.map(([st, count]) => (
+                <option key={st} value={st}>
+                  สถานะ: {st} ({count} ห้อง)
+                </option>
+              ))}
+            </select>
+
             <input
               type="text"
               value={searchText}
@@ -744,16 +791,36 @@ export default function AgPortfolioPage() {
                 setHighlightedUnitId(null);
                 setPage(1);
               }}
-              placeholder="ค้นหาเลขห้อง, ผู้เช่า, เจ้าของ..."
+              placeholder="ค้นหาเลขห้อง, ผู้เช่า, เจ้าของ, บันทึก..."
               className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-900 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-900"
             />
+
+            {(cardFilter !== 'ALL' ||
+              projectFilter !== 'ALL' ||
+              statusFilter !== 'ALL' ||
+              searchText.trim()) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCardFilter('ALL');
+                  setProjectFilter('ALL');
+                  setStatusFilter('ALL');
+                  setSearchText('');
+                  setHighlightedUnitId(null);
+                  setPage(1);
+                }}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-xs font-extrabold text-slate-900 cursor-pointer whitespace-nowrap"
+              >
+                ล้างตัวกรอง
+              </button>
+            )}
           </div>
 
           <div className="overflow-x-auto rounded-xl border border-slate-300">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-900 text-white border-b border-slate-900">
-                  <th className="py-2.5 px-3 font-extrabold text-white">โครงการ / ห้อง</th>
+                  <th className="py-2.5 px-3 font-extrabold text-white">โครงการ / ห้อง / สถานะ</th>
                   <th className="py-2.5 px-3 font-extrabold text-white text-right">ค่าเช่า</th>
                   <th className="py-2.5 px-3 font-extrabold text-white">วันหมดสัญญา</th>
                   <th className="py-2.5 px-3 font-extrabold text-white">
@@ -780,9 +847,17 @@ export default function AgPortfolioPage() {
                     >
                       <td className="py-2.5 px-3">
                         <div className="font-extrabold text-slate-900">{u.project_name}</div>
-                        <div className="text-[11px] font-semibold text-slate-800">
-                          ห้อง <strong className="text-slate-950">{u.room_no}</strong> •{' '}
-                          {u.portfolio_status}
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          <span className="text-[11px] font-bold text-slate-900">
+                            ห้อง <strong>{u.room_no}</strong>
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${getPortfolioStatusBadgeClass(
+                              u.portfolio_status
+                            )}`}
+                          >
+                            {u.portfolio_status || 'ไม่ระบุสถานะ'}
+                          </span>
                         </div>
                       </td>
                       <td className="py-2.5 px-3 text-right font-extrabold text-slate-950 whitespace-nowrap">
