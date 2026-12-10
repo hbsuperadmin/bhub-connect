@@ -13,6 +13,9 @@ interface BHubUnit {
   room_no: string;
   floor_no?: string | null;
   portfolio_status: string;
+  status_reason?: string | null;
+  status_reason_note?: string | null;
+  next_followup_date?: string | null;
   current_owner_name?: string | null;
   current_owner_phone?: string | null;
   current_tenant_name?: string | null;
@@ -58,16 +61,61 @@ type PortfolioFilterType = 'ALL' | 'EXPIRING_45' | 'ISSUE' | 'ACTIVE_CARE' | 'TR
 
 const PAGE_SIZE = 15;
 
-const AG_ACTION_OPTIONS = [
-  'ต่อสัญญา (ยืนยันต่ออายุ)',
-  'ไม่ต่อสัญญา (แจ้งย้ายออกเมื่อครบกำหนด)',
-  'ขอทำหนังสือยกเลิกสัญญา',
-  'เจ้าของปล่อยเช่าเองแล้ว / ปิดการดูแล',
-  'ผู้เช่าย้ายออกก่อนกำหนด / ยกเลิกสัญญา',
-  'เจ้าของขายห้องแล้ว / เปลี่ยนเจ้าของใหม่',
-  'แจ้งปัญหา / ซ่อมแซม / ปรึกษาแอดมิน',
-  'อื่นๆ (ระบุสถานะ / เงื่อนไขเพิ่มเติมเอง)',
-] as const;
+const AG_ACTION_GROUPS: Array<{
+  label: string;
+  suggestedPortfolioStatus?: string;
+  suggestNextYearFollowup?: boolean;
+}> = [
+  {
+    label: 'ต่อสัญญา (ยืนยันต่ออายุผ่านบริษัท)',
+    suggestedPortfolioStatus: 'เช่าปกติ',
+  },
+  {
+    label: 'ไม่ต่อสัญญา (แจ้งย้ายออก — เตรียมปล่อยเช่าใหม่)',
+    suggestedPortfolioStatus: 'ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)',
+  },
+  {
+    label: 'ผู้เช่าย้ายออก / คืนห้องเรียบร้อย (ห้องว่างพร้อมปล่อย)',
+    suggestedPortfolioStatus: 'ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)',
+  },
+  {
+    label: 'ขอทำหนังสือยกเลิกสัญญา',
+  },
+  {
+    label: 'เจ้าของดูแลผู้เช่าต่อเอง (ไม่ต่อสัญญาผ่านบริษัท)',
+    suggestedPortfolioStatus: 'เจ้าของดูแลผู้เช่าต่อเอง / ปล่อยกับเจ้าอื่น',
+    suggestNextYearFollowup: true,
+  },
+  {
+    label: 'เจ้าของปล่อยเช่ากับเจ้าอื่น / ปล่อยเองได้ผู้เช่าแล้ว',
+    suggestedPortfolioStatus: 'เจ้าของดูแลผู้เช่าต่อเอง / ปล่อยกับเจ้าอื่น',
+    suggestNextYearFollowup: true,
+  },
+  {
+    label: 'เจ้าของไม่ใช้บริการต่อ (เรื่องค่าบริการ / เงื่อนไข / อื่นๆ)',
+    suggestedPortfolioStatus: 'เจ้าของดูแลผู้เช่าต่อเอง / ปล่อยกับเจ้าอื่น',
+    suggestNextYearFollowup: true,
+  },
+  {
+    label: 'เจ้าของไม่จ่ายค่าส่วนกลาง (ติดปัญหาสิทธิ์ / คีย์การ์ด)',
+    suggestedPortfolioStatus: 'ระงับชั่วคราว / ติดปัญหา',
+  },
+  {
+    label: 'เจ้าของขอกลับมาอยู่เอง / เก็บไว้ใช้เอง',
+    suggestedPortfolioStatus: 'เจ้าของอยู่เอง / เก็บไว้ใช้เอง',
+  },
+  {
+    label: 'เจ้าของขายห้องแล้ว / เปลี่ยนเจ้าของใหม่',
+    suggestedPortfolioStatus: 'ขายห้องแล้ว / ยุติการดูแลถาวร',
+  },
+  {
+    label: 'แจ้งปัญหา / ซ่อมแซม / ปรึกษาทีม Center',
+    suggestedPortfolioStatus: 'ระงับชั่วคราว / ติดปัญหา',
+  },
+  {
+    label: 'อื่นๆ (ระบุสถานะ / เงื่อนไขเพิ่มเติมเอง)',
+  },
+];
 
 // พจนานุกรมจับคู่ชื่อเล่น ไทย <-> อังกฤษ ที่ใช้ในระบบ BHub
 const THAI_TO_EN_NICKNAME_GROUPS: Array<{ th: string[]; en: string[] }> = [
@@ -92,7 +140,7 @@ const THAI_TO_EN_NICKNAME_GROUPS: Array<{ th: string[]; en: string[] }> = [
   { th: ['ฟ่าง'], en: ['fang'] },
   { th: ['แบงค์'], en: ['bank'] },
   { th: ['พีช'], en: ['peach'] },
-  { th: ['สิร้า', 'ศิรา'], en: ['sira', 'p\'sira', 'p.sira'] },
+  { th: ['สิร้า', 'ศิรา'], en: ['sira', "p'sira", 'p.sira'] },
 ];
 
 function buildUserSearchAliases(rawInputs: Array<string | null | undefined>): string[] {
@@ -105,7 +153,6 @@ function buildUserSearchAliases(rawInputs: Array<string | null | undefined>): st
 
     result.add(lower);
 
-    // ตัดคำนำหน้า AG / น้อง / พี่ / คุณ และแยกส่วนด้วย / หรือวงเล็บ
     const strippedPrefix = lower
       .replace(/^(ag|น้อง|พี่|คุณ)\s*/gi, '')
       .trim();
@@ -121,7 +168,6 @@ function buildUserSearchAliases(rawInputs: Array<string | null | undefined>): st
     parts.forEach((p) => {
       result.add(p);
 
-      // เทียบกับพจนานุกรมชื่อเล่น ไทย <-> อังกฤษ
       THAI_TO_EN_NICKNAME_GROUPS.forEach((group) => {
         const matchTh = group.th.some((t) => p === t || p.includes(t));
         const matchEn = group.en.some((e) => p === e || p.includes(e));
@@ -143,6 +189,13 @@ function buildIsoFromDate(d: Date): string {
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
   return `${yyyy}-${mm}-${dd}`;
+}
+
+function addMonthsIso(baseIso: string, months: number): string {
+  const parts = baseIso.slice(0, 10).split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return '';
+  const dt = new Date(parts[0], parts[1] - 1 + months, parts[2]);
+  return buildIsoFromDate(dt);
 }
 
 function formatThaiSlashFromIso(dateIso?: string | null): string {
@@ -170,10 +223,13 @@ function getPortfolioStatusBadgeClass(status?: string | null): string {
   if (s === 'เช่าปกติ') {
     return 'bg-emerald-50 text-emerald-900 border-emerald-300';
   }
-  if (s.includes('ยกเลิก') || s.includes('มีปัญหา')) {
+  if (s.includes('พร้อมปล่อย')) {
+    return 'bg-sky-50 text-sky-900 border-sky-300';
+  }
+  if (s.includes('ยกเลิก') || s.includes('มีปัญหา') || s.includes('ระงับ')) {
     return 'bg-rose-50 text-rose-800 border-rose-300';
   }
-  if (s.includes('ย้ายออก') || s.includes('ครบกำหนด')) {
+  if (s.includes('ดูแลผู้เช่าต่อเอง') || s.includes('เจ้าอื่น') || s.includes('ย้ายออก')) {
     return 'bg-amber-50 text-amber-900 border-amber-300';
   }
   return 'bg-slate-100 text-slate-800 border-slate-300';
@@ -198,9 +254,10 @@ export default function AgPortfolioPage() {
   const [ackedBellIds, setAckedBellIds] = useState<string[]>([]);
 
   const [noteTarget, setNoteTarget] = useState<BHubUnit | null>(null);
-  const [noteCategory, setNoteCategory] = useState<string>(AG_ACTION_OPTIONS[0]);
+  const [noteCategory, setNoteCategory] = useState<string>(AG_ACTION_GROUPS[0].label);
   const [customStatusInput, setCustomStatusInput] = useState<string>('');
   const [contactDateInput, setContactDateInput] = useState<string>('');
+  const [nextFollowupInput, setNextFollowupInput] = useState<string>('');
   const [noteDetail, setNoteDetail] = useState<string>('');
   const [savingNote, setSavingNote] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -224,15 +281,25 @@ export default function AgPortfolioPage() {
 
   function showToast(type: 'success' | 'error', text: string) {
     setToast({ type, text });
-    setTimeout(() => setToast(null), 3500);
+    setTimeout(() => setToast(null), 4000);
+  }
+
+  function handleActionCategoryChange(nextCat: string) {
+    setNoteCategory(nextCat);
+    const found = AG_ACTION_GROUPS.find((g) => g.label === nextCat);
+    const baseIso = contactDateInput || todayStr || buildIsoFromDate(new Date());
+    if (found?.suggestNextYearFollowup && !nextFollowupInput) {
+      setNextFollowupInput(addMonthsIso(baseIso, 10));
+    }
   }
 
   function openReportModal(unit: BHubUnit) {
     const fallbackToday = todayStr || buildIsoFromDate(new Date());
     setNoteTarget(unit);
-    setNoteCategory(AG_ACTION_OPTIONS[0]);
+    setNoteCategory(AG_ACTION_GROUPS[0].label);
     setCustomStatusInput('');
     setContactDateInput(fallbackToday);
+    setNextFollowupInput(unit.next_followup_date ? unit.next_followup_date.slice(0, 10) : '');
     setNoteDetail('');
   }
 
@@ -379,7 +446,7 @@ export default function AgPortfolioPage() {
           log.category || 'BHub Assistant อัปเดต'
         }`,
         subtitle: `${summary} (${log.event_date || '-'})`,
-        badgeText: 'BHub Assistant',
+        badgeText: 'Center อัปเดต',
         isUnread: !ackedBellIds.includes(notifId),
       });
     });
@@ -395,7 +462,7 @@ export default function AgPortfolioPage() {
         items.push({
           id: notifId,
           unitId: u.id,
-          title: `${u.project_name} ห้อง ${u.room_no} — มีการแก้ไขข้อมูลจาก BHub Assistant`,
+          title: `${u.project_name} ห้อง ${u.room_no} — มีการแก้ไขข้อมูลจากทีม Center`,
           subtitle: note,
           badgeText: 'อัปเดต',
           isUnread: !ackedBellIds.includes(notifId),
@@ -437,7 +504,7 @@ export default function AgPortfolioPage() {
     const set = new Set<string>();
     careLogs.forEach((log) => {
       const text = `${log.category || ''} ${log.detail_summary || ''}`;
-      if (/ร้องเรียน|ซ่อม|ใบเตือน|ยกเลิก|ข้อพิพาท|ปัญหา/i.test(text)) {
+      if (/ร้องเรียน|ซ่อม|ใบเตือน|ยกเลิก|ข้อพิพาท|ปัญหา|ค่าส่วนกลาง/i.test(text)) {
         if (log.unit_id) set.add(`id:${log.unit_id}`);
         if (log.bhub_code) set.add(`code:${String(log.bhub_code).trim().toLowerCase()}`);
       }
@@ -474,6 +541,7 @@ export default function AgPortfolioPage() {
         issueKeys.has(`code:${String(u.bhub_code || '').trim().toLowerCase()}`);
       if (
         u.portfolio_status === 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)' ||
+        u.portfolio_status === 'ระงับชั่วคราว / ติดปัญหา' ||
         hasLogIssue
       ) {
         issueUnits.push(u);
@@ -537,7 +605,8 @@ export default function AgPortfolioPage() {
           (u.room_no || '').toLowerCase().includes(q) ||
           (u.current_tenant_name || '').toLowerCase().includes(q) ||
           (u.current_owner_name || '').toLowerCase().includes(q) ||
-          (u.last_contact_note || '').toLowerCase().includes(q)
+          (u.last_contact_note || '').toLowerCase().includes(q) ||
+          (u.status_reason || '').toLowerCase().includes(q)
         );
       }
 
@@ -575,27 +644,55 @@ export default function AgPortfolioPage() {
       ? customStatusInput.trim() || 'เงื่อนไขอื่นๆ'
       : noteCategory;
 
+    const matchedGroup = AG_ACTION_GROUPS.find((g) => g.label === noteCategory);
     const fallbackToday = todayStr || buildIsoFromDate(new Date());
     const chosenDateIso = contactDateInput || fallbackToday;
     const formattedContactDate = formatThaiSlashFromIso(chosenDateIso);
+    const formattedNextFollowup = nextFollowupInput
+      ? formatThaiSlashFromIso(nextFollowupInput)
+      : '';
     const contactTimestampIso = new Date(`${chosenDateIso}T12:00:00`).toISOString();
 
     setSavingNote(true);
     try {
       const actor = currentUser?.full_name || currentUser?.name || 'AG';
       const cleanDetail = noteDetail.trim();
-      const summaryLine = `[แจ้ง BHub: ${resolvedCategory}] [วันที่ติดต่อจริง: ${formattedContactDate}] ${cleanDetail} (โดย AG: ${actor})`;
+      const summaryLine = [
+        `[แจ้ง BHub: ${resolvedCategory}]`,
+        `[วันที่ติดต่อจริง: ${formattedContactDate}]`,
+        formattedNextFollowup ? `[นัดทักเจ้าของรอบหน้า: ${formattedNextFollowup}]` : '',
+        `${cleanDetail} (โดย AG: ${actor})`,
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      const unitPatch: Record<string, any> = {
+        last_contact_note: summaryLine,
+        last_contact_at: contactTimestampIso,
+        last_contact_by: actor,
+        status_reason: resolvedCategory,
+        status_reason_note: cleanDetail,
+      };
+      if (nextFollowupInput) {
+        unitPatch.next_followup_date = nextFollowupInput;
+      }
 
       const { error: unitErr } = await supabase
         .from('bhub_units')
-        .update({
-          last_contact_note: summaryLine,
-          last_contact_at: contactTimestampIso,
-          last_contact_by: actor,
-        })
+        .update(unitPatch)
         .eq('id', noteTarget.id);
 
-      if (unitErr) throw unitErr;
+      if (unitErr) {
+        const fallbackErr = await supabase
+          .from('bhub_units')
+          .update({
+            last_contact_note: summaryLine,
+            last_contact_at: contactTimestampIso,
+            last_contact_by: actor,
+          })
+          .eq('id', noteTarget.id);
+        if (fallbackErr.error) throw fallbackErr.error;
+      }
 
       await supabase.from('bhub_unit_care_logs').insert([
         {
@@ -604,17 +701,28 @@ export default function AgPortfolioPage() {
           room_no: noteTarget.room_no || null,
           event_date: chosenDateIso,
           category: resolvedCategory,
-          detail_summary: `${cleanDetail} • วันที่ติดต่อจริง: ${formattedContactDate} • แจ้ง BHub โดย AG: ${actor} (${noteTarget.project_name} ห้อง ${noteTarget.room_no})`,
+          detail_summary: [
+            cleanDetail,
+            `วันที่ติดต่อจริง: ${formattedContactDate}`,
+            formattedNextFollowup ? `นัดทักเจ้าของรอบหน้า: ${formattedNextFollowup}` : '',
+            matchedGroup?.suggestedPortfolioStatus
+              ? `สถานะที่เสนอให้ Center: ${matchedGroup.suggestedPortfolioStatus}`
+              : '',
+            `แจ้ง BHub โดย AG: ${actor} (${noteTarget.project_name} ห้อง ${noteTarget.room_no})`,
+          ]
+            .filter(Boolean)
+            .join(' • '),
         },
       ]);
 
       showToast(
         'success',
-        `แจ้งอัปเดต "${resolvedCategory}" (วันที่ติดต่อ ${formattedContactDate}) สำหรับ ${noteTarget.project_name} ห้อง ${noteTarget.room_no} เรียบร้อยแล้ว`
+        `แจ้งข้อมูล "${resolvedCategory}" (ติดต่อวันที่ ${formattedContactDate}) ส่งตรงถึงทีม Center เรียบร้อยแล้ว`
       );
       setNoteTarget(null);
       setNoteDetail('');
       setCustomStatusInput('');
+      setNextFollowupInput('');
       await loadPortfolioData();
     } catch (err: any) {
       showToast('error', err?.message || 'บันทึกการแจ้งอัปเดตไม่สำเร็จ');
@@ -630,6 +738,8 @@ export default function AgPortfolioPage() {
       </div>
     );
   }
+
+  const selectedActionMeta = AG_ACTION_GROUPS.find((g) => g.label === noteCategory);
 
   return (
     <div className="min-h-screen bg-slate-100 p-4 md:p-8 text-slate-900">
@@ -649,7 +759,7 @@ export default function AgPortfolioPage() {
         <div className="bg-slate-900 text-white p-6 rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1">
             <div className="text-xs font-bold text-amber-300">
-              AG Portfolio &amp; Renewal Alert • แจ้งสถานะต่อสัญญา / ขอยกเลิกสัญญาให้แอดมิน BHub
+              AG Portfolio &amp; Renewal Alert • แจ้งสถานะห้อง / ปัญหา / นัดติดตามเจ้าของให้ทีม Center
             </div>
             <h1 className="text-xl md:text-2xl font-extrabold text-white">
               พอร์ทลูกค้าเก่า &amp; แจ้งเตือนสัญญาใกล้ครบกำหนด
@@ -664,7 +774,7 @@ export default function AgPortfolioPage() {
               <button
                 type="button"
                 onClick={() => setBellOpen((prev) => !prev)}
-                title="แจ้งเตือนเมื่อมีการแก้ไขข้อมูลมาจากทาง BHub Assistant"
+                title="แจ้งเตือนเมื่อมีการแก้ไขข้อมูลมาจากทีม Center"
                 className="relative inline-flex items-center justify-center w-10 h-10 rounded-xl bg-white text-slate-900 hover:bg-amber-100 border border-slate-300 transition cursor-pointer font-bold"
               >
                 <span className="text-base">🔔</span>
@@ -679,7 +789,7 @@ export default function AgPortfolioPage() {
                 <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-300 z-40 overflow-hidden">
                   <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
                     <span className="text-xs font-extrabold text-white">
-                      🔔 อัปเดตจาก BHub Assistant ({agBellItems.length})
+                      🔔 อัปเดตจากทีม Center / BHub ({agBellItems.length})
                     </span>
                     {unreadBellCount > 0 && (
                       <button
@@ -695,7 +805,7 @@ export default function AgPortfolioPage() {
                   <div className="max-h-80 overflow-y-auto divide-y divide-slate-200">
                     {agBellItems.length === 0 ? (
                       <div className="p-5 text-center text-xs font-semibold text-slate-700">
-                        ยังไม่มีการแก้ไขข้อมูลจาก BHub Assistant ในพอร์ทของคุณ
+                        ยังไม่มีการแก้ไขข้อมูลจากทีม Center ในพอร์ทของคุณ
                       </div>
                     ) : (
                       agBellItems.map((item) => (
@@ -876,7 +986,7 @@ export default function AgPortfolioPage() {
                 setHighlightedUnitId(null);
                 setPage(1);
               }}
-              placeholder="ค้นหาเลขห้อง, ผู้เช่า, เจ้าของ, บันทึก..."
+              placeholder="ค้นหาเลขห้อง, ผู้เช่า, เจ้าของ, สาเหตุ..."
               className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-900 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-900"
             />
 
@@ -909,7 +1019,7 @@ export default function AgPortfolioPage() {
                   <th className="py-2.5 px-3 font-extrabold text-white text-right">ค่าเช่า</th>
                   <th className="py-2.5 px-3 font-extrabold text-white">วันหมดสัญญา</th>
                   <th className="py-2.5 px-3 font-extrabold text-white">
-                    ลูกค้า &amp; สถานะแจ้ง BHub ล่าสุด
+                    ลูกค้า &amp; สถานะแจ้งทีม Center ล่าสุด
                   </th>
                   <th className="py-2.5 px-3 font-extrabold text-white text-right">แจ้งอัปเดต</th>
                 </tr>
@@ -944,6 +1054,16 @@ export default function AgPortfolioPage() {
                             {u.portfolio_status || 'ไม่ระบุสถานะ'}
                           </span>
                         </div>
+                        {u.status_reason && (
+                          <div className="text-[10px] font-bold text-rose-800 mt-1">
+                            สาเหตุ: {u.status_reason}
+                          </div>
+                        )}
+                        {u.next_followup_date && (
+                          <div className="text-[10px] font-extrabold text-sky-900 mt-0.5">
+                            🔄 นัดทักเจ้าของ: {formatThaiSlashFromIso(u.next_followup_date)}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-right font-extrabold text-slate-950 whitespace-nowrap">
                         {formatMoney(u.current_rent)}
@@ -982,7 +1102,7 @@ export default function AgPortfolioPage() {
                           onClick={() => openReportModal(u)}
                           className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer"
                         >
-                          + แจ้งสถานะ BHub
+                          + แจ้งสถานะ Center
                         </button>
                       </td>
                     </tr>
@@ -1028,11 +1148,11 @@ export default function AgPortfolioPage() {
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveCareNote}
-            className="bg-white text-slate-900 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-300"
+            className="bg-white text-slate-900 rounded-2xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-300 max-h-[90vh] overflow-y-auto"
           >
             <div>
               <h3 className="text-base font-extrabold text-slate-950">
-                แจ้งอัปเดตสถานะลูกค้าให้แอดมิน BHub
+                แจ้งอัปเดตสถานะห้อง / ปัญหาให้ทีม Center
               </h3>
               <p className="text-xs font-bold text-slate-800 mt-0.5">
                 {noteTarget.project_name} ห้อง {noteTarget.room_no}
@@ -1041,19 +1161,25 @@ export default function AgPortfolioPage() {
 
             <div>
               <label className="block text-xs font-extrabold text-slate-950 mb-1">
-                สถานะ / สิ่งที่ต้องการแจ้งแอดมิน BHub
+                สถานะ / เรื่องที่ต้องการแจ้งทีม Center
               </label>
               <select
                 value={noteCategory}
-                onChange={(e) => setNoteCategory(e.target.value)}
+                onChange={(e) => handleActionCategoryChange(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-slate-900"
               >
-                {AG_ACTION_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt} className="text-slate-950 bg-white">
-                    {opt}
+                {AG_ACTION_GROUPS.map((opt) => (
+                  <option key={opt.label} value={opt.label} className="text-slate-950 bg-white">
+                    {opt.label}
                   </option>
                 ))}
               </select>
+              {selectedActionMeta?.suggestedPortfolioStatus && (
+                <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] font-bold text-sky-950">
+                  📌 ระบบจะส่งแจ้งทีม Center ให้ปรับสถานะพอร์ตเป็น:{' '}
+                  <strong>{selectedActionMeta.suggestedPortfolioStatus}</strong>
+                </div>
+              )}
             </div>
 
             {noteCategory === 'อื่นๆ (ระบุสถานะ / เงื่อนไขเพิ่มเติมเอง)' && (
@@ -1066,35 +1192,49 @@ export default function AgPortfolioPage() {
                   required
                   value={customStatusInput}
                   onChange={(e) => setCustomStatusInput(e.target.value)}
-                  placeholder="เช่น เจ้าของอยู่เองต่อ / รอเจรจาค่าเช่า / เปลี่ยนคู่สัญญา..."
+                  placeholder="เช่น เจ้าของไม่จ่ายค่าส่วนกลาง / รอเจรจาค่าเช่า..."
                   className="w-full px-3 py-2.5 rounded-xl border border-amber-400 bg-amber-50/50 text-xs font-bold text-slate-950 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-900"
                 />
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-extrabold text-slate-950 mb-1">
-                📅 วันที่ติดต่อ / โทรอัปเดตข้อมูลจริง (เลือกย้อนหลังได้)
-              </label>
-              <input
-                type="date"
-                required
-                value={contactDateInput}
-                onChange={(e) => setContactDateInput(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-slate-900"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-extrabold text-slate-950 mb-1">
+                  📅 วันที่ติดต่อจริง (ย้อนหลังได้)
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={contactDateInput}
+                  onChange={(e) => setContactDateInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold text-slate-950 mb-1">
+                  🔄 นัดทักเจ้าของรอบหน้า (ถ้ามี)
+                </label>
+                <input
+                  type="date"
+                  value={nextFollowupInput}
+                  onChange={(e) => setNextFollowupInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-sky-300 bg-sky-50/40 text-xs font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                />
+              </div>
             </div>
 
             <div>
               <label className="block text-xs font-extrabold text-slate-950 mb-1">
-                รายละเอียดเพิ่มเติม (เช่น เจ้าของไปปล่อยเช่าเองแล้ว / ต่อสัญญา / แจ้งย้ายออก)
+                รายละเอียดเพิ่มเติม / สาเหตุที่เจ้าของแจ้ง <span className="text-rose-600">*</span>
               </label>
               <textarea
                 rows={3}
                 required
                 value={noteDetail}
                 onChange={(e) => setNoteDetail(e.target.value)}
-                placeholder="พิมพ์รายละเอียดแจ้งแอดมิน BHub..."
+                placeholder="ระบุสาเหตุชัดเจน เช่น เจ้าของแจ้งดูแลผู้เช่าต่อเอง / เจ้าของค้างค่าส่วนกลาง 2 เดือน / ปล่อยเจ้าอื่นสัญญา 1 ปี ทักใหม่ ต.ค. 70..."
                 className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-950 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-900"
               />
             </div>
@@ -1105,7 +1245,7 @@ export default function AgPortfolioPage() {
                 disabled={savingNote}
                 className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
-                {savingNote ? 'กำลังส่งแจ้งเตือน...' : '✓ ส่งแจ้งแอดมิน BHub'}
+                {savingNote ? 'กำลังส่งแจ้งเตือน...' : '✓ ส่งแจ้งทีม Center & BHub'}
               </button>
               <button
                 type="button"
