@@ -1761,7 +1761,7 @@ export default function BHubAssistantPage() {
         }"`
       );
     }
-    if ((cleanNextFollowup || '') !== ((activeUnit.next_followup_date || '').slice(0, 10))) {
+    if ((cleanNextFollowup || '') !== (activeUnit.next_followup_date || '').slice(0, 10)) {
       diffs.push(
         `วันนัดทักเจ้าของรอบหน้า: "${
           activeUnit.next_followup_date ? formatThaiSlashFromIso(activeUnit.next_followup_date) : '-'
@@ -2173,185 +2173,224 @@ export default function BHubAssistantPage() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-800 antialiased">
-      <header className="bg-white border-b border-slate-200/80 sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-2.5 h-8 rounded-full bg-[#0B2545]" />
-            <div>
-              <h1 className="text-lg sm:text-xl font-bold text-[#0B2545] tracking-tight">
-                แฟ้มประวัติห้อง (BHub Assistant)
-              </h1>
-              <p className="text-xs text-slate-500">
-                บัญชีที่ใช้งานอยู่: <strong className="text-slate-700">{currentAccountLabel}</strong>
-              </p>
+      <header className="bg-white border-b border-slate-200/90 sticky top-0 z-20 shadow-2xs">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3.5 space-y-3">
+          {/* แถวที่ 1: ชื่อหน้า + บัญชีที่ใช้งาน + ปุ่มรีเฟรช / กลับ Dashboard */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-2.5 h-9 rounded-full bg-[#0B2545]" />
+              <div>
+                <h1 className="text-lg sm:text-xl font-extrabold text-[#0B2545] tracking-tight">
+                  แฟ้มประวัติห้อง (BHub Assistant)
+                </h1>
+                <p className="text-xs text-slate-500">
+                  บัญชีที่ใช้งานอยู่:{' '}
+                  <strong className="text-slate-700">{currentAccountLabel}</strong>
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={loadAllTables}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-bold transition cursor-pointer"
+              >
+                <span>🔄</span>
+                <span>รีเฟรชข้อมูล</span>
+              </button>
+
+              <Link
+                href="/"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white text-xs font-bold shadow-2xs transition"
+              >
+                <span>←</span>
+                <span>กลับ Dashboard</span>
+              </Link>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <Link
-              href="/care-tracker"
-              className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition"
-            >
-              🛠️ ติดตามงาน &amp; คิดค่าน้ำ/ประกัน
-            </Link>
-
-            <button
-              type="button"
-              onClick={() => {
-                setWinbackDueOnly((prev) => !prev);
-                setStatusFilter('ALL');
-              }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ${
-                winbackDueOnly
-                  ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                  : 'bg-sky-50 hover:bg-sky-100 text-sky-950 border-sky-200'
-              }`}
-            >
-              <span>🔄 ครบกำหนดทักเจ้าของเก่า</span>
-              <span className="px-2 py-0.5 rounded-full bg-sky-700 text-white text-[11px] font-bold">
-                {winbackDueUnits.length}
-              </span>
-            </button>
-
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setBellOpen((prev) => !prev)}
-                className="relative px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
+          {/* แถวที่ 2: แถบเมนูเครื่องมือ & แจ้งเตือนด่วน */}
+          <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            {/* กลุ่มซ้าย: งานปฏิบัติการ & การแจ้งเตือน */}
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/care-tracker"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold shadow-2xs transition"
               >
-                <span>🔔</span>
-                <span>แจ้งเตือนจาก AG</span>
-                {unreadAssistantBellCount > 0 && (
-                  <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-extrabold">
-                    {unreadAssistantBellCount}
-                  </span>
-                )}
-              </button>
+                <span>🛠️</span>
+                <span>ติดตามงาน &amp; คิดค่าน้ำ/ประกัน</span>
+              </Link>
 
-              {bellOpen && (
-                <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-start justify-center pt-20 px-4">
-                  <div className="w-full max-w-lg rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-300 overflow-hidden">
-                    <div className="bg-[#0B2545] text-white px-4 py-3 flex items-center justify-between gap-2">
-                      <span className="text-xs sm:text-sm font-extrabold text-white">
-                        🔔 รายการแจ้งเตือนจาก AG ({assistantBellItems.length})
-                      </span>
-                      <div className="flex items-center gap-3">
-                        {unreadAssistantBellCount > 0 && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setBellOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold transition cursor-pointer"
+                >
+                  <span>🔔</span>
+                  <span>แจ้งเตือนจาก AG</span>
+                  {unreadAssistantBellCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold leading-none">
+                      {unreadAssistantBellCount}
+                    </span>
+                  )}
+                </button>
+
+                {bellOpen && (
+                  <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-start justify-center pt-20 px-4">
+                    <div className="w-full max-w-lg rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-300 overflow-hidden">
+                      <div className="bg-[#0B2545] text-white px-4 py-3 flex items-center justify-between gap-2">
+                        <span className="text-xs sm:text-sm font-extrabold text-white">
+                          🔔 รายการแจ้งเตือนจาก AG ({assistantBellItems.length})
+                        </span>
+                        <div className="flex items-center gap-3">
+                          {unreadAssistantBellCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                markAssistantBellIdsRead(assistantBellItems.map((i) => i.id))
+                              }
+                              className="text-xs font-bold text-amber-300 hover:underline cursor-pointer"
+                            >
+                              อ่านทั้งหมด
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() =>
-                              markAssistantBellIdsRead(assistantBellItems.map((i) => i.id))
-                            }
-                            className="text-xs font-bold text-amber-300 hover:underline cursor-pointer"
+                            onClick={() => setBellOpen(false)}
+                            className="text-xs font-bold text-slate-200 hover:text-white cursor-pointer"
                           >
-                            อ่านทั้งหมด
+                            ปิด ✕
                           </button>
+                        </div>
+                      </div>
+
+                      <div className="max-h-96 overflow-y-auto divide-y divide-slate-200 bg-white">
+                        {assistantBellItems.length === 0 ? (
+                          <div className="p-6 text-center text-xs sm:text-sm font-semibold text-slate-700">
+                            ยังไม่มีรายการแจ้งสถานะหรือปัญหาจาก AG
+                          </div>
+                        ) : (
+                          assistantBellItems.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => handleSelectBellItem(item)}
+                              className={`w-full text-left p-4 hover:bg-sky-50 transition cursor-pointer space-y-1.5 ${
+                                item.isUnread ? 'bg-amber-50' : 'bg-white'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-xs sm:text-sm font-extrabold text-[#0B2545]">
+                                  🏢 {item.roomTitle}
+                                </span>
+                                <span className="px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[11px] font-extrabold shrink-0">
+                                  {item.actionText}
+                                </span>
+                              </div>
+                              <div className="text-xs font-bold text-slate-900">
+                                👤 ส่งโดย: {item.senderAg} • 📅 {item.dateText}
+                                {item.nextFollowupIso
+                                  ? ` • 🔄 นัดทัก: ${formatThaiSlashFromIso(item.nextFollowupIso)}`
+                                  : ''}
+                              </div>
+                              <div className="text-xs font-medium text-slate-700 whitespace-pre-line break-words">
+                                {item.detailText}
+                              </div>
+                            </button>
+                          ))
                         )}
-                        <button
-                          type="button"
-                          onClick={() => setBellOpen(false)}
-                          className="text-xs font-bold text-slate-200 hover:text-white cursor-pointer"
-                        >
-                          ปิด ✕
-                        </button>
                       </div>
                     </div>
-
-                    <div className="max-h-96 overflow-y-auto divide-y divide-slate-200 bg-white">
-                      {assistantBellItems.length === 0 ? (
-                        <div className="p-6 text-center text-xs sm:text-sm font-semibold text-slate-700">
-                          ยังไม่มีรายการแจ้งสถานะหรือปัญหาจาก AG
-                        </div>
-                      ) : (
-                        assistantBellItems.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => handleSelectBellItem(item)}
-                            className={`w-full text-left p-4 hover:bg-sky-50 transition cursor-pointer space-y-1.5 ${
-                              item.isUnread ? 'bg-amber-50' : 'bg-white'
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <span className="text-xs sm:text-sm font-extrabold text-[#0B2545]">
-                                🏢 {item.roomTitle}
-                              </span>
-                              <span className="px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[11px] font-extrabold shrink-0">
-                                {item.actionText}
-                              </span>
-                            </div>
-                            <div className="text-xs font-bold text-slate-900">
-                              👤 ส่งโดย: {item.senderAg} • 📅 {item.dateText}
-                              {item.nextFollowupIso
-                                ? ` • 🔄 นัดทัก: ${formatThaiSlashFromIso(item.nextFollowupIso)}`
-                                : ''}
-                            </div>
-                            <div className="text-xs font-medium text-slate-700 whitespace-pre-line break-words">
-                              {item.detailText}
-                            </div>
-                          </button>
-                        ))
-                      )}
-                    </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowAlertsDrawer((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  showAlertsDrawer
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : totalAlerts > 0
+                    ? 'bg-amber-50/90 border-amber-200 text-amber-900 hover:bg-amber-100/80'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <span>⏳</span>
+                <span>หมดสัญญา 45/30 วัน</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold leading-none ${
+                    showAlertsDrawer
+                      ? 'bg-white text-amber-700'
+                      : 'bg-amber-500 text-white'
+                  }`}
+                >
+                  {totalAlerts}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setWinbackDueOnly((prev) => !prev);
+                  setStatusFilter('ALL');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  winbackDueOnly
+                    ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                    : 'bg-sky-50 hover:bg-sky-100 text-sky-950 border-sky-200'
+                }`}
+              >
+                <span>🔄</span>
+                <span>ครบกำหนดทักเจ้าของเก่า</span>
+                <span className="px-1.5 py-0.5 rounded-full bg-sky-700 text-white text-[10px] font-extrabold leading-none">
+                  {winbackDueUnits.length}
+                </span>
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowTransferReport((prev) => !prev)}
-              className="px-3.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-950 text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
-            >
-              <span>🔄 ประวัติการโอนห้อง</span>
-              <span className="px-2 py-0.5 rounded-full bg-indigo-700 text-white text-[11px] font-bold">
-                {transferredRoomsSummary.length}
-              </span>
-            </button>
+            {/* กลุ่มขวา: ประวัติโอนห้อง & เมนูจัดการระบบ */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowTransferReport((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                  showTransferReport
+                    ? 'bg-indigo-700 text-white border-indigo-700'
+                    : 'bg-indigo-50 border-indigo-200 hover:bg-indigo-100 text-indigo-950'
+                }`}
+              >
+                <span>📋</span>
+                <span>ประวัติการโอนห้อง</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold leading-none ${
+                    showTransferReport
+                      ? 'bg-white text-indigo-800'
+                      : 'bg-indigo-700 text-white'
+                  }`}
+                >
+                  {transferredRoomsSummary.length}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setShowAlertsDrawer((prev) => !prev)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer flex items-center gap-2 ${
-                totalAlerts > 0
-                  ? 'bg-amber-50/90 border-amber-200 text-amber-900 hover:bg-amber-100/80'
-                  : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <span>⏳ หมดสัญญา 45/30 วัน</span>
-              <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[11px] font-bold">
-                {totalAlerts}
-              </span>
-            </button>
+              <Link
+                href="/employees"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-950 text-xs font-bold transition"
+              >
+                <span>👥</span>
+                <span>พนักงาน &amp; สถานะ</span>
+              </Link>
 
-            <button
-              type="button"
-              onClick={loadAllTables}
-              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-semibold transition cursor-pointer"
-            >
-              รีเฟรช
-            </button>
-
-            <Link
-              href="/employees"
-              className="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold transition"
-            >
-              👥 พนักงาน &amp; สถานะ
-            </Link>
-
-            <Link
-              href="/executive"
-              className="px-3.5 py-2 rounded-xl bg-sky-50 border border-sky-200 hover:bg-sky-100 text-sky-900 text-xs font-semibold transition"
-            >
-              📊 ภาพรวมผู้บริหาร
-            </Link>
-
-            <Link
-              href="/"
-              className="px-3.5 py-2 rounded-xl bg-[#0B2545] hover:bg-[#143968] text-white text-xs font-semibold transition"
-            >
-              ← Dashboard
-            </Link>
+              <Link
+                href="/executive"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-50 border border-sky-200 hover:bg-sky-100 text-sky-950 text-xs font-bold transition"
+              >
+                <span>📊</span>
+                <span>ภาพรวมผู้บริหาร</span>
+              </Link>
+            </div>
           </div>
         </div>
       </header>
@@ -3328,7 +3367,6 @@ export default function BHubAssistantPage() {
                       </div>
                     </div>
 
-                    {/* สาเหตุสถานะ / ปัญหา และวันนัดทักเจ้าของรอบถัดไป (Win-Back / Re-Check) */}
                     <div className="p-4 rounded-xl bg-amber-50/40 border border-amber-200/80 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-bold text-[#0B2545]">
