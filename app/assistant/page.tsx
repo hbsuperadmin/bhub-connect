@@ -29,6 +29,9 @@ interface BHubUnit {
   floor_no?: string | null;
   system_entry_date?: string | null;
   portfolio_status: string;
+  status_reason?: string | null;
+  status_reason_note?: string | null;
+  next_followup_date?: string | null;
   current_owner_name?: string | null;
   current_owner_phone?: string | null;
   owner_mode?: string | null;
@@ -132,6 +135,8 @@ interface AssistantBellItem {
   roomTitle: string;
   senderAg: string;
   actionText: string;
+  suggestedStatus?: string;
+  nextFollowupIso?: string;
   detailText: string;
   dateText: string;
   isUnread: boolean;
@@ -139,10 +144,23 @@ interface AssistantBellItem {
 
 const PORTFOLIO_STATUS_OPTIONS = [
   'เช่าปกติ',
-  'เจ้าของอยู่เอง',
-  'ครบกำหนดแล้วย้ายออก',
-  'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)',
-  'หลุดจากสต็อก',
+  'ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)',
+  'ระงับชั่วคราว / ติดปัญหา',
+  'เจ้าของอยู่เอง / เก็บไว้ใช้เอง',
+  'เจ้าของดูแลผู้เช่าต่อเอง / ปล่อยกับเจ้าอื่น',
+  'ขายห้องแล้ว / ยุติการดูแลถาวร',
+] as const;
+
+const STATUS_REASON_PRESETS = [
+  'ครบกำหนดแล้วย้ายออก (ห้องว่างพร้อมปล่อย)',
+  'เจ้าของดูแลผู้เช่าต่อเอง (ไม่ต่อสัญญาผ่านบริษัท)',
+  'เจ้าของปล่อยเช่ากับเจ้าอื่น / ปล่อยเองได้ผู้เช่าแล้ว',
+  'เจ้าของไม่จ่ายค่าส่วนกลาง',
+  'เจ้าของไม่ใช้บริการต่อ (เรื่องค่าบริการ / เงื่อนไข)',
+  'เจ้าของขอกลับมาอยู่เอง / เก็บไว้ใช้เอง',
+  'เจ้าของขายห้องแล้ว / เปลี่ยนเจ้าของใหม่',
+  'ห้องรอซ่อมแซม / เคลียร์ปัญหาหน้างาน',
+  'อื่นๆ (ระบุรายละเอียดเพิ่มเติม)',
 ] as const;
 
 const PC_STATUS_OPTIONS = ['ยังทำงานอยู่', 'ลาออก (ส่งคลังกลาง)'] as const;
@@ -176,6 +194,20 @@ function getTodayIso(referenceDate?: Date): string {
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
   return `${yyyy}-${mm}-${dd}`;
+}
+
+function addMonthsIso(baseIso: string, months: number): string {
+  const parts = baseIso.slice(0, 10).split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return '';
+  const dt = new Date(parts[0], parts[1] - 1 + months, parts[2]);
+  return getTodayIso(dt);
+}
+
+function formatThaiSlashFromIso(dateIso?: string | null): string {
+  if (!dateIso) return '-';
+  const parts = dateIso.slice(0, 10).split('-');
+  if (parts.length !== 3) return dateIso;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
 function compactSearchText(text?: string | null): string {
@@ -225,14 +257,16 @@ function getStatusBadgeStyle(status: string): string {
   switch (status) {
     case 'เช่าปกติ':
       return 'bg-emerald-100/90 text-emerald-800 border-emerald-300';
-    case 'เจ้าของอยู่เอง':
-      return 'bg-indigo-100 text-indigo-900 border-indigo-300';
-    case 'ครบกำหนดแล้วย้ายออก':
-      return 'bg-slate-200/80 text-slate-800 border-slate-300';
-    case 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)':
-      return 'bg-amber-100 text-amber-900 border-amber-300';
-    case 'หลุดจากสต็อก':
+    case 'ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)':
+      return 'bg-sky-100 text-sky-900 border-sky-300';
+    case 'ระงับชั่วคราว / ติดปัญหา':
       return 'bg-rose-100 text-rose-800 border-rose-300';
+    case 'เจ้าของอยู่เอง / เก็บไว้ใช้เอง':
+      return 'bg-indigo-100 text-indigo-900 border-indigo-300';
+    case 'เจ้าของดูแลผู้เช่าต่อเอง / ปล่อยกับเจ้าอื่น':
+      return 'bg-amber-100 text-amber-900 border-amber-300';
+    case 'ขายห้องแล้ว / ยุติการดูแลถาวร':
+      return 'bg-slate-200/80 text-slate-800 border-slate-300';
     default:
       return 'bg-slate-100 text-slate-700 border-slate-200';
   }
@@ -242,17 +276,37 @@ function getStatusSelectStyle(status: string): string {
   switch (status) {
     case 'เช่าปกติ':
       return 'bg-emerald-50 text-emerald-900 border-emerald-300 font-bold';
-    case 'เจ้าของอยู่เอง':
-      return 'bg-indigo-50 text-indigo-950 border-indigo-300 font-bold';
-    case 'ครบกำหนดแล้วย้ายออก':
-      return 'bg-slate-100 text-slate-800 border-slate-300 font-bold';
-    case 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)':
-      return 'bg-amber-50 text-amber-900 border-amber-300 font-bold';
-    case 'หลุดจากสต็อก':
+    case 'ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)':
+      return 'bg-sky-50 text-sky-950 border-sky-300 font-bold';
+    case 'ระงับชั่วคราว / ติดปัญหา':
       return 'bg-rose-50 text-rose-900 border-rose-300 font-bold';
+    case 'เจ้าของอยู่เอง / เก็บไว้ใช้เอง':
+      return 'bg-indigo-50 text-indigo-950 border-indigo-300 font-bold';
+    case 'เจ้าของดูแลผู้เช่าต่อเอง / ปล่อยกับเจ้าอื่น':
+      return 'bg-amber-50 text-amber-950 border-amber-300 font-bold';
+    case 'ขายห้องแล้ว / ยุติการดูแลถาวร':
+      return 'bg-slate-100 text-slate-800 border-slate-300 font-bold';
     default:
       return 'bg-slate-50 text-slate-800 border-slate-200 font-semibold';
   }
+}
+
+function inferSuggestedStatusFromAction(actionText?: string | null): string | undefined {
+  const t = String(actionText || '');
+  if (!t) return undefined;
+  if (t.includes('ต่อสัญญา')) return 'เช่าปกติ';
+  if (t.includes('ไม่ต่อสัญญา') || t.includes('ย้ายออก') || t.includes('พร้อมปล่อย')) {
+    return 'ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)';
+  }
+  if (t.includes('ดูแลผู้เช่าต่อเอง') || t.includes('เจ้าอื่น') || t.includes('ไม่ใช้บริการต่อ')) {
+    return 'เจ้าของดูแลผู้เช่าต่อเอง / ปล่อยกับเจ้าอื่น';
+  }
+  if (t.includes('ค่าส่วนกลาง') || t.includes('ซ่อมแซม') || t.includes('ปัญหา')) {
+    return 'ระงับชั่วคราว / ติดปัญหา';
+  }
+  if (t.includes('อยู่เอง')) return 'เจ้าของอยู่เอง / เก็บไว้ใช้เอง';
+  if (t.includes('ขายห้อง')) return 'ขายห้องแล้ว / ยุติการดูแลถาวร';
+  return undefined;
 }
 
 function isInvoiceForUnit(inv: SalesInvoiceRow, unit: BHubUnit): boolean {
@@ -304,6 +358,7 @@ export default function BHubAssistantPage() {
   const [employeeFilter, setEmployeeFilter] = useState<string>('ALL');
   const [groupFilter, setGroupFilter] = useState<'ALL' | 'CREATED' | 'PENDING'>('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [winbackDueOnly, setWinbackDueOnly] = useState(false);
   const [monthFilter, setMonthFilter] = useState<string>('');
   const [monthField, setMonthField] = useState<'LEASE_END' | 'ENTRY_DATE'>('LEASE_END');
   const [selectedUnitId, setSelectedUnitId] = useState<string>('');
@@ -311,7 +366,7 @@ export default function BHubAssistantPage() {
 
   const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'LEASES' | 'CARE' | 'EDITS'>('OVERVIEW');
   const [showAlertsDrawer, setShowAlertsDrawer] = useState(false);
-  const [showTransferReport, setShowTransferReport] = useState(true);
+  const [showTransferReport, setShowTransferReport] = useState(false);
   const [showAddLeaseForm, setShowAddLeaseForm] = useState(false);
   const [showAddCareForm, setShowAddCareForm] = useState(false);
   const [notifyingTransferId, setNotifyingTransferId] = useState<string | null>(null);
@@ -325,6 +380,9 @@ export default function BHubAssistantPage() {
   const [floorNoInput, setFloorNoInput] = useState('');
   const [agPcInput, setAgPcInput] = useState('');
   const [portfolioStatus, setPortfolioStatus] = useState<string>(PORTFOLIO_STATUS_OPTIONS[0]);
+  const [statusReasonInput, setStatusReasonInput] = useState<string>('');
+  const [statusReasonNoteInput, setStatusReasonNoteInput] = useState<string>('');
+  const [nextFollowupDateInput, setNextFollowupDateInput] = useState<string>('');
   const [ownerMode, setOwnerMode] = useState<string>(OWNER_MODE_OPTIONS[0]);
   const [currentOwnerName, setCurrentOwnerName] = useState('');
   const [currentOwnerPhone, setCurrentOwnerPhone] = useState('');
@@ -622,6 +680,17 @@ export default function BHubAssistantPage() {
         : matchedUnit?.ag_pc || 'AG ผู้ดูแลพอร์ท';
 
       const actionText = log.category || 'แจ้งอัปเดตสถานะลูกค้า';
+      const nextFollowupMatch = summary.match(/นัดทักเจ้าของรอบหน้า:\s*(\d{2}\/\d{2}\/\d{4})/i);
+      let nextFollowupIso = matchedUnit?.next_followup_date
+        ? matchedUnit.next_followup_date.slice(0, 10)
+        : '';
+      if (nextFollowupMatch && nextFollowupMatch[1]) {
+        const parts = nextFollowupMatch[1].split('/');
+        if (parts.length === 3) {
+          nextFollowupIso = `${parts[2]}-${parts[1]}-${parts[0]}`;
+        }
+      }
+
       const cleanDetail = summary
         .replace(/•?\s*แจ้ง\s*BHub\s*โดย\s*AG:\s*[^\n]+/i, '')
         .trim();
@@ -633,6 +702,8 @@ export default function BHubAssistantPage() {
         roomTitle,
         senderAg,
         actionText,
+        suggestedStatus: inferSuggestedStatusFromAction(actionText),
+        nextFollowupIso,
         detailText: cleanDetail || summary,
         dateText: log.event_date || '-',
         isUnread: !ackedBellIds.includes(notifId),
@@ -650,6 +721,8 @@ export default function BHubAssistantPage() {
           roomTitle: `${u.project_name} ห้อง ${u.room_no}`,
           senderAg: u.last_contact_by || u.ag_pc || 'AG ผู้ดูแลพอร์ท',
           actionText: tagMatch[1].trim(),
+          suggestedStatus: inferSuggestedStatusFromAction(tagMatch[1]),
+          nextFollowupIso: u.next_followup_date ? u.next_followup_date.slice(0, 10) : '',
           detailText: note,
           dateText: u.last_contact_at ? u.last_contact_at.slice(0, 10) : '-',
           isUnread: !ackedBellIds.includes(notifId),
@@ -682,6 +755,7 @@ export default function BHubAssistantPage() {
     setBellOpen(false);
     if (item.unitId) {
       setStatusFilter('ALL');
+      setWinbackDueOnly(false);
       setProjectFilter('ALL');
       setEmployeeFilter('ALL');
       setGroupFilter('ALL');
@@ -689,6 +763,21 @@ export default function BHubAssistantPage() {
       setSearch('');
       setSelectedUnitId(item.unitId);
       setActiveTab('OVERVIEW');
+
+      if (item.suggestedStatus) {
+        setPortfolioStatus(item.suggestedStatus);
+      }
+      if (item.actionText && !statusReasonInput) {
+        setStatusReasonInput(item.actionText);
+      }
+      if (item.nextFollowupIso) {
+        setNextFollowupDateInput(item.nextFollowupIso);
+      }
+      if (!editReasonInput) {
+        setEditReasonInput(
+          `รับเรื่องจาก AG (${item.senderAg}): ${item.actionText} • ${item.detailText}`
+        );
+      }
     }
   }
 
@@ -1065,6 +1154,15 @@ export default function BHubAssistantPage() {
     return false;
   }
 
+  const winbackDueUnits = useMemo(() => {
+    if (!todayStr) return [];
+    return units.filter((u) => {
+      if (!u.next_followup_date) return false;
+      const days = calculateDaysUntil(u.next_followup_date, todayStr);
+      return days !== null && days <= 14;
+    });
+  }, [units, todayStr]);
+
   const filteredUnits = useMemo(() => {
     return units.filter((u) => {
       const hasCenterAssignee = Boolean(u.center_assignee && u.center_assignee.trim());
@@ -1078,6 +1176,12 @@ export default function BHubAssistantPage() {
         if (!matchesSelectedAssignee) {
           return false;
         }
+      }
+
+      if (winbackDueOnly) {
+        if (!u.next_followup_date) return false;
+        const days = calculateDaysUntil(u.next_followup_date, todayStr);
+        if (days === null || days > 14) return false;
       }
 
       if (statusFilter !== 'ALL' && u.portfolio_status !== statusFilter) return false;
@@ -1110,7 +1214,9 @@ export default function BHubAssistantPage() {
           (u.room_no || '').toLowerCase().includes(q) ||
           (u.current_owner_name || '').toLowerCase().includes(q) ||
           (u.current_tenant_name || '').toLowerCase().includes(q) ||
-          (u.latest_lease_end || '').toLowerCase().includes(q);
+          (u.latest_lease_end || '').toLowerCase().includes(q) ||
+          (u.status_reason || '').toLowerCase().includes(q) ||
+          (u.status_reason_note || '').toLowerCase().includes(q);
 
         if (!basicMatch && !matchesEmployeeQuery(u, q)) {
           return false;
@@ -1126,6 +1232,8 @@ export default function BHubAssistantPage() {
     employeeFilter,
     groupFilter,
     statusFilter,
+    winbackDueOnly,
+    todayStr,
     monthFilter,
     monthField,
     employeeNameGroups,
@@ -1195,6 +1303,11 @@ export default function BHubAssistantPage() {
     setFloorNoInput(activeUnit.floor_no || '');
     setAgPcInput(activeUnit.ag_pc || '');
     setPortfolioStatus(activeUnit.portfolio_status || PORTFOLIO_STATUS_OPTIONS[0]);
+    setStatusReasonInput(activeUnit.status_reason || '');
+    setStatusReasonNoteInput(activeUnit.status_reason_note || '');
+    setNextFollowupDateInput(
+      activeUnit.next_followup_date ? activeUnit.next_followup_date.slice(0, 10) : ''
+    );
     setOwnerMode(activeUnit.owner_mode || OWNER_MODE_OPTIONS[0]);
     setCurrentOwnerName(activeUnit.current_owner_name || '');
     setCurrentOwnerPhone(activeUnit.current_owner_phone || '');
@@ -1318,10 +1431,10 @@ export default function BHubAssistantPage() {
 
     if (portfolioStatus === 'เช่าปกติ') {
       reasons.push('ห้องยังอยู่ในสถานะเช่าปกติ มีฐานค่าเช่าและต้องดูแลต่อเนื่อง');
-    } else if (portfolioStatus === 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)') {
-      reasons.push('เป็นเคสยกเลิก/มีปัญหาที่กำลังหาลูกค้าใหม่ ต้องเร่งประสานต่อทันที');
-    } else if (portfolioStatus === 'ครบกำหนดแล้วย้ายออก') {
-      reasons.push('ครบกำหนดย้ายออกแล้ว ต้องติดตามตรวจรับห้อง คืนเงินประกัน และหาผู้เช่ารอบใหม่');
+    } else if (portfolioStatus === 'ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)') {
+      reasons.push('ห้องว่างพร้อมปล่อย — ส่งต่อให้ทีมเช่า/ขายเปิดรับลูกค้าใหม่ได้ทันที');
+    } else if (portfolioStatus === 'ระงับชั่วคราว / ติดปัญหา') {
+      reasons.push('ห้องติดปัญหา/ระงับชั่วคราว — ต้องติดตามแก้ไขสาเหตุก่อนปล่อยเช่าต่อ');
     }
 
     return {
@@ -1440,10 +1553,11 @@ export default function BHubAssistantPage() {
   const summaryCounts = useMemo(() => {
     const counts: Record<string, number> = {
       'เช่าปกติ': 0,
-      'เจ้าของอยู่เอง': 0,
-      'ครบกำหนดแล้วย้ายออก': 0,
-      'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)': 0,
-      'หลุดจากสต็อก': 0,
+      'ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)': 0,
+      'ระงับชั่วคราว / ติดปัญหา': 0,
+      'เจ้าของอยู่เอง / เก็บไว้ใช้เอง': 0,
+      'เจ้าของดูแลผู้เช่าต่อเอง / ปล่อยกับเจ้าอื่น': 0,
+      'ขายห้องแล้ว / ยุติการดูแลถาวร': 0,
     };
     units.forEach((u) => {
       if (counts[u.portfolio_status] !== undefined) counts[u.portfolio_status] += 1;
@@ -1458,7 +1572,7 @@ export default function BHubAssistantPage() {
     if (!todayStr) return { alert45List: list45, alert30List: list30 };
 
     units.forEach((u) => {
-      if (u.portfolio_status === 'หลุดจากสต็อก') return;
+      if (u.portfolio_status === 'ขายห้องแล้ว / ยุติการดูแลถาวร') return;
       const daysLeft = calculateDaysUntil(u.latest_lease_end, todayStr);
       if (daysLeft === null || daysLeft < 0) return;
       if (daysLeft <= 30) list30.push({ unit: u, daysLeft });
@@ -1610,6 +1724,9 @@ export default function BHubAssistantPage() {
     const cleanRoomNo = roomNoInput.trim() || activeUnit.room_no;
     const cleanFloorNo = floorNoInput.trim() || null;
     const cleanAgPc = agPcInput.trim() || null;
+    const cleanStatusReason = statusReasonInput.trim() || null;
+    const cleanStatusReasonNote = statusReasonNoteInput.trim() || null;
+    const cleanNextFollowup = nextFollowupDateInput.trim() || null;
     const rentNumber = currentRent.trim() === '' ? null : Number(currentRent);
     const effectiveAssignee =
       pcStatus === 'ลาออก (ส่งคลังกลาง)'
@@ -1633,6 +1750,23 @@ export default function BHubAssistantPage() {
     }
     if (portfolioStatus !== (activeUnit.portfolio_status || '')) {
       diffs.push(`สถานะพอร์ท: "${activeUnit.portfolio_status || '-'}" → "${portfolioStatus}"`);
+    }
+    if ((cleanStatusReason || '') !== (activeUnit.status_reason || '')) {
+      diffs.push(`สาเหตุ: "${activeUnit.status_reason || '-'}" → "${cleanStatusReason || '-'}"`);
+    }
+    if ((cleanStatusReasonNote || '') !== (activeUnit.status_reason_note || '')) {
+      diffs.push(
+        `รายละเอียดสาเหตุ: "${activeUnit.status_reason_note || '-'}" → "${
+          cleanStatusReasonNote || '-'
+        }"`
+      );
+    }
+    if ((cleanNextFollowup || '') !== ((activeUnit.next_followup_date || '').slice(0, 10))) {
+      diffs.push(
+        `วันนัดทักเจ้าของรอบหน้า: "${
+          activeUnit.next_followup_date ? formatThaiSlashFromIso(activeUnit.next_followup_date) : '-'
+        }" → "${cleanNextFollowup ? formatThaiSlashFromIso(cleanNextFollowup) : '-'}"`
+      );
     }
     if ((currentOwnerName.trim() || '') !== (activeUnit.current_owner_name || '')) {
       diffs.push(
@@ -1696,13 +1830,16 @@ export default function BHubAssistantPage() {
     try {
       const nowIso = new Date().toISOString();
       const reasonClean = editReasonInput.trim();
-      const payload = {
+      const payload: Record<string, any> = {
         project_name: cleanProjectName,
         project_name_raw: activeUnit.project_name_raw || activeUnit.project_name,
         room_no: cleanRoomNo,
         floor_no: cleanFloorNo,
         ag_pc: cleanAgPc,
         portfolio_status: portfolioStatus,
+        status_reason: cleanStatusReason,
+        status_reason_note: cleanStatusReasonNote,
+        next_followup_date: cleanNextFollowup,
         owner_mode: ownerMode,
         current_owner_name: currentOwnerName.trim() || null,
         current_owner_phone: currentOwnerPhone.trim() || null,
@@ -1723,8 +1860,33 @@ export default function BHubAssistantPage() {
         .select('*')
         .single();
 
-      if (error) throw error;
-      if (data) {
+      if (error) {
+        const fallbackPayload = { ...payload };
+        delete fallbackPayload.status_reason;
+        delete fallbackPayload.status_reason_note;
+        delete fallbackPayload.next_followup_date;
+        const fallbackRes = await supabase
+          .from('bhub_units')
+          .update(fallbackPayload)
+          .eq('id', activeUnit.id)
+          .select('*')
+          .single();
+        if (fallbackRes.error) throw fallbackRes.error;
+        if (fallbackRes.data) {
+          setUnits((prev) =>
+            prev.map((u) =>
+              u.id === activeUnit.id
+                ? {
+                    ...(fallbackRes.data as BHubUnit),
+                    status_reason: cleanStatusReason,
+                    status_reason_note: cleanStatusReasonNote,
+                    next_followup_date: cleanNextFollowup,
+                  }
+                : u
+            )
+          );
+        }
+      } else if (data) {
         setCenterAssignee(effectiveAssignee || '');
         setUnits((prev) => prev.map((u) => (u.id === activeUnit.id ? (data as BHubUnit) : u)));
       }
@@ -1940,6 +2102,11 @@ export default function BHubAssistantPage() {
         activeUnit.has_resident_group ? 'สร้างกลุ่มเรียบร้อยแล้ว ✓' : 'ยังไม่สร้างกลุ่ม'
       }`,
       `สถานะ: ${portfolioStatus} | ค่าเช่าปัจจุบัน: ${formatMoney(Number(currentRent || 0))}`,
+      statusReasonInput.trim() ? `สาเหตุ: ${statusReasonInput.trim()}` : '',
+      statusReasonNoteInput.trim() ? `รายละเอียดสาเหตุ: ${statusReasonNoteInput.trim()}` : '',
+      nextFollowupDateInput.trim()
+        ? `นัดทักเจ้าของรอบหน้า: ${formatThaiSlashFromIso(nextFollowupDateInput.trim())}`
+        : '',
       `เจ้าของ: ${currentOwnerName || '-'} (${currentOwnerPhone || '-'}) • ${ownerMode}`,
       `ผู้เช่า: ${currentTenantName || '-'} (${currentTenantPhone || '-'})`,
       `AG(PC): ${agPcInput || activeUnit.ag_pc || '-'} (${pcStatus})${
@@ -1968,6 +2135,9 @@ export default function BHubAssistantPage() {
     todayStr,
     activeUnitCareLogs,
     portfolioStatus,
+    statusReasonInput,
+    statusReasonNoteInput,
+    nextFollowupDateInput,
     currentRent,
     currentOwnerName,
     currentOwnerPhone,
@@ -1995,6 +2165,7 @@ export default function BHubAssistantPage() {
     projectFilter !== 'ALL' ||
     employeeFilter !== 'ALL' ||
     groupFilter !== 'ALL' ||
+    winbackDueOnly ||
     Boolean(monthFilter);
 
   const isTm30Requested =
@@ -2023,6 +2194,24 @@ export default function BHubAssistantPage() {
             >
               🛠️ ติดตามงาน &amp; คิดค่าน้ำ/ประกัน
             </Link>
+
+            <button
+              type="button"
+              onClick={() => {
+                setWinbackDueOnly((prev) => !prev);
+                setStatusFilter('ALL');
+              }}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ${
+                winbackDueOnly
+                  ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                  : 'bg-sky-50 hover:bg-sky-100 text-sky-950 border-sky-200'
+              }`}
+            >
+              <span>🔄 ครบกำหนดทักเจ้าของเก่า</span>
+              <span className="px-2 py-0.5 rounded-full bg-sky-700 text-white text-[11px] font-bold">
+                {winbackDueUnits.length}
+              </span>
+            </button>
 
             <div className="relative">
               <button
@@ -2071,7 +2260,7 @@ export default function BHubAssistantPage() {
                     <div className="max-h-96 overflow-y-auto divide-y divide-slate-200 bg-white">
                       {assistantBellItems.length === 0 ? (
                         <div className="p-6 text-center text-xs sm:text-sm font-semibold text-slate-700">
-                          ยังไม่มีรายการแจ้งต่อสัญญาหรือขอยกเลิกสัญญาจาก AG
+                          ยังไม่มีรายการแจ้งสถานะหรือปัญหาจาก AG
                         </div>
                       ) : (
                         assistantBellItems.map((item) => (
@@ -2093,6 +2282,9 @@ export default function BHubAssistantPage() {
                             </div>
                             <div className="text-xs font-bold text-slate-900">
                               👤 ส่งโดย: {item.senderAg} • 📅 {item.dateText}
+                              {item.nextFollowupIso
+                                ? ` • 🔄 นัดทัก: ${formatThaiSlashFromIso(item.nextFollowupIso)}`
+                                : ''}
                             </div>
                             <div className="text-xs font-medium text-slate-700 whitespace-pre-line break-words">
                               {item.detailText}
@@ -2144,7 +2336,7 @@ export default function BHubAssistantPage() {
               href="/employees"
               className="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold transition"
             >
-              👥 พนักงาน & สถานะ
+              👥 พนักงาน &amp; สถานะ
             </Link>
 
             <Link
@@ -2228,9 +2420,12 @@ export default function BHubAssistantPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setStatusFilter('ALL')}
+            onClick={() => {
+              setStatusFilter('ALL');
+              setWinbackDueOnly(false);
+            }}
             className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
-              statusFilter === 'ALL'
+              statusFilter === 'ALL' && !winbackDueOnly
                 ? 'bg-[#0B2545] text-white border-[#0B2545]'
                 : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
             }`}
@@ -2241,7 +2436,10 @@ export default function BHubAssistantPage() {
             <button
               key={st}
               type="button"
-              onClick={() => setStatusFilter(statusFilter === st ? 'ALL' : st)}
+              onClick={() => {
+                setWinbackDueOnly(false);
+                setStatusFilter(statusFilter === st ? 'ALL' : st);
+              }}
               className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                 statusFilter === st
                   ? 'bg-[#0B2545] text-white border-[#0B2545]'
@@ -2257,8 +2455,13 @@ export default function BHubAssistantPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-bold text-[#0B2545] text-sm">
-                📋 สรุปผลการค้นหาปัจจุบัน (ห้องที่ยังไม่ได้โอน): พบ {searchReportSummary.totalRooms}{' '}
-                ห้อง
+                📋 สรุปผลการค้นหาปัจจุบัน: พบ {searchReportSummary.totalRooms} ห้อง
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-sky-900 font-semibold">
+                ห้องว่างพร้อมปล่อย: {summaryCounts['ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)'] ?? 0} ห้อง
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 font-semibold">
+                ดูแลเอง / ปล่อยเจ้าอื่น: {summaryCounts['เจ้าของดูแลผู้เช่าต่อเอง / ปล่อยกับเจ้าอื่น'] ?? 0} ห้อง
               </span>
               <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
                 สร้างกลุ่มลูกบ้านแล้ว {searchReportSummary.groupCreatedCount} /{' '}
@@ -2274,6 +2477,7 @@ export default function BHubAssistantPage() {
                   setProjectFilter('ALL');
                   setEmployeeFilter('ALL');
                   setGroupFilter('ALL');
+                  setWinbackDueOnly(false);
                   setMonthFilter('');
                 }}
                 className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
@@ -2487,7 +2691,7 @@ export default function BHubAssistantPage() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="ค้นหาเลขห้อง, โครงการ (ไทย/อังกฤษ), เจ้าของ, พนักงาน..."
+                placeholder="ค้นหาเลขห้อง, โครงการ, เจ้าของ, สาเหตุ, พนักงาน..."
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#2596BE]"
               />
 
@@ -2564,6 +2768,7 @@ export default function BHubAssistantPage() {
                       setProjectFilter('ALL');
                       setEmployeeFilter('ALL');
                       setGroupFilter('ALL');
+                      setWinbackDueOnly(false);
                       setMonthFilter('');
                     }}
                     className="text-[#2596BE] hover:underline cursor-pointer"
@@ -2622,12 +2827,23 @@ export default function BHubAssistantPage() {
                             </span>
                           )}
                         </div>
-                        {u.latest_lease_end && (
-                          <span className="text-[11px] text-slate-400 shrink-0">
-                            หมด {u.latest_lease_end}
+                        {u.next_followup_date ? (
+                          <span className="text-[11px] font-bold text-sky-800 shrink-0">
+                            🔄 ทัก {formatThaiSlashFromIso(u.next_followup_date)}
                           </span>
+                        ) : (
+                          u.latest_lease_end && (
+                            <span className="text-[11px] text-slate-400 shrink-0">
+                              หมด {u.latest_lease_end}
+                            </span>
+                          )
                         )}
                       </div>
+                      {u.status_reason && (
+                        <div className="text-[11px] font-semibold text-rose-800 mt-1 truncate">
+                          สาเหตุ: {u.status_reason}
+                        </div>
+                      )}
                     </button>
                   );
                 })}
@@ -2791,9 +3007,9 @@ export default function BHubAssistantPage() {
                       </div>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
-                      <div className="text-[11px] text-slate-400">AG(PC) ผู้ดูแล</div>
-                      <div className="text-sm font-bold text-slate-800 mt-0.5 truncate">
-                        {agPcInput || activeUnit.ag_pc || '-'}
+                      <div className="text-[11px] text-slate-400">นัดทักเจ้าของรอบหน้า</div>
+                      <div className="text-sm font-bold text-sky-900 mt-0.5">
+                        {nextFollowupDateInput ? formatThaiSlashFromIso(nextFollowupDateInput) : '-'}
                       </div>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
@@ -2814,7 +3030,7 @@ export default function BHubAssistantPage() {
                           : 'border-transparent text-slate-400 hover:text-slate-700'
                       }`}
                     >
-                      1. ข้อมูลห้อง & แก้ไขแฟ้ม
+                      1. ข้อมูลห้อง &amp; แก้ไขแฟ้ม
                     </button>
                     <button
                       type="button"
@@ -3112,6 +3328,72 @@ export default function BHubAssistantPage() {
                       </div>
                     </div>
 
+                    {/* สาเหตุสถานะ / ปัญหา และวันนัดทักเจ้าของรอบถัดไป (Win-Back / Re-Check) */}
+                    <div className="p-4 rounded-xl bg-amber-50/40 border border-amber-200/80 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-[#0B2545]">
+                          📌 สาเหตุสถานะ / ปัญหา &amp; นัดทักเจ้าของกลับรอบหน้า (กรณีปล่อยเจ้าอื่น / ดูแลเอง)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setNextFollowupDateInput(
+                              addMonthsIso(todayStr || getTodayIso(new Date()), 10)
+                            )
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-950 text-[11px] font-bold cursor-pointer"
+                        >
+                          + ตั้งวันทักล่วงหน้า 10 เดือน
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            สาเหตุหลัก (เลือกหรือพิมพ์เอง)
+                          </label>
+                          <input
+                            type="text"
+                            list="status-reason-presets"
+                            value={statusReasonInput}
+                            onChange={(e) => setStatusReasonInput(e.target.value)}
+                            placeholder="เช่น เจ้าของดูแลผู้เช่าต่อเอง / เจ้าของไม่จ่ายค่าส่วนกลาง..."
+                            className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-900 font-semibold"
+                          />
+                          <datalist id="status-reason-presets">
+                            {STATUS_REASON_PRESETS.map((preset) => (
+                              <option key={preset} value={preset} />
+                            ))}
+                          </datalist>
+                        </div>
+
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            🔄 วันที่นัดทักเจ้าของกลับรอบถัดไป (Win-Back)
+                          </label>
+                          <input
+                            type="date"
+                            value={nextFollowupDateInput}
+                            onChange={(e) => setNextFollowupDateInput(e.target.value)}
+                            className="w-full px-3.5 py-2 rounded-xl border border-sky-300 bg-white text-slate-900 font-semibold"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          รายละเอียดสาเหตุ / เงื่อนไขเพิ่มเติม (เพื่อใช้ติดตามปีหน้าหรือวิเคราะห์สาเหตุ)
+                        </label>
+                        <input
+                          type="text"
+                          value={statusReasonNoteInput}
+                          onChange={(e) => setStatusReasonNoteInput(e.target.value)}
+                          placeholder="เช่น เจ้าของแจ้งดูแลผู้เช่าเดิมต่อเอง / ปล่อยกับเอเจ้นท์เจ้าอื่นสัญญาถึง พ.ย. 70 / ค้างค่าส่วนกลาง 2 เดือน..."
+                          className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-900"
+                        />
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
                       <div>
                         <label className="block font-semibold text-slate-600 mb-1.5">
@@ -3200,7 +3482,6 @@ export default function BHubAssistantPage() {
                       </div>
                     </div>
 
-                    {/* กล่องบันทึก TM30 (แอดมินเพิ่ม Email เจ้าของ / Email ผู้เช่า / Password ผู้เช่า ทีหลังได้) */}
                     <div className="p-4 rounded-xl bg-sky-50/50 border border-sky-200 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <label className="flex items-center gap-2 font-bold text-[#0B2545] cursor-pointer select-none">
@@ -3335,7 +3616,7 @@ export default function BHubAssistantPage() {
                         type="text"
                         value={editReasonInput}
                         onChange={(e) => setEditReasonInput(e.target.value)}
-                        placeholder="เช่น ออกหนังสือยกเลิกสัญญาเรียบร้อยแล้ว หรือยืนยันต่อสัญญาให้ลูกค้าแล้ว..."
+                        placeholder="เช่น ปรับสถานะเป็นห้องว่างพร้อมปล่อย หรือบันทึกเจ้าของดูแลต่อเอง + นัดทักปีหน้า..."
                         className="w-full px-3.5 py-2.5 rounded-xl border border-amber-300 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-amber-600"
                       />
                     </div>
