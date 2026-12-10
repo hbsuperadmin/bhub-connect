@@ -69,11 +69,10 @@ const AG_ACTION_OPTIONS = [
   'อื่นๆ (ระบุสถานะ / เงื่อนไขเพิ่มเติมเอง)',
 ] as const;
 
-function getTodayIso(): string {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
+function buildIsoFromDate(d: Date): string {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
   return `${yyyy}-${mm}-${dd}`;
 }
 
@@ -117,13 +116,13 @@ export default function AgPortfolioPage() {
   const [noteTarget, setNoteTarget] = useState<BHubUnit | null>(null);
   const [noteCategory, setNoteCategory] = useState<string>(AG_ACTION_OPTIONS[0]);
   const [customStatusInput, setCustomStatusInput] = useState<string>('');
-  const [contactDateInput, setContactDateInput] = useState<string>(getTodayIso());
+  const [contactDateInput, setContactDateInput] = useState<string>('');
   const [noteDetail, setNoteDetail] = useState<string>('');
   const [savingNote, setSavingNote] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    const todayIso = getTodayIso();
+    const todayIso = buildIsoFromDate(new Date());
     setTodayStr(todayIso);
     setContactDateInput(todayIso);
     loadPortfolioData();
@@ -145,10 +144,11 @@ export default function AgPortfolioPage() {
   }
 
   function openReportModal(unit: BHubUnit) {
+    const fallbackToday = todayStr || buildIsoFromDate(new Date());
     setNoteTarget(unit);
     setNoteCategory(AG_ACTION_OPTIONS[0]);
     setCustomStatusInput('');
-    setContactDateInput(todayStr || getTodayIso());
+    setContactDateInput(fallbackToday);
     setNoteDetail('');
   }
 
@@ -460,7 +460,8 @@ export default function AgPortfolioPage() {
       ? customStatusInput.trim() || 'เงื่อนไขอื่นๆ'
       : noteCategory;
 
-    const chosenDateIso = contactDateInput || getTodayIso();
+    const fallbackToday = todayStr || buildIsoFromDate(new Date());
+    const chosenDateIso = contactDateInput || fallbackToday;
     const formattedContactDate = formatThaiSlashFromIso(chosenDateIso);
     const contactTimestampIso = new Date(`${chosenDateIso}T12:00:00`).toISOString();
 
