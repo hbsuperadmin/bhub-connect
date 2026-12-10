@@ -62,7 +62,11 @@ const AG_ACTION_OPTIONS = [
   'ต่อสัญญา (ยืนยันต่ออายุ)',
   'ไม่ต่อสัญญา (แจ้งย้ายออกเมื่อครบกำหนด)',
   'ขอทำหนังสือยกเลิกสัญญา',
+  'เจ้าของปล่อยเช่าเองแล้ว / ปิดการดูแล',
+  'ผู้เช่าย้ายออกก่อนกำหนด / ยกเลิกสัญญา',
+  'เจ้าของขายห้องแล้ว / เปลี่ยนเจ้าของใหม่',
   'แจ้งปัญหา / ซ่อมแซม / ปรึกษาแอดมิน',
+  'อื่นๆ (ระบุสถานะ / เงื่อนไขเพิ่มเติมเอง)',
 ] as const;
 
 function getTodayIso(): string {
@@ -71,6 +75,13 @@ function getTodayIso(): string {
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
   return `${yyyy}-${mm}-${dd}`;
+}
+
+function formatThaiSlashFromIso(dateIso?: string | null): string {
+  if (!dateIso) return '';
+  const parts = dateIso.slice(0, 10).split('-');
+  if (parts.length !== 3) return dateIso;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
 function calculateDaysUntil(endIso?: string | null, todayIso?: string): number | null {
@@ -105,12 +116,16 @@ export default function AgPortfolioPage() {
 
   const [noteTarget, setNoteTarget] = useState<BHubUnit | null>(null);
   const [noteCategory, setNoteCategory] = useState<string>(AG_ACTION_OPTIONS[0]);
+  const [customStatusInput, setCustomStatusInput] = useState<string>('');
+  const [contactDateInput, setContactDateInput] = useState<string>(getTodayIso());
   const [noteDetail, setNoteDetail] = useState<string>('');
   const [savingNote, setSavingNote] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    setTodayStr(getTodayIso());
+    const todayIso = getTodayIso();
+    setTodayStr(todayIso);
+    setContactDateInput(todayIso);
     loadPortfolioData();
   }, []);
 
@@ -127,6 +142,14 @@ export default function AgPortfolioPage() {
   function showToast(type: 'success' | 'error', text: string) {
     setToast({ type, text });
     setTimeout(() => setToast(null), 3500);
+  }
+
+  function openReportModal(unit: BHubUnit) {
+    setNoteTarget(unit);
+    setNoteCategory(AG_ACTION_OPTIONS[0]);
+    setCustomStatusInput('');
+    setContactDateInput(todayStr || getTodayIso());
+    setNoteDetail('');
   }
 
   async function loadPortfolioData() {
@@ -215,7 +238,6 @@ export default function AgPortfolioPage() {
     });
   }, [units, currentUser]);
 
-  // กระดิ่งแจ้งเตือนเมื่อมีการแก้ไข/อัปเดตข้อมูลมาจากทาง BHub Assistant หรือแอดมิน
   const agBellItems = useMemo<AgPortfolioBellItem[]>(() => {
     const myUnitIds = new Set(myUnits.map((u) => u.id));
     const myCodes = new Set(
@@ -433,18 +455,26 @@ export default function AgPortfolioPage() {
     e.preventDefault();
     if (!noteTarget || !noteDetail.trim()) return;
 
+    const isCustom = noteCategory === 'อื่นๆ (ระบุสถานะ / เงื่อนไขเพิ่มเติมเอง)';
+    const resolvedCategory = isCustom
+      ? customStatusInput.trim() || 'เงื่อนไขอื่นๆ'
+      : noteCategory;
+
+    const chosenDateIso = contactDateInput || getTodayIso();
+    const formattedContactDate = formatThaiSlashFromIso(chosenDateIso);
+    const contactTimestampIso = new Date(`${chosenDateIso}T12:00:00`).toISOString();
+
     setSavingNote(true);
     try {
       const actor = currentUser?.full_name || currentUser?.name || 'AG';
-      const nowIso = new Date().toISOString();
       const cleanDetail = noteDetail.trim();
-      const summaryLine = `[แจ้ง BHub: ${noteCategory}] ${cleanDetail} (โดย AG: ${actor})`;
+      const summaryLine = `[แจ้ง BHub: ${resolvedCategory}] [วันที่ติดต่อจริง: ${formattedContactDate}] ${cleanDetail} (โดย AG: ${actor})`;
 
       const { error: unitErr } = await supabase
         .from('bhub_units')
         .update({
           last_contact_note: summaryLine,
-          last_contact_at: nowIso,
+          last_contact_at: contactTimestampIso,
           last_contact_by: actor,
         })
         .eq('id', noteTarget.id);
@@ -456,18 +486,19 @@ export default function AgPortfolioPage() {
           unit_id: noteTarget.id,
           bhub_code: noteTarget.bhub_code || null,
           room_no: noteTarget.room_no || null,
-          event_date: getTodayIso(),
-          category: noteCategory,
-          detail_summary: `${cleanDetail} • แจ้ง BHub โดย AG: ${actor} (${noteTarget.project_name} ห้อง ${noteTarget.room_no})`,
+          event_date: chosenDateIso,
+          category: resolvedCategory,
+          detail_summary: `${cleanDetail} • วันที่ติดต่อจริง: ${formattedContactDate} • แจ้ง BHub โดย AG: ${actor} (${noteTarget.project_name} ห้อง ${noteTarget.room_no})`,
         },
       ]);
 
       showToast(
         'success',
-        `แจ้งอัปเดต "${noteCategory}" สำหรับ ${noteTarget.project_name} ห้อง ${noteTarget.room_no} ไปยังแอดมิน BHub เรียบร้อยแล้ว`
+        `แจ้งอัปเดต "${resolvedCategory}" (วันที่ติดต่อ ${formattedContactDate}) สำหรับ ${noteTarget.project_name} ห้อง ${noteTarget.room_no} เรียบร้อยแล้ว`
       );
       setNoteTarget(null);
       setNoteDetail('');
+      setCustomStatusInput('');
       await loadPortfolioData();
     } catch (err: any) {
       showToast('error', err?.message || 'บันทึกการแจ้งอัปเดตไม่สำเร็จ');
@@ -787,11 +818,7 @@ export default function AgPortfolioPage() {
                       <td className="py-2.5 px-3 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => {
-                            setNoteTarget(u);
-                            setNoteCategory(AG_ACTION_OPTIONS[0]);
-                            setNoteDetail('');
-                          }}
+                          onClick={() => openReportModal(u)}
                           className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer"
                         >
                           + แจ้งสถานะ BHub
@@ -868,9 +895,38 @@ export default function AgPortfolioPage() {
               </select>
             </div>
 
+            {noteCategory === 'อื่นๆ (ระบุสถานะ / เงื่อนไขเพิ่มเติมเอง)' && (
+              <div>
+                <label className="block text-xs font-extrabold text-slate-950 mb-1">
+                  ระบุสถานะ / เงื่อนไขเพิ่มเติม <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={customStatusInput}
+                  onChange={(e) => setCustomStatusInput(e.target.value)}
+                  placeholder="เช่น เจ้าของอยู่เองต่อ / รอเจรจาค่าเช่า / เปลี่ยนคู่สัญญา..."
+                  className="w-full px-3 py-2.5 rounded-xl border border-amber-400 bg-amber-50/50 text-xs font-bold text-slate-950 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                />
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-extrabold text-slate-950 mb-1">
-                รายละเอียดเพิ่มเติม (เช่น ยืนยันต่อสัญญาอีก 1 ปี / แจ้งย้ายออก / ขอทำหนังสือยกเลิกสัญญา)
+                📅 วันที่ติดต่อ / โทรอัปเดตข้อมูลจริง (เลือกย้อนหลังได้)
+              </label>
+              <input
+                type="date"
+                required
+                value={contactDateInput}
+                onChange={(e) => setContactDateInput(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-extrabold text-slate-950 mb-1">
+                รายละเอียดเพิ่มเติม (เช่น เจ้าของไปปล่อยเช่าเองแล้ว / ต่อสัญญา / แจ้งย้ายออก)
               </label>
               <textarea
                 rows={3}
