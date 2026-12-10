@@ -69,6 +69,75 @@ const AG_ACTION_OPTIONS = [
   'อื่นๆ (ระบุสถานะ / เงื่อนไขเพิ่มเติมเอง)',
 ] as const;
 
+// พจนานุกรมจับคู่ชื่อเล่น ไทย <-> อังกฤษ ที่ใช้ในระบบ BHub
+const THAI_TO_EN_NICKNAME_GROUPS: Array<{ th: string[]; en: string[] }> = [
+  { th: ['ก้อย', 'กรวิการ์'], en: ['koy'] },
+  { th: ['เมย์'], en: ['may'] },
+  { th: ['บีม', 'สิวลี'], en: ['beam'] },
+  { th: ['ภูมิ'], en: ['poom'] },
+  { th: ['เฟิร์น'], en: ['fern'] },
+  { th: ['โบว์'], en: ['bow'] },
+  { th: ['น้ำทิพย์', 'ทิพย์'], en: ['namthip'] },
+  { th: ['ฟ้า', 'ฟาฟ่า'], en: ['fafah', 'fah'] },
+  { th: ['การ์ตูน', 'ตูน'], en: ['cartoon'] },
+  { th: ['มายด์'], en: ['mind'] },
+  { th: ['ก๊อง'], en: ['gong'] },
+  { th: ['นุ่น'], en: ['nune', 'noon'] },
+  { th: ['แตงโม', 'โม'], en: ['tang-mo', 'tangmo'] },
+  { th: ['ญดา', 'หวาน', 'น้ำหวาน'], en: ['yada'] },
+  { th: ['แสน', 'วัฒนศักดิ์'], en: ['saen'] },
+  { th: ['ปุ๊ก', 'ชวันกานต์'], en: ['pook'] },
+  { th: ['แฟ้ม'], en: ['fam'] },
+  { th: ['อาร์ม'], en: ['arm'] },
+  { th: ['ฟ่าง'], en: ['fang'] },
+  { th: ['แบงค์'], en: ['bank'] },
+  { th: ['พีช'], en: ['peach'] },
+  { th: ['สิร้า', 'ศิรา'], en: ['sira', 'p\'sira', 'p.sira'] },
+];
+
+function buildUserSearchAliases(rawInputs: Array<string | null | undefined>): string[] {
+  const result = new Set<string>();
+
+  const addCleaned = (val?: string | null) => {
+    if (!val) return;
+    const lower = String(val).trim().toLowerCase();
+    if (!lower) return;
+
+    result.add(lower);
+
+    // ตัดคำนำหน้า AG / น้อง / พี่ / คุณ และแยกส่วนด้วย / หรือวงเล็บ
+    const strippedPrefix = lower
+      .replace(/^(ag|น้อง|พี่|คุณ)\s*/gi, '')
+      .trim();
+    if (strippedPrefix.length >= 2) {
+      result.add(strippedPrefix);
+    }
+
+    const parts = strippedPrefix
+      .split(/[\/|,()\-_]+/)
+      .map((p) => p.replace(/^(ag|น้อง|พี่|คุณ)\s*/gi, '').trim())
+      .filter((p) => p.length >= 2);
+
+    parts.forEach((p) => {
+      result.add(p);
+
+      // เทียบกับพจนานุกรมชื่อเล่น ไทย <-> อังกฤษ
+      THAI_TO_EN_NICKNAME_GROUPS.forEach((group) => {
+        const matchTh = group.th.some((t) => p === t || p.includes(t));
+        const matchEn = group.en.some((e) => p === e || p.includes(e));
+        if (matchTh || matchEn) {
+          group.th.forEach((t) => result.add(t));
+          group.en.forEach((e) => result.add(e));
+        }
+      });
+    });
+  };
+
+  rawInputs.forEach(addCleaned);
+
+  return Array.from(result).filter((s) => s.length >= 2);
+}
+
 function buildIsoFromDate(d: Date): string {
   const yyyy = d.getFullYear();
   const mm = String(d.getMonth() + 1).padStart(2, '0');
@@ -185,12 +254,13 @@ export default function AgPortfolioPage() {
         .eq('id', user.id)
         .maybeSingle();
 
+      const emailPrefix = user.email?.split('@')[0] || '';
       const primary =
         profile?.full_name ||
         profile?.name ||
         user.user_metadata?.full_name ||
         user.user_metadata?.name ||
-        user.email?.split('@')[0] ||
+        emailPrefix ||
         'AG';
 
       let localAliases: string[] = [];
@@ -203,14 +273,15 @@ export default function AgPortfolioPage() {
         }
       }
 
-      const aliases = Array.from(
-        new Set(
-          [profile?.name, profile?.full_name, primary, ...localAliases]
-            .filter(Boolean)
-            .map((s) => String(s).trim().toLowerCase())
-            .filter((s) => s.length >= 2)
-        )
-      );
+      const aliases = buildUserSearchAliases([
+        profile?.name,
+        profile?.full_name,
+        user.user_metadata?.name,
+        user.user_metadata?.full_name,
+        emailPrefix,
+        primary,
+        ...localAliases,
+      ]);
 
       setCurrentUser({
         id: user.id,
@@ -240,17 +311,28 @@ export default function AgPortfolioPage() {
   const myUnits = useMemo(() => {
     const names = currentUser?.aliases || [];
     if (names.length === 0) return [];
-    return units.filter((u) => {
-      const pc = String(u.ag_pc || '').trim().toLowerCase();
-      const fo = String(u.ag_fo || '').trim().toLowerCase();
-      const assignee = String(u.center_assignee || '').trim().toLowerCase();
+
+    const matchesField = (rawField?: string | null) => {
+      const val = String(rawField || '').trim().toLowerCase();
+      if (!val) return false;
+      const tokens = val
+        .split(/[,\/|&()]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
       return names.some(
-        (n) =>
-          (pc && pc.includes(n)) ||
-          (fo && fo.includes(n)) ||
-          (assignee && assignee.includes(n))
+        (alias) =>
+          val === alias ||
+          tokens.includes(alias) ||
+          (alias.length >= 3 && val.includes(alias))
       );
-    });
+    };
+
+    return units.filter(
+      (u) =>
+        matchesField(u.ag_pc) ||
+        matchesField(u.ag_fo) ||
+        matchesField(u.center_assignee)
+    );
   }, [units, currentUser]);
 
   const agBellItems = useMemo<AgPortfolioBellItem[]>(() => {
@@ -372,7 +454,10 @@ export default function AgPortfolioPage() {
 
     myUnits.forEach((u) => {
       const assignee = String(u.center_assignee || '').trim().toLowerCase();
-      if (assignee && names.some((n) => assignee.includes(n))) {
+      if (
+        assignee &&
+        names.some((n) => assignee === n || (n.length >= 3 && assignee.includes(n)))
+      ) {
         transferredIn.push(u);
       }
 
@@ -525,7 +610,7 @@ export default function AgPortfolioPage() {
 
       showToast(
         'success',
-        `แจ้งอัปเดต "${resolvedCategory}" (วันที่ติดต่อ ${formattedContactDate}) สำหรับ ${noteTarget.project_name} ห้อง ${noteTarget.room_no} ไปยังแอดมิน BHub เรียบร้อยแล้ว`
+        `แจ้งอัปเดต "${resolvedCategory}" (วันที่ติดต่อ ${formattedContactDate}) สำหรับ ${noteTarget.project_name} ห้อง ${noteTarget.room_no} เรียบร้อยแล้ว`
       );
       setNoteTarget(null);
       setNoteDetail('');
