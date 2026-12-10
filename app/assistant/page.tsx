@@ -32,6 +32,7 @@ interface BHubUnit {
   status_reason?: string | null;
   status_reason_note?: string | null;
   next_followup_date?: string | null;
+  available_from_date?: string | null;
   current_owner_name?: string | null;
   current_owner_phone?: string | null;
   owner_mode?: string | null;
@@ -137,6 +138,7 @@ interface AssistantBellItem {
   actionText: string;
   suggestedStatus?: string;
   nextFollowupIso?: string;
+  availableFromIso?: string;
   detailText: string;
   dateText: string;
   isUnread: boolean;
@@ -152,6 +154,7 @@ const PORTFOLIO_STATUS_OPTIONS = [
 ] as const;
 
 const STATUS_REASON_PRESETS = [
+  'ไม่ต่อสัญญา — ทำการตลาดรอเลย',
   'ครบกำหนดแล้วย้ายออก (ห้องว่างพร้อมปล่อย)',
   'เจ้าของดูแลผู้เช่าต่อเอง (ไม่ต่อสัญญาผ่านบริษัท)',
   'เจ้าของปล่อยเช่ากับเจ้าอื่น / ปล่อยเองได้ผู้เช่าแล้ว',
@@ -295,7 +298,12 @@ function inferSuggestedStatusFromAction(actionText?: string | null): string | un
   const t = String(actionText || '');
   if (!t) return undefined;
   if (t.includes('ต่อสัญญา')) return 'เช่าปกติ';
-  if (t.includes('ไม่ต่อสัญญา') || t.includes('ย้ายออก') || t.includes('พร้อมปล่อย')) {
+  if (
+    t.includes('ไม่ต่อสัญญา') ||
+    t.includes('ย้ายออก') ||
+    t.includes('พร้อมปล่อย') ||
+    t.includes('ทำการตลาดรอ')
+  ) {
     return 'ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)';
   }
   if (t.includes('ดูแลผู้เช่าต่อเอง') || t.includes('เจ้าอื่น') || t.includes('ไม่ใช้บริการต่อ')) {
@@ -359,6 +367,7 @@ export default function BHubAssistantPage() {
   const [groupFilter, setGroupFilter] = useState<'ALL' | 'CREATED' | 'PENDING'>('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [winbackDueOnly, setWinbackDueOnly] = useState(false);
+  const [awaitingQueueOnly, setAwaitingQueueOnly] = useState(false);
   const [monthFilter, setMonthFilter] = useState<string>('');
   const [monthField, setMonthField] = useState<'LEASE_END' | 'ENTRY_DATE'>('LEASE_END');
   const [selectedUnitId, setSelectedUnitId] = useState<string>('');
@@ -382,6 +391,7 @@ export default function BHubAssistantPage() {
   const [portfolioStatus, setPortfolioStatus] = useState<string>(PORTFOLIO_STATUS_OPTIONS[0]);
   const [statusReasonInput, setStatusReasonInput] = useState<string>('');
   const [statusReasonNoteInput, setStatusReasonNoteInput] = useState<string>('');
+  const [availableFromDateInput, setAvailableFromDateInput] = useState<string>('');
   const [nextFollowupDateInput, setNextFollowupDateInput] = useState<string>('');
   const [ownerMode, setOwnerMode] = useState<string>(OWNER_MODE_OPTIONS[0]);
   const [currentOwnerName, setCurrentOwnerName] = useState('');
@@ -691,6 +701,17 @@ export default function BHubAssistantPage() {
         }
       }
 
+      const availMatch = summary.match(/ห้องว่างพร้อมปล่อยวันที่:\s*(\d{2}\/\d{2}\/\d{4})/i);
+      let availableFromIso = matchedUnit?.available_from_date
+        ? matchedUnit.available_from_date.slice(0, 10)
+        : '';
+      if (availMatch && availMatch[1]) {
+        const parts = availMatch[1].split('/');
+        if (parts.length === 3) {
+          availableFromIso = `${parts[2]}-${parts[1]}-${parts[0]}`;
+        }
+      }
+
       const cleanDetail = summary
         .replace(/•?\s*แจ้ง\s*BHub\s*โดย\s*AG:\s*[^\n]+/i, '')
         .trim();
@@ -704,6 +725,7 @@ export default function BHubAssistantPage() {
         actionText,
         suggestedStatus: inferSuggestedStatusFromAction(actionText),
         nextFollowupIso,
+        availableFromIso,
         detailText: cleanDetail || summary,
         dateText: log.event_date || '-',
         isUnread: !ackedBellIds.includes(notifId),
@@ -723,6 +745,7 @@ export default function BHubAssistantPage() {
           actionText: tagMatch[1].trim(),
           suggestedStatus: inferSuggestedStatusFromAction(tagMatch[1]),
           nextFollowupIso: u.next_followup_date ? u.next_followup_date.slice(0, 10) : '',
+          availableFromIso: u.available_from_date ? u.available_from_date.slice(0, 10) : '',
           detailText: note,
           dateText: u.last_contact_at ? u.last_contact_at.slice(0, 10) : '-',
           isUnread: !ackedBellIds.includes(notifId),
@@ -756,6 +779,7 @@ export default function BHubAssistantPage() {
     if (item.unitId) {
       setStatusFilter('ALL');
       setWinbackDueOnly(false);
+      setAwaitingQueueOnly(false);
       setProjectFilter('ALL');
       setEmployeeFilter('ALL');
       setGroupFilter('ALL');
@@ -769,6 +793,9 @@ export default function BHubAssistantPage() {
       }
       if (item.actionText && !statusReasonInput) {
         setStatusReasonInput(item.actionText);
+      }
+      if (item.availableFromIso) {
+        setAvailableFromDateInput(item.availableFromIso);
       }
       if (item.nextFollowupIso) {
         setNextFollowupDateInput(item.nextFollowupIso);
@@ -908,6 +935,7 @@ export default function BHubAssistantPage() {
       const patchUnit = {
         project_name: bk.project_name || activeUnit.project_name,
         portfolio_status: 'เช่าปกติ',
+        available_from_date: null,
         current_tenant_name: parsedTenant || null,
         current_rent: parsedRent ?? null,
         latest_lease_end: parsedLeaseEndIso,
@@ -956,6 +984,7 @@ export default function BHubAssistantPage() {
         );
         setProjectNameInput((updatedUnit as BHubUnit).project_name);
         setPortfolioStatus('เช่าปกติ');
+        setAvailableFromDateInput('');
         setCurrentTenantName((updatedUnit as BHubUnit).current_tenant_name || '');
         setCurrentRent(
           (updatedUnit as BHubUnit).current_rent !== null &&
@@ -1163,6 +1192,16 @@ export default function BHubAssistantPage() {
     });
   }, [units, todayStr]);
 
+  const awaitingQueueUnits = useMemo(() => {
+    return units.filter(
+      (u) =>
+        u.portfolio_status === 'ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)' ||
+        /ทำการตลาดรอ|รอการลงคิว|รอปิดเคส|หาผู้เช่าใหม่/i.test(
+          `${u.status_reason || ''} ${u.last_contact_note || ''}`
+        )
+    );
+  }, [units]);
+
   const filteredUnits = useMemo(() => {
     const isActivelySearching =
       Boolean(search.trim()) ||
@@ -1170,6 +1209,7 @@ export default function BHubAssistantPage() {
       statusFilter !== 'ALL' ||
       groupFilter !== 'ALL' ||
       winbackDueOnly ||
+      awaitingQueueOnly ||
       Boolean(monthFilter.trim());
 
     return units.filter((u) => {
@@ -1185,6 +1225,15 @@ export default function BHubAssistantPage() {
         } else if (!isActivelySearching) {
           return false;
         }
+      }
+
+      if (awaitingQueueOnly) {
+        const isAwaiting =
+          u.portfolio_status === 'ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)' ||
+          /ทำการตลาดรอ|รอการลงคิว|รอปิดเคส|หาผู้เช่าใหม่/i.test(
+            `${u.status_reason || ''} ${u.last_contact_note || ''}`
+          );
+        if (!isAwaiting) return false;
       }
 
       if (winbackDueOnly) {
@@ -1224,6 +1273,7 @@ export default function BHubAssistantPage() {
           (u.current_owner_name || '').toLowerCase().includes(q) ||
           (u.current_tenant_name || '').toLowerCase().includes(q) ||
           (u.latest_lease_end || '').toLowerCase().includes(q) ||
+          (u.available_from_date || '').toLowerCase().includes(q) ||
           (u.status_reason || '').toLowerCase().includes(q) ||
           (u.status_reason_note || '').toLowerCase().includes(q);
 
@@ -1242,6 +1292,7 @@ export default function BHubAssistantPage() {
     groupFilter,
     statusFilter,
     winbackDueOnly,
+    awaitingQueueOnly,
     todayStr,
     monthFilter,
     monthField,
@@ -1314,6 +1365,9 @@ export default function BHubAssistantPage() {
     setPortfolioStatus(activeUnit.portfolio_status || PORTFOLIO_STATUS_OPTIONS[0]);
     setStatusReasonInput(activeUnit.status_reason || '');
     setStatusReasonNoteInput(activeUnit.status_reason_note || '');
+    setAvailableFromDateInput(
+      activeUnit.available_from_date ? activeUnit.available_from_date.slice(0, 10) : ''
+    );
     setNextFollowupDateInput(
       activeUnit.next_followup_date ? activeUnit.next_followup_date.slice(0, 10) : ''
     );
@@ -1735,6 +1789,7 @@ export default function BHubAssistantPage() {
     const cleanAgPc = agPcInput.trim() || null;
     const cleanStatusReason = statusReasonInput.trim() || null;
     const cleanStatusReasonNote = statusReasonNoteInput.trim() || null;
+    const cleanAvailableFrom = availableFromDateInput.trim() || null;
     const cleanNextFollowup = nextFollowupDateInput.trim() || null;
     const rentNumber = currentRent.trim() === '' ? null : Number(currentRent);
     const effectiveAssignee =
@@ -1768,6 +1823,17 @@ export default function BHubAssistantPage() {
         `รายละเอียดสาเหตุ: "${activeUnit.status_reason_note || '-'}" → "${
           cleanStatusReasonNote || '-'
         }"`
+      );
+    }
+    if (
+      (cleanAvailableFrom || '') !== ((activeUnit.available_from_date || '').slice(0, 10))
+    ) {
+      diffs.push(
+        `วันว่างทำการตลาดรอ: "${
+          activeUnit.available_from_date
+            ? formatThaiSlashFromIso(activeUnit.available_from_date)
+            : '-'
+        }" → "${cleanAvailableFrom ? formatThaiSlashFromIso(cleanAvailableFrom) : '-'}"`
       );
     }
     if ((cleanNextFollowup || '') !== (activeUnit.next_followup_date || '').slice(0, 10)) {
@@ -1848,6 +1914,7 @@ export default function BHubAssistantPage() {
         portfolio_status: portfolioStatus,
         status_reason: cleanStatusReason,
         status_reason_note: cleanStatusReasonNote,
+        available_from_date: cleanAvailableFrom,
         next_followup_date: cleanNextFollowup,
         owner_mode: ownerMode,
         current_owner_name: currentOwnerName.trim() || null,
@@ -1873,6 +1940,7 @@ export default function BHubAssistantPage() {
         const fallbackPayload = { ...payload };
         delete fallbackPayload.status_reason;
         delete fallbackPayload.status_reason_note;
+        delete fallbackPayload.available_from_date;
         delete fallbackPayload.next_followup_date;
         const fallbackRes = await supabase
           .from('bhub_units')
@@ -1889,6 +1957,7 @@ export default function BHubAssistantPage() {
                     ...(fallbackRes.data as BHubUnit),
                     status_reason: cleanStatusReason,
                     status_reason_note: cleanStatusReasonNote,
+                    available_from_date: cleanAvailableFrom,
                     next_followup_date: cleanNextFollowup,
                   }
                 : u
@@ -1922,8 +1991,10 @@ export default function BHubAssistantPage() {
 
       await pushBhubActionNotificationToAg(
         { ...activeUnit, project_name: cleanProjectName, room_no: cleanRoomNo },
-        'แก้ไขข้อมูลแฟ้มห้อง',
-        `${reasonClean}${diffs.length > 0 ? ` (${diffs.join(', ')})` : ''}`
+        'อัปเดตสถานะห้อง / การทำตลาดรอ',
+        `${reasonClean}${
+          cleanAvailableFrom ? ` • ว่างพร้อมปล่อยวันที่ ${formatThaiSlashFromIso(cleanAvailableFrom)}` : ''
+        }${diffs.length > 0 ? ` (${diffs.join(', ')})` : ''}`
       );
 
       setEditReasonInput('');
@@ -2111,6 +2182,11 @@ export default function BHubAssistantPage() {
         activeUnit.has_resident_group ? 'สร้างกลุ่มเรียบร้อยแล้ว ✓' : 'ยังไม่สร้างกลุ่ม'
       }`,
       `สถานะ: ${portfolioStatus} | ค่าเช่าปัจจุบัน: ${formatMoney(Number(currentRent || 0))}`,
+      availableFromDateInput.trim()
+        ? `🗓️ ห้องว่างพร้อมปล่อย / ทำการตลาดรอวันที่: ${formatThaiSlashFromIso(
+            availableFromDateInput.trim()
+          )}`
+        : '',
       statusReasonInput.trim() ? `สาเหตุ: ${statusReasonInput.trim()}` : '',
       statusReasonNoteInput.trim() ? `รายละเอียดสาเหตุ: ${statusReasonNoteInput.trim()}` : '',
       nextFollowupDateInput.trim()
@@ -2144,6 +2220,7 @@ export default function BHubAssistantPage() {
     todayStr,
     activeUnitCareLogs,
     portfolioStatus,
+    availableFromDateInput,
     statusReasonInput,
     statusReasonNoteInput,
     nextFollowupDateInput,
@@ -2175,6 +2252,7 @@ export default function BHubAssistantPage() {
     employeeFilter !== 'ALL' ||
     groupFilter !== 'ALL' ||
     winbackDueOnly ||
+    awaitingQueueOnly ||
     Boolean(monthFilter);
 
   const isTm30Requested =
@@ -2297,6 +2375,9 @@ export default function BHubAssistantPage() {
                               </div>
                               <div className="text-xs font-bold text-slate-900">
                                 👤 ส่งโดย: {item.senderAg} • 📅 {item.dateText}
+                                {item.availableFromIso
+                                  ? ` • 🗓️ ว่าง: ${formatThaiSlashFromIso(item.availableFromIso)}`
+                                  : ''}
                                 {item.nextFollowupIso
                                   ? ` • 🔄 นัดทัก: ${formatThaiSlashFromIso(item.nextFollowupIso)}`
                                   : ''}
@@ -2312,6 +2393,30 @@ export default function BHubAssistantPage() {
                   </div>
                 )}
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAwaitingQueueOnly((prev) => !prev);
+                  setStatusFilter('ALL');
+                  setWinbackDueOnly(false);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  awaitingQueueOnly
+                    ? 'bg-sky-700 text-white border-sky-700'
+                    : 'bg-sky-50 hover:bg-sky-100 text-sky-950 border-sky-200'
+                }`}
+              >
+                <span>📣</span>
+                <span>ทำตลาดรอ / รอลงคิว AG</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold leading-none ${
+                    awaitingQueueOnly ? 'bg-white text-sky-800' : 'bg-sky-700 text-white'
+                  }`}
+                >
+                  {awaitingQueueUnits.length}
+                </span>
+              </button>
 
               <button
                 type="button"
@@ -2341,17 +2446,18 @@ export default function BHubAssistantPage() {
                 type="button"
                 onClick={() => {
                   setWinbackDueOnly((prev) => !prev);
+                  setAwaitingQueueOnly(false);
                   setStatusFilter('ALL');
                 }}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
                   winbackDueOnly
                     ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                    : 'bg-sky-50 hover:bg-sky-100 text-sky-950 border-sky-200'
+                    : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-950 border-indigo-200'
                 }`}
               >
                 <span>🔄</span>
                 <span>ครบกำหนดทักเจ้าของเก่า</span>
-                <span className="px-1.5 py-0.5 rounded-full bg-sky-700 text-white text-[10px] font-extrabold leading-none">
+                <span className="px-1.5 py-0.5 rounded-full bg-indigo-700 text-white text-[10px] font-extrabold leading-none">
                   {winbackDueUnits.length}
                 </span>
               </button>
@@ -2467,9 +2573,10 @@ export default function BHubAssistantPage() {
             onClick={() => {
               setStatusFilter('ALL');
               setWinbackDueOnly(false);
+              setAwaitingQueueOnly(false);
             }}
             className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
-              statusFilter === 'ALL' && !winbackDueOnly
+              statusFilter === 'ALL' && !winbackDueOnly && !awaitingQueueOnly
                 ? 'bg-[#0B2545] text-white border-[#0B2545]'
                 : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
             }`}
@@ -2482,6 +2589,7 @@ export default function BHubAssistantPage() {
               type="button"
               onClick={() => {
                 setWinbackDueOnly(false);
+                setAwaitingQueueOnly(false);
                 setStatusFilter(statusFilter === st ? 'ALL' : st);
               }}
               className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
@@ -2522,6 +2630,7 @@ export default function BHubAssistantPage() {
                   setEmployeeFilter('ALL');
                   setGroupFilter('ALL');
                   setWinbackDueOnly(false);
+                  setAwaitingQueueOnly(false);
                   setMonthFilter('');
                 }}
                 className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
@@ -2813,6 +2922,7 @@ export default function BHubAssistantPage() {
                       setEmployeeFilter('ALL');
                       setGroupFilter('ALL');
                       setWinbackDueOnly(false);
+                      setAwaitingQueueOnly(false);
                       setMonthFilter('');
                     }}
                     className="text-[#2596BE] hover:underline cursor-pointer"
@@ -2871,8 +2981,12 @@ export default function BHubAssistantPage() {
                             </span>
                           )}
                         </div>
-                        {u.next_followup_date ? (
-                          <span className="text-[11px] font-bold text-sky-800 shrink-0">
+                        {u.available_from_date ? (
+                          <span className="text-[11px] font-extrabold text-sky-900 shrink-0">
+                            🗓️ ว่าง {formatThaiSlashFromIso(u.available_from_date)}
+                          </span>
+                        ) : u.next_followup_date ? (
+                          <span className="text-[11px] font-bold text-indigo-800 shrink-0">
                             🔄 ทัก {formatThaiSlashFromIso(u.next_followup_date)}
                           </span>
                         ) : (
@@ -2998,7 +3112,7 @@ export default function BHubAssistantPage() {
                         type="text"
                         value={lastContactNoteInput}
                         onChange={(e) => setLastContactNoteInput(e.target.value)}
-                        placeholder="พิมพ์รายละเอียดการดำเนินการกับลูกค้า/เจ้าของ (เช่น ออกหนังสือยกเลิกสัญญาแล้ว / ยืนยันต่อสัญญาแล้ว)..."
+                        placeholder="พิมพ์รายละเอียดการดำเนินการกับลูกค้า/เจ้าของ (เช่น รับทราบเปิดทำตลาดรอวันที่ 2/1/70 รอลงคิวจาก AG)..."
                         className="flex-1 px-3.5 py-2 rounded-xl border border-indigo-200 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
                       />
                       <button
@@ -3044,15 +3158,17 @@ export default function BHubAssistantPage() {
                         {formatMoney(Number(currentRent || 0))}
                       </div>
                     </div>
-                    <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
-                      <div className="text-[11px] text-slate-400">วันสิ้นสุดสัญญา</div>
-                      <div className="text-sm font-bold text-slate-800 mt-0.5">
-                        {latestLeaseEnd || '-'}
+                    <div className="p-3 rounded-xl bg-sky-50/70 border border-sky-200/80">
+                      <div className="text-[11px] font-bold text-sky-900">วันว่าง / ทำตลาดรอ</div>
+                      <div className="text-sm font-extrabold text-sky-950 mt-0.5">
+                        {availableFromDateInput
+                          ? formatThaiSlashFromIso(availableFromDateInput)
+                          : latestLeaseEnd || '-'}
                       </div>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
                       <div className="text-[11px] text-slate-400">นัดทักเจ้าของรอบหน้า</div>
-                      <div className="text-sm font-bold text-sky-900 mt-0.5">
+                      <div className="text-sm font-bold text-indigo-900 mt-0.5">
                         {nextFollowupDateInput ? formatThaiSlashFromIso(nextFollowupDateInput) : '-'}
                       </div>
                     </div>
@@ -3375,7 +3491,7 @@ export default function BHubAssistantPage() {
                     <div className="p-4 rounded-xl bg-amber-50/40 border border-amber-200/80 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-bold text-[#0B2545]">
-                          📌 สาเหตุสถานะ / ปัญหา &amp; นัดทักเจ้าของกลับรอบหน้า (กรณีปล่อยเจ้าอื่น / ดูแลเอง)
+                          📌 วันว่างทำการตลาดรอ / สาเหตุสถานะ / นัดทักเจ้าของกลับรอบหน้า
                         </span>
                         <button
                           type="button"
@@ -3384,13 +3500,13 @@ export default function BHubAssistantPage() {
                               addMonthsIso(todayStr || getTodayIso(new Date()), 10)
                             )
                           }
-                          className="px-2.5 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-950 text-[11px] font-bold cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-950 text-[11px] font-bold cursor-pointer"
                         >
                           + ตั้งวันทักล่วงหน้า 10 เดือน
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
                           <label className="block font-semibold text-slate-700 mb-1">
                             สาเหตุหลัก (เลือกหรือพิมพ์เอง)
@@ -3400,7 +3516,7 @@ export default function BHubAssistantPage() {
                             list="status-reason-presets"
                             value={statusReasonInput}
                             onChange={(e) => setStatusReasonInput(e.target.value)}
-                            placeholder="เช่น เจ้าของดูแลผู้เช่าต่อเอง / เจ้าของไม่จ่ายค่าส่วนกลาง..."
+                            placeholder="เช่น ไม่ต่อสัญญา — ทำการตลาดรอเลย..."
                             className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-900 font-semibold"
                           />
                           <datalist id="status-reason-presets">
@@ -3411,27 +3527,39 @@ export default function BHubAssistantPage() {
                         </div>
 
                         <div>
+                          <label className="block font-bold text-sky-900 mb-1">
+                            🗓️ วันที่ห้องว่าง / ทำการตลาดรอ
+                          </label>
+                          <input
+                            type="date"
+                            value={availableFromDateInput}
+                            onChange={(e) => setAvailableFromDateInput(e.target.value)}
+                            className="w-full px-3.5 py-2 rounded-xl border border-sky-400 bg-sky-50/50 text-slate-900 font-semibold"
+                          />
+                        </div>
+
+                        <div>
                           <label className="block font-semibold text-slate-700 mb-1">
-                            🔄 วันที่นัดทักเจ้าของกลับรอบถัดไป (Win-Back)
+                            🔄 วันที่นัดทักเจ้าของกลับรอบถัดไป
                           </label>
                           <input
                             type="date"
                             value={nextFollowupDateInput}
                             onChange={(e) => setNextFollowupDateInput(e.target.value)}
-                            className="w-full px-3.5 py-2 rounded-xl border border-sky-300 bg-white text-slate-900 font-semibold"
+                            className="w-full px-3.5 py-2 rounded-xl border border-indigo-300 bg-white text-slate-900 font-semibold"
                           />
                         </div>
                       </div>
 
                       <div>
                         <label className="block font-semibold text-slate-700 mb-1">
-                          รายละเอียดสาเหตุ / เงื่อนไขเพิ่มเติม (เพื่อใช้ติดตามปีหน้าหรือวิเคราะห์สาเหตุ)
+                          รายละเอียดสาเหตุ / เงื่อนไขเพิ่มเติม (เพื่อใช้ทำตลาดรอหรือติดตามปีหน้า)
                         </label>
                         <input
                           type="text"
                           value={statusReasonNoteInput}
                           onChange={(e) => setStatusReasonNoteInput(e.target.value)}
-                          placeholder="เช่น เจ้าของแจ้งดูแลผู้เช่าเดิมต่อเอง / ปล่อยกับเอเจ้นท์เจ้าอื่นสัญญาถึง พ.ย. 70 / ค้างค่าส่วนกลาง 2 เดือน..."
+                          placeholder="เช่น ลูกค้าแจ้งย้ายออกวันที่ 2/1/70 ทำการตลาดเปิดรับลูกค้าใหม่รอได้เลย / รอการลงคิวจาก AG..."
                           className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-900"
                         />
                       </div>
@@ -3659,7 +3787,7 @@ export default function BHubAssistantPage() {
                         type="text"
                         value={editReasonInput}
                         onChange={(e) => setEditReasonInput(e.target.value)}
-                        placeholder="เช่น ปรับสถานะเป็นห้องว่างพร้อมปล่อย หรือบันทึกเจ้าของดูแลต่อเอง + นัดทักปีหน้า..."
+                        placeholder="เช่น รับทราบไม่ต่อสัญญา เปิดทำตลาดรอวันที่ 2/1/70 รอการลงคิวจาก AG..."
                         className="w-full px-3.5 py-2.5 rounded-xl border border-amber-300 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-amber-600"
                       />
                     </div>
