@@ -16,6 +16,7 @@ interface BHubUnit {
   status_reason?: string | null;
   status_reason_note?: string | null;
   next_followup_date?: string | null;
+  available_from_date?: string | null;
   current_owner_name?: string | null;
   current_owner_phone?: string | null;
   current_tenant_name?: string | null;
@@ -65,14 +66,21 @@ const AG_ACTION_GROUPS: Array<{
   label: string;
   suggestedPortfolioStatus?: string;
   suggestNextYearFollowup?: boolean;
+  suggestAvailableDate?: boolean;
 }> = [
   {
     label: 'ต่อสัญญา (ยืนยันต่ออายุผ่านบริษัท)',
     suggestedPortfolioStatus: 'เช่าปกติ',
   },
   {
+    label: 'ไม่ต่อสัญญา — ทำการตลาดรอเลย (ระบุวันที่ว่าง)',
+    suggestedPortfolioStatus: 'ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)',
+    suggestAvailableDate: true,
+  },
+  {
     label: 'ไม่ต่อสัญญา (แจ้งย้ายออก — เตรียมปล่อยเช่าใหม่)',
     suggestedPortfolioStatus: 'ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)',
+    suggestAvailableDate: true,
   },
   {
     label: 'ผู้เช่าย้ายออก / คืนห้องเรียบร้อย (ห้องว่างพร้อมปล่อย)',
@@ -257,6 +265,7 @@ export default function AgPortfolioPage() {
   const [noteCategory, setNoteCategory] = useState<string>(AG_ACTION_GROUPS[0].label);
   const [customStatusInput, setCustomStatusInput] = useState<string>('');
   const [contactDateInput, setContactDateInput] = useState<string>('');
+  const [availableFromInput, setAvailableFromInput] = useState<string>('');
   const [nextFollowupInput, setNextFollowupInput] = useState<string>('');
   const [noteDetail, setNoteDetail] = useState<string>('');
   const [savingNote, setSavingNote] = useState(false);
@@ -291,6 +300,16 @@ export default function AgPortfolioPage() {
     if (found?.suggestNextYearFollowup && !nextFollowupInput) {
       setNextFollowupInput(addMonthsIso(baseIso, 10));
     }
+    if (found?.suggestAvailableDate && !availableFromInput) {
+      const fallbackAvail = noteTarget?.available_from_date
+        ? noteTarget.available_from_date.slice(0, 10)
+        : noteTarget?.latest_lease_end
+        ? noteTarget.latest_lease_end.slice(0, 10)
+        : '';
+      if (fallbackAvail) {
+        setAvailableFromInput(fallbackAvail);
+      }
+    }
   }
 
   function openReportModal(unit: BHubUnit) {
@@ -299,6 +318,13 @@ export default function AgPortfolioPage() {
     setNoteCategory(AG_ACTION_GROUPS[0].label);
     setCustomStatusInput('');
     setContactDateInput(fallbackToday);
+    setAvailableFromInput(
+      unit.available_from_date
+        ? unit.available_from_date.slice(0, 10)
+        : unit.latest_lease_end
+        ? unit.latest_lease_end.slice(0, 10)
+        : ''
+    );
     setNextFollowupInput(unit.next_followup_date ? unit.next_followup_date.slice(0, 10) : '');
     setNoteDetail('');
   }
@@ -648,6 +674,9 @@ export default function AgPortfolioPage() {
     const fallbackToday = todayStr || buildIsoFromDate(new Date());
     const chosenDateIso = contactDateInput || fallbackToday;
     const formattedContactDate = formatThaiSlashFromIso(chosenDateIso);
+    const formattedAvailableFrom = availableFromInput
+      ? formatThaiSlashFromIso(availableFromInput)
+      : '';
     const formattedNextFollowup = nextFollowupInput
       ? formatThaiSlashFromIso(nextFollowupInput)
       : '';
@@ -660,6 +689,7 @@ export default function AgPortfolioPage() {
       const summaryLine = [
         `[แจ้ง BHub: ${resolvedCategory}]`,
         `[วันที่ติดต่อจริง: ${formattedContactDate}]`,
+        formattedAvailableFrom ? `[ห้องว่างพร้อมปล่อยวันที่: ${formattedAvailableFrom}]` : '',
         formattedNextFollowup ? `[นัดทักเจ้าของรอบหน้า: ${formattedNextFollowup}]` : '',
         `${cleanDetail} (โดย AG: ${actor})`,
       ]
@@ -673,6 +703,9 @@ export default function AgPortfolioPage() {
         status_reason: resolvedCategory,
         status_reason_note: cleanDetail,
       };
+      if (availableFromInput) {
+        unitPatch.available_from_date = availableFromInput;
+      }
       if (nextFollowupInput) {
         unitPatch.next_followup_date = nextFollowupInput;
       }
@@ -683,15 +716,31 @@ export default function AgPortfolioPage() {
         .eq('id', noteTarget.id);
 
       if (unitErr) {
+        const fallbackPatch: Record<string, any> = {
+          last_contact_note: summaryLine,
+          last_contact_at: contactTimestampIso,
+          last_contact_by: actor,
+          status_reason: resolvedCategory,
+          status_reason_note: cleanDetail,
+        };
+        if (nextFollowupInput) {
+          fallbackPatch.next_followup_date = nextFollowupInput;
+        }
         const fallbackErr = await supabase
           .from('bhub_units')
-          .update({
-            last_contact_note: summaryLine,
-            last_contact_at: contactTimestampIso,
-            last_contact_by: actor,
-          })
+          .update(fallbackPatch)
           .eq('id', noteTarget.id);
-        if (fallbackErr.error) throw fallbackErr.error;
+        if (fallbackErr.error) {
+          const minimalErr = await supabase
+            .from('bhub_units')
+            .update({
+              last_contact_note: summaryLine,
+              last_contact_at: contactTimestampIso,
+              last_contact_by: actor,
+            })
+            .eq('id', noteTarget.id);
+          if (minimalErr.error) throw minimalErr.error;
+        }
       }
 
       await supabase.from('bhub_unit_care_logs').insert([
@@ -704,6 +753,7 @@ export default function AgPortfolioPage() {
           detail_summary: [
             cleanDetail,
             `วันที่ติดต่อจริง: ${formattedContactDate}`,
+            formattedAvailableFrom ? `ห้องว่างพร้อมปล่อยวันที่: ${formattedAvailableFrom}` : '',
             formattedNextFollowup ? `นัดทักเจ้าของรอบหน้า: ${formattedNextFollowup}` : '',
             matchedGroup?.suggestedPortfolioStatus
               ? `สถานะที่เสนอให้ Center: ${matchedGroup.suggestedPortfolioStatus}`
@@ -717,11 +767,14 @@ export default function AgPortfolioPage() {
 
       showToast(
         'success',
-        `แจ้งข้อมูล "${resolvedCategory}" (ติดต่อวันที่ ${formattedContactDate}) ส่งตรงถึงทีม Center เรียบร้อยแล้ว`
+        `แจ้งข้อมูล "${resolvedCategory}"${
+          formattedAvailableFrom ? ` (ว่างวันที่ ${formattedAvailableFrom})` : ''
+        } ส่งตรงถึงทีม Center เรียบร้อยแล้ว`
       );
       setNoteTarget(null);
       setNoteDetail('');
       setCustomStatusInput('');
+      setAvailableFromInput('');
       setNextFollowupInput('');
       await loadPortfolioData();
     } catch (err: any) {
@@ -759,7 +812,7 @@ export default function AgPortfolioPage() {
         <div className="bg-slate-900 text-white p-6 rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1">
             <div className="text-xs font-bold text-amber-300">
-              AG Portfolio &amp; Renewal Alert • แจ้งสถานะห้อง / ปัญหา / นัดติดตามเจ้าของให้ทีม Center
+              AG Portfolio &amp; Renewal Alert • แจ้งสถานะห้อง / วันว่างทำการตลาดรอ / นัดติดตามเจ้าของให้ทีม Center
             </div>
             <h1 className="text-xl md:text-2xl font-extrabold text-white">
               พอร์ทลูกค้าเก่า &amp; แจ้งเตือนสัญญาใกล้ครบกำหนด
@@ -1017,7 +1070,7 @@ export default function AgPortfolioPage() {
                 <tr className="bg-slate-900 text-white border-b border-slate-900">
                   <th className="py-2.5 px-3 font-extrabold text-white">โครงการ / ห้อง / สถานะ</th>
                   <th className="py-2.5 px-3 font-extrabold text-white text-right">ค่าเช่า</th>
-                  <th className="py-2.5 px-3 font-extrabold text-white">วันหมดสัญญา</th>
+                  <th className="py-2.5 px-3 font-extrabold text-white">วันหมดสัญญา / วันว่าง</th>
                   <th className="py-2.5 px-3 font-extrabold text-white">
                     ลูกค้า &amp; สถานะแจ้งทีม Center ล่าสุด
                   </th>
@@ -1070,9 +1123,14 @@ export default function AgPortfolioPage() {
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap font-bold text-slate-950">
                         <div>{u.latest_lease_end || '-'}</div>
+                        {u.available_from_date && (
+                          <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-sky-100 text-sky-900 border border-sky-300">
+                            🗓️ ว่าง {formatThaiSlashFromIso(u.available_from_date)}
+                          </span>
+                        )}
                         {daysLeft !== null && daysLeft >= 0 && daysLeft <= 45 && (
                           <span
-                            className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
+                            className={`inline-block mt-0.5 ml-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
                               daysLeft <= 30
                                 ? 'bg-rose-100 text-rose-800 border border-rose-300'
                                 : 'bg-amber-100 text-amber-900 border border-amber-300'
@@ -1152,7 +1210,7 @@ export default function AgPortfolioPage() {
           >
             <div>
               <h3 className="text-base font-extrabold text-slate-950">
-                แจ้งอัปเดตสถานะห้อง / ปัญหาให้ทีม Center
+                แจ้งอัปเดตสถานะห้อง / วันว่างให้ทีม Center
               </h3>
               <p className="text-xs font-bold text-slate-800 mt-0.5">
                 {noteTarget.project_name} ห้อง {noteTarget.room_no}
@@ -1213,28 +1271,40 @@ export default function AgPortfolioPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-extrabold text-slate-950 mb-1">
-                  🔄 นัดทักเจ้าของรอบหน้า (ถ้ามี)
+                <label className="block text-xs font-extrabold text-sky-950 mb-1">
+                  🗓️ วันที่ห้องว่าง / ทำการตลาดรอ
                 </label>
                 <input
                   type="date"
-                  value={nextFollowupInput}
-                  onChange={(e) => setNextFollowupInput(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-sky-300 bg-sky-50/40 text-xs font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  value={availableFromInput}
+                  onChange={(e) => setAvailableFromInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-sky-400 bg-sky-50/50 text-xs font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
             </div>
 
             <div>
               <label className="block text-xs font-extrabold text-slate-950 mb-1">
-                รายละเอียดเพิ่มเติม / สาเหตุที่เจ้าของแจ้ง <span className="text-rose-600">*</span>
+                🔄 นัดทักเจ้าของรอบหน้า (กรณีปล่อยเจ้าอื่น / ดูแลต่อเอง)
+              </label>
+              <input
+                type="date"
+                value={nextFollowupInput}
+                onChange={(e) => setNextFollowupInput(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-amber-50/40 text-xs font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-extrabold text-slate-950 mb-1">
+                รายละเอียดเพิ่มเติม / เงื่อนไขการทำตลาดรอ <span className="text-rose-600">*</span>
               </label>
               <textarea
                 rows={3}
                 required
                 value={noteDetail}
                 onChange={(e) => setNoteDetail(e.target.value)}
-                placeholder="ระบุสาเหตุชัดเจน เช่น เจ้าของแจ้งดูแลผู้เช่าต่อเอง / เจ้าของค้างค่าส่วนกลาง 2 เดือน / ปล่อยเจ้าอื่นสัญญา 1 ปี ทักใหม่ ต.ค. 70..."
+                placeholder="เช่น ลูกค้าแจ้งไม่ต่อสัญญา ย้ายออกวันที่ 2/1/70 ทำการตลาดเปิดรับลูกค้าใหม่รอได้เลย..."
                 className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-950 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-900"
               />
             </div>
