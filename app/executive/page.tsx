@@ -12,6 +12,9 @@ interface BHubUnit {
   room_no: string;
   system_entry_date?: string | null;
   portfolio_status: string;
+  status_reason?: string | null;
+  status_reason_note?: string | null;
+  next_followup_date?: string | null;
   current_rent?: number | null;
   latest_lease_end?: string | null;
   ag_pc?: string | null;
@@ -37,7 +40,6 @@ interface UnitCareLogRow {
   category: string;
 }
 
-// ตั้งรหัสผ่านสำหรับ Superadmin / ผู้บริหาร (หรือตั้งผ่าน Env: NEXT_PUBLIC_EXEC_PASSCODE)
 const EXEC_PASSCODE =
   process.env.NEXT_PUBLIC_EXEC_PASSCODE || 'HB-Exec#2026';
 
@@ -49,12 +51,57 @@ function formatMoney(val: number): string {
   return `${Math.round(val).toLocaleString('th-TH')} ฿`;
 }
 
+function formatThaiSlashFromIso(isoDateStr?: string | null): string {
+  if (!isoDateStr) return '-';
+  const parts = isoDateStr.slice(0, 10).split('-');
+  if (parts.length !== 3) return isoDateStr;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
 function calculateDaysUntil(isoDateStr?: string | null, referenceIsoDate?: string): number | null {
   if (!isoDateStr || !referenceIsoDate) return null;
   const target = new Date(`${isoDateStr.slice(0, 10)}T00:00:00`);
   const base = new Date(`${referenceIsoDate}T00:00:00`);
   if (Number.isNaN(target.getTime()) || Number.isNaN(base.getTime())) return null;
   return Math.round((target.getTime() - base.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+function isVacantReadyStatus(status?: string | null): boolean {
+  const s = String(status || '').trim();
+  return s === 'ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)' || s.includes('พร้อมปล่อย');
+}
+
+function isOwnerSelfOrOtherAgentStatus(status?: string | null): boolean {
+  const s = String(status || '').trim();
+  return (
+    s === 'เจ้าของดูแลผู้เช่าต่อเอง / ปล่อยกับเจ้าอื่น' ||
+    s.includes('ดูแลผู้เช่าต่อเอง') ||
+    s.includes('เจ้าอื่น')
+  );
+}
+
+function isSuspendedOrIssueStatus(status?: string | null): boolean {
+  const s = String(status || '').trim();
+  return (
+    s === 'ระงับชั่วคราว / ติดปัญหา' ||
+    s === 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)' ||
+    s.includes('ติดปัญหา') ||
+    s.includes('ระงับ')
+  );
+}
+
+function isOwnerOccupiedStatus(status?: string | null): boolean {
+  const s = String(status || '').trim();
+  return s === 'เจ้าของอยู่เอง / เก็บไว้ใช้เอง' || s === 'เจ้าของอยู่เอง';
+}
+
+function isSoldOrEndedStatus(status?: string | null): boolean {
+  const s = String(status || '').trim();
+  return (
+    s === 'ขายห้องแล้ว / ยุติการดูแลถาวร' ||
+    s === 'หลุดจากสต็อก' ||
+    s.includes('ยุติการดูแล')
+  );
 }
 
 export default function ExecutivePage() {
@@ -68,7 +115,7 @@ export default function ExecutivePage() {
   const [leases, setLeases] = useState<LeaseHistoryRow[]>([]);
   const [careLogs, setCareLogs] = useState<UnitCareLogRow[]>([]);
   const [loading, setLoading] = useState(false);
-  const [todayStr, setTodayStr] = useState('2026-12-05');
+  const [todayStr, setTodayStr] = useState('2026-12-10');
 
   const [serviceFeePct, setServiceFeePct] = useState<number>(8.33);
   const [monthlyShopCost, setMonthlyShopCost] = useState<number>(45000);
@@ -178,13 +225,20 @@ export default function ExecutivePage() {
   const kpi = useMemo(() => {
     const totalRooms = units.length;
     const activeUnits = units.filter((u) => u.portfolio_status === 'เช่าปกติ');
-    const movedOutUnits = units.filter((u) => u.portfolio_status === 'ครบกำหนดแล้วย้ายออก');
-    const problemUnits = units.filter(
-      (u) => u.portfolio_status === 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)'
+    const vacantReadyUnits = units.filter((u) => isVacantReadyStatus(u.portfolio_status));
+    const ownerOrOtherUnits = units.filter((u) =>
+      isOwnerSelfOrOtherAgentStatus(u.portfolio_status)
     );
-    const churnedUnits = units.filter((u) => u.portfolio_status === 'หลุดจากสต็อก');
+    const issueUnits = units.filter((u) => isSuspendedOrIssueStatus(u.portfolio_status));
+    const ownerOccupiedUnits = units.filter((u) => isOwnerOccupiedStatus(u.portfolio_status));
+    const movedOutUnits = units.filter((u) => u.portfolio_status === 'ครบกำหนดแล้วย้ายออก');
+    const endedUnits = units.filter((u) => isSoldOrEndedStatus(u.portfolio_status));
 
     const activeMonthlyRent = activeUnits.reduce((sum, u) => sum + Number(u.current_rent || 0), 0);
+    const vacantReadyRent = vacantReadyUnits.reduce(
+      (sum, u) => sum + Number(u.current_rent || 0),
+      0
+    );
     const avgRentPerRoom = activeUnits.length > 0 ? activeMonthlyRent / activeUnits.length : 0;
 
     const retentionRate =
@@ -226,6 +280,13 @@ export default function ExecutivePage() {
       });
     }
 
+    const winbackScheduledUnits = units.filter((u) => Boolean(u.next_followup_date));
+    const winbackDueSoonUnits = units.filter((u) => {
+      if (!u.next_followup_date || !todayStr) return false;
+      const d = calculateDaysUntil(u.next_followup_date, todayStr);
+      return d !== null && d <= 14;
+    });
+
     const unassignedResigned = units.filter(
       (u) => u.pc_status === 'ลาออก (ส่งคลังกลาง)' && !u.center_assignee
     );
@@ -236,9 +297,15 @@ export default function ExecutivePage() {
     return {
       totalRooms,
       activeCount: activeUnits.length,
+      vacantReadyCount: vacantReadyUnits.length,
+      vacantReadyRent,
+      ownerOrOtherCount: ownerOrOtherUnits.length,
+      issueCount: issueUnits.length,
+      ownerOccupiedCount: ownerOccupiedUnits.length,
       movedOutCount: movedOutUnits.length,
-      problemCount: problemUnits.length,
-      churnedCount: churnedUnits.length,
+      endedCount: endedUnits.length,
+      winbackScheduledCount: winbackScheduledUnits.length,
+      winbackDueSoonCount: winbackDueSoonUnits.length,
       activeMonthlyRent,
       avgRentPerRoom,
       retentionRate,
@@ -257,6 +324,44 @@ export default function ExecutivePage() {
     };
   }, [units, leases, todayStr, currentYear, lastYear]);
 
+  // สรุปสาเหตุของห้องที่ไม่ใช่ "เช่าปกติ" (เพื่อดูว่าหลุดหรือติดปัญหาเพราะอะไร และมีกี่ห้องที่นัดทักรอบหน้า)
+  const reasonBreakdown = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        reason: string;
+        count: number;
+        withFollowup: number;
+        sampleNextFollowup: string | null;
+      }
+    >();
+
+    units
+      .filter((u) => u.portfolio_status !== 'เช่าปกติ')
+      .forEach((u) => {
+        const reasonLabel =
+          (u.status_reason || '').trim() ||
+          u.portfolio_status ||
+          'ไม่ระบุสาเหตุ';
+        const cur = map.get(reasonLabel) || {
+          reason: reasonLabel,
+          count: 0,
+          withFollowup: 0,
+          sampleNextFollowup: null,
+        };
+        cur.count += 1;
+        if (u.next_followup_date) {
+          cur.withFollowup += 1;
+          if (!cur.sampleNextFollowup || u.next_followup_date < cur.sampleNextFollowup) {
+            cur.sampleNextFollowup = u.next_followup_date;
+          }
+        }
+        map.set(reasonLabel, cur);
+      });
+
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }, [units]);
+
   const zoneSummary = useMemo(() => {
     const map = new Map<
       string,
@@ -264,8 +369,8 @@ export default function ExecutivePage() {
         zone: string;
         totalRooms: number;
         activeRooms: number;
-        movedOutRooms: number;
-        problemRooms: number;
+        vacantReadyRooms: number;
+        issueRooms: number;
         activeRent: number;
         roomsThisYear: number;
         roomsLastYear: number;
@@ -290,8 +395,8 @@ export default function ExecutivePage() {
         zone: z,
         totalRooms: 0,
         activeRooms: 0,
-        movedOutRooms: 0,
-        problemRooms: 0,
+        vacantReadyRooms: 0,
+        issueRooms: 0,
         activeRent: 0,
         roomsThisYear: 0,
         roomsLastYear: 0,
@@ -303,10 +408,10 @@ export default function ExecutivePage() {
       if (u.portfolio_status === 'เช่าปกติ') {
         entry.activeRooms += 1;
         entry.activeRent += Number(u.current_rent || 0);
-      } else if (u.portfolio_status === 'ครบกำหนดแล้วย้ายออก') {
-        entry.movedOutRooms += 1;
-      } else if (u.portfolio_status === 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)') {
-        entry.problemRooms += 1;
+      } else if (isVacantReadyStatus(u.portfolio_status)) {
+        entry.vacantReadyRooms += 1;
+      } else if (isSuspendedOrIssueStatus(u.portfolio_status)) {
+        entry.issueRooms += 1;
       }
 
       const d = u.system_entry_date || u.latest_lease_end;
@@ -352,8 +457,8 @@ export default function ExecutivePage() {
         zone: string;
         totalRooms: number;
         activeRooms: number;
-        movedOutRooms: number;
-        problemRooms: number;
+        vacantReadyRooms: number;
+        issueRooms: number;
         churnedRooms: number;
         activeRent: number;
         repairs: number;
@@ -381,8 +486,8 @@ export default function ExecutivePage() {
         zone: z,
         totalRooms: 0,
         activeRooms: 0,
-        movedOutRooms: 0,
-        problemRooms: 0,
+        vacantReadyRooms: 0,
+        issueRooms: 0,
         churnedRooms: 0,
         activeRent: 0,
         repairs: 0,
@@ -393,11 +498,11 @@ export default function ExecutivePage() {
       if (u.portfolio_status === 'เช่าปกติ') {
         cur.activeRooms += 1;
         cur.activeRent += Number(u.current_rent || 0);
-      } else if (u.portfolio_status === 'ครบกำหนดแล้วย้ายออก') {
-        cur.movedOutRooms += 1;
-      } else if (u.portfolio_status === 'ยกเลิกห้องมีปัญหา (หาลูกค้าใหม่แล้ว)') {
-        cur.problemRooms += 1;
-      } else if (u.portfolio_status === 'หลุดจากสต็อก') {
+      } else if (isVacantReadyStatus(u.portfolio_status)) {
+        cur.vacantReadyRooms += 1;
+      } else if (isSuspendedOrIssueStatus(u.portfolio_status)) {
+        cur.issueRooms += 1;
+      } else if (isSoldOrEndedStatus(u.portfolio_status)) {
         cur.churnedRooms += 1;
       }
 
@@ -427,7 +532,6 @@ export default function ExecutivePage() {
     return Array.from(map.values()).sort((a, b) => b.activeRooms - a.activeRooms);
   }, [units]);
 
-  // หน้าจอรับรหัสผ่านก่อนเข้าดูข้อมูลผู้บริหาร
   if (!isUnlocked) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] text-slate-800 flex items-center justify-center p-4">
@@ -557,41 +661,39 @@ export default function ExecutivePage() {
                 </div>
               </div>
 
+              <div className="bg-white rounded-2xl border border-sky-200 p-5 shadow-xs">
+                <div className="text-xs font-bold text-sky-900">ห้องว่างพร้อมปล่อย (รอหาผู้เช่าใหม่)</div>
+                <div className="text-3xl font-extrabold text-sky-800 mt-1.5">
+                  {kpi.vacantReadyCount.toLocaleString('th-TH')}{' '}
+                  <span className="text-sm font-semibold text-slate-500">ห้อง</span>
+                </div>
+                <div className="text-xs text-slate-600 mt-2">
+                  ศักยภาพค่าเช่า ~ <strong className="text-slate-900">{formatMoney(kpi.vacantReadyRent)}</strong>/เดือน
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-amber-200 p-5 shadow-xs">
+                <div className="text-xs font-bold text-amber-900">
+                  นัดทักเจ้าของเก่ากลับ (Win-Back)
+                </div>
+                <div className="text-3xl font-extrabold text-amber-800 mt-1.5">
+                  {kpi.winbackScheduledCount.toLocaleString('th-TH')}{' '}
+                  <span className="text-sm font-semibold text-slate-500">ห้อง</span>
+                </div>
+                <div className="text-xs text-slate-600 mt-2">
+                  ถึงรอบทักใน 14 วัน: <strong className="text-rose-700">{kpi.winbackDueSoonCount}</strong> ห้อง
+                </div>
+              </div>
+
               <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
-                <div className="text-xs font-medium text-slate-500">ฐานค่าเช่าหมุนเวียนต่อเดือน</div>
+                <div className="text-xs font-medium text-slate-500">
+                  ฐานค่าเช่าหมุนเวียนต่อเดือน (เช่าปกติ)
+                </div>
                 <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1.5">
                   {formatMoney(kpi.activeMonthlyRent)}
                 </div>
                 <div className="text-xs text-slate-500 mt-2">
-                  ค่าเช่าเฉลี่ย{' '}
-                  <strong className="text-slate-700">{formatMoney(kpi.avgRentPerRoom)}</strong> / ห้อง
-                </div>
-              </div>
-
-              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
-                <div className="text-xs font-medium text-slate-500">
-                  อัตราการเติบโตพอร์ท ({kpi.currentYear} vs {kpi.lastYear})
-                </div>
-                <div className="text-3xl font-extrabold text-[#2596BE] mt-1.5">
-                  {kpi.yoyRoomGrowthPct !== null
-                    ? `${kpi.yoyRoomGrowthPct > 0 ? '+' : ''}${kpi.yoyRoomGrowthPct}%`
-                    : `${kpi.roomsThisYear} ห้อง`}
-                </div>
-                <div className="text-xs text-slate-500 mt-2">
-                  ปีนี้ {kpi.roomsThisYear} ห้อง • ปีก่อน {kpi.roomsLastYear} ห้อง
-                </div>
-              </div>
-
-              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
-                <div className="text-xs font-medium text-slate-500">
-                  รายได้ค่าเช่าที่จะหมดสัญญาใน 90 วัน
-                </div>
-                <div className="text-2xl sm:text-3xl font-extrabold text-amber-700 mt-1.5">
-                  {formatMoney(kpi.expiring90Rent)}
-                </div>
-                <div className="text-xs text-slate-500 mt-2">
-                  จำนวน <strong className="text-amber-800">{kpi.expiring90Count} ห้อง</strong>{' '}
-                  (เร่งด่วน 30 วัน: {kpi.expiring30Count} ห้อง)
+                  หมดสัญญาใน 90 วัน: <strong className="text-amber-800">{formatMoney(kpi.expiring90Rent)}</strong> ({kpi.expiring90Count} ห้อง)
                 </div>
               </div>
             </div>
@@ -600,7 +702,7 @@ export default function ExecutivePage() {
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    วิเคราะห์รายได้รายโซน & ความคุ้มค่าของการมีช้อป (Branch / Shop ROI)
+                    วิเคราะห์รายได้รายโซน &amp; ความคุ้มค่าของการมีช้อป (Branch / Shop ROI)
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
                     ปรับสัดส่วนรายได้บริษัทและต้นทุนช้อปต่อเดือน เพื่อประเมินความคุ้มค่าของแต่ละพื้นที่ได้ทันที
@@ -638,7 +740,8 @@ export default function ExecutivePage() {
                       <th className="py-3 px-3 font-semibold">โซนพื้นที่ / สาขา</th>
                       <th className="py-3 px-3 font-semibold text-right">ห้องทั้งหมด</th>
                       <th className="py-3 px-3 font-semibold text-right">เช่าปกติ</th>
-                      <th className="py-3 px-3 font-semibold text-right">เติบโต YoY</th>
+                      <th className="py-3 px-3 font-semibold text-right">ว่างพร้อมปล่อย</th>
+                      <th className="py-3 px-3 font-semibold text-right">ติดปัญหา/ระงับ</th>
                       <th className="py-3 px-3 font-semibold text-right">ฐานค่าเช่า/เดือน</th>
                       <th className="py-3 px-3 font-semibold text-right">ประมาณการรายได้บริษัท</th>
                       <th className="py-3 px-3 font-semibold text-right">
@@ -665,19 +768,11 @@ export default function ExecutivePage() {
                           <td className="py-3.5 px-3 text-right text-emerald-700 font-semibold">
                             {z.activeRooms}
                           </td>
-                          <td className="py-3.5 px-3 text-right">
-                            {z.yoyPct !== null ? (
-                              <span
-                                className={`font-semibold ${
-                                  z.yoyPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                                }`}
-                              >
-                                {z.yoyPct > 0 ? '+' : ''}
-                                {z.yoyPct}%
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">+{z.roomsThisYear} ห้อง</span>
-                            )}
+                          <td className="py-3.5 px-3 text-right text-sky-800 font-bold">
+                            {z.vacantReadyRooms}
+                          </td>
+                          <td className="py-3.5 px-3 text-right text-rose-700 font-semibold">
+                            {z.issueRooms}
                           </td>
                           <td className="py-3.5 px-3 text-right font-medium text-slate-700">
                             {formatMoney(z.activeRent)}
@@ -741,9 +836,9 @@ export default function ExecutivePage() {
                         <th className="py-3 px-3 font-semibold">โครงการ</th>
                         <th className="py-3 px-3 font-semibold text-right">รวมในมือ</th>
                         <th className="py-3 px-3 font-semibold text-right">เช่าปกติ</th>
-                        <th className="py-3 px-3 font-semibold text-right">ย้ายออก</th>
-                        <th className="py-3 px-3 font-semibold text-right">มีปัญหา/ยกเลิก</th>
-                        <th className="py-3 px-3 font-semibold text-right">เคสซ่อม/เตือน</th>
+                        <th className="py-3 px-3 font-semibold text-right">ว่างพร้อมปล่อย</th>
+                        <th className="py-3 px-3 font-semibold text-right">ติดปัญหา/ระงับ</th>
+                        <th className="py-3 px-3 font-semibold text-right">ขาย/ยุติ</th>
                         <th className="py-3 px-3 font-semibold text-right">ค่าเช่าเช่าปกติ/เดือน</th>
                       </tr>
                     </thead>
@@ -760,13 +855,13 @@ export default function ExecutivePage() {
                           <td className="py-3 px-3 text-right font-semibold text-emerald-700">
                             {p.activeRooms}
                           </td>
-                          <td className="py-3 px-3 text-right text-slate-500">{p.movedOutRooms}</td>
-                          <td className="py-3 px-3 text-right text-amber-700 font-medium">
-                            {p.problemRooms}
+                          <td className="py-3 px-3 text-right font-bold text-sky-800">
+                            {p.vacantReadyRooms}
                           </td>
-                          <td className="py-3 px-3 text-right text-slate-600">
-                            {p.repairs + p.issues} ครั้ง
+                          <td className="py-3 px-3 text-right text-amber-800 font-medium">
+                            {p.issueRooms}
                           </td>
+                          <td className="py-3 px-3 text-right text-slate-500">{p.churnedRooms}</td>
                           <td className="py-3 px-3 text-right font-semibold text-slate-800">
                             {formatMoney(p.activeRent)}
                           </td>
@@ -782,25 +877,66 @@ export default function ExecutivePage() {
                   <h3 className="text-sm font-bold text-slate-900">
                     สัดส่วนสถานะพอร์ทและจุดเฝ้าระวัง
                   </h3>
-                  <div className="space-y-2.5 text-xs">
+                  <div className="space-y-2 text-xs">
                     <div className="flex justify-between items-center p-2.5 rounded-xl bg-emerald-50/60">
-                      <span className="text-emerald-900 font-medium">เช่าปกติ (สร้างรายได้)</span>
+                      <span className="text-emerald-900 font-medium">เช่าปกติ</span>
                       <span className="font-bold text-emerald-800">{kpi.activeCount} ห้อง</span>
                     </div>
-                    <div className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50">
-                      <span className="text-slate-700">ครบกำหนดแล้วย้ายออก</span>
-                      <span className="font-bold text-slate-800">{kpi.movedOutCount} ห้อง</span>
+                    <div className="flex justify-between items-center p-2.5 rounded-xl bg-sky-50/70">
+                      <span className="text-sky-950 font-medium">ห้องว่างพร้อมปล่อย</span>
+                      <span className="font-bold text-sky-900">{kpi.vacantReadyCount} ห้อง</span>
                     </div>
-                    <div className="flex justify-between items-center p-2.5 rounded-xl bg-amber-50/60">
-                      <span className="text-amber-900">ยกเลิกห้องมีปัญหา (หาใหม่แล้ว)</span>
-                      <span className="font-bold text-amber-800">{kpi.problemCount} ห้อง</span>
+                    <div className="flex justify-between items-center p-2.5 rounded-xl bg-amber-50/70">
+                      <span className="text-amber-950 font-medium">ดูแลเอง / ปล่อยเจ้าอื่น</span>
+                      <span className="font-bold text-amber-900">{kpi.ownerOrOtherCount} ห้อง</span>
                     </div>
                     <div className="flex justify-between items-center p-2.5 rounded-xl bg-rose-50/60">
-                      <span className="text-rose-900">AG ลาออก (รอ Center จัดสรร)</span>
+                      <span className="text-rose-900 font-medium">ระงับชั่วคราว / ติดปัญหา</span>
+                      <span className="font-bold text-rose-800">{kpi.issueCount} ห้อง</span>
+                    </div>
+                    <div className="flex justify-between items-center p-2.5 rounded-xl bg-indigo-50/60">
+                      <span className="text-indigo-950 font-medium">เจ้าของอยู่เอง / เก็บไว้ใช้</span>
+                      <span className="font-bold text-indigo-900">{kpi.ownerOccupiedCount} ห้อง</span>
+                    </div>
+                    <div className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50">
+                      <span className="text-slate-700">AG ลาออก (รอ Center จัดสรร)</span>
                       <span className="font-bold text-rose-700">
                         {kpi.unassignedResignedCount} ห้อง
                       </span>
                     </div>
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-3">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    สาเหตุห้องไม่ต่อ / ติดปัญหา &amp; นัดทักกลับ
+                  </h3>
+                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1 text-xs">
+                    {reasonBreakdown.length === 0 ? (
+                      <div className="text-slate-400">ยังไม่มีการบันทึกสาเหตุแยกกลุ่ม</div>
+                    ) : (
+                      reasonBreakdown.map((item) => (
+                        <div
+                          key={item.reason}
+                          className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-slate-800">{item.reason}</span>
+                            <span className="px-2 py-0.5 rounded-full bg-[#0B2545] text-white text-[10px] font-bold shrink-0">
+                              {item.count} ห้อง
+                            </span>
+                          </div>
+                          {item.withFollowup > 0 && (
+                            <div className="text-[11px] font-semibold text-sky-900">
+                              🔄 นัดทักกลับแล้ว {item.withFollowup} ห้อง
+                              {item.sampleNextFollowup
+                                ? ` (รอบถัดไป ${formatThaiSlashFromIso(item.sampleNextFollowup)})`
+                                : ''}
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
 
@@ -811,7 +947,7 @@ export default function ExecutivePage() {
                   <p className="text-[11px] text-slate-400">
                     ช่วยประเมินความเสี่ยงหากมีการเปลี่ยนแปลงบุคลากร
                   </p>
-                  <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1 text-xs">
+                  <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1 text-xs">
                     {agConcentration.map((ag) => {
                       const sharePct =
                         kpi.activeCount > 0
