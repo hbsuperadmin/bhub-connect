@@ -1164,16 +1164,25 @@ export default function BHubAssistantPage() {
   }, [units, todayStr]);
 
   const filteredUnits = useMemo(() => {
+    const isActivelySearching =
+      Boolean(search.trim()) ||
+      projectFilter !== 'ALL' ||
+      statusFilter !== 'ALL' ||
+      groupFilter !== 'ALL' ||
+      winbackDueOnly ||
+      Boolean(monthFilter.trim());
+
     return units.filter((u) => {
       const hasCenterAssignee = Boolean(u.center_assignee && u.center_assignee.trim());
       if (hasCenterAssignee) {
-        if (employeeFilter === 'ALL') {
-          return false;
-        }
-        const matchesSelectedAssignee = String(u.center_assignee || '')
-          .toLowerCase()
-          .includes(employeeFilter.toLowerCase());
-        if (!matchesSelectedAssignee) {
+        if (employeeFilter !== 'ALL') {
+          const matchesSelectedAssignee = String(u.center_assignee || '')
+            .toLowerCase()
+            .includes(employeeFilter.toLowerCase());
+          if (!matchesSelectedAssignee) {
+            return false;
+          }
+        } else if (!isActivelySearching) {
           return false;
         }
       }
@@ -2175,7 +2184,6 @@ export default function BHubAssistantPage() {
     <div className="min-h-screen bg-[#F8FAFC] text-slate-800 antialiased">
       <header className="bg-white border-b border-slate-200/90 sticky top-0 z-20 shadow-2xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3.5 space-y-3">
-          {/* แถวที่ 1: ชื่อหน้า + บัญชีที่ใช้งาน + ปุ่มรีเฟรช / กลับ Dashboard */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="w-2.5 h-9 rounded-full bg-[#0B2545]" />
@@ -2210,9 +2218,7 @@ export default function BHubAssistantPage() {
             </div>
           </div>
 
-          {/* แถวที่ 2: แถบเมนูเครื่องมือ & แจ้งเตือนด่วน */}
           <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-            {/* กลุ่มซ้าย: งานปฏิบัติการ & การแจ้งเตือน */}
             <div className="flex flex-wrap items-center gap-2">
               <Link
                 href="/care-tracker"
@@ -2351,7 +2357,6 @@ export default function BHubAssistantPage() {
               </button>
             </div>
 
-            {/* กลุ่มขวา: ประวัติโอนห้อง & เมนูจัดการระบบ */}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
