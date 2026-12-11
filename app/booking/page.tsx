@@ -44,7 +44,8 @@ const CASE_TYPES = [
   'ทำสัญญาเช่าใหม่ (ออกสัญญา + นัดหน้างาน)',
   'ต่อสัญญาเช่ารายปี (ออกสัญญาต่ออายุ)',
   'ตรวจรับห้อง (เข้าอยู่ / ก่อนส่งมอบ)',
-  'ย้ายออก / ตรวจรับคืนห้อง',
+  'ย้ายออก / ตรวจรับคืนห้อง (ครบกำหนดสัญญา)',
+  'ย้ายออก / ตรวจรับคืนห้อง (ออกก่อนกำหนด / ยกเลิกสัญญา)',
   'งานดูแลหลังการเช่า / นัดหน้างานอื่นๆ (BHub Service)',
 ] as const;
 
@@ -448,7 +449,9 @@ export default function BookingPage() {
 
   const hasContractAdminStep = useMemo(() => isContractCaseType(caseType), [caseType]);
   const isRenewalCase = caseType === 'ต่อสัญญาเช่ารายปี (ออกสัญญาต่ออายุ)';
-  const isMoveOutCase = caseType === 'ย้ายออก / ตรวจรับคืนห้อง';
+  const isMoveOutCase = caseType.startsWith('ย้ายออก / ตรวจรับคืนห้อง');
+  const isEarlyTerminationMoveOut =
+    caseType === 'ย้ายออก / ตรวจรับคืนห้อง (ออกก่อนกำหนด / ยกเลิกสัญญา)';
 
   const needsFieldOfficer = useMemo(() => {
     if (!hasContractAdminStep) return true;
@@ -742,6 +745,12 @@ export default function BookingPage() {
     } else if (nextCaseType === 'ทำสัญญาเช่าใหม่ (ออกสัญญา + นัดหน้างาน)') {
       setContractType('สัญญาเช่าใหม่ (1 ปี)');
       setRenewalSeparateFieldSchedule(false);
+    } else if (nextCaseType === 'ย้ายออก / ตรวจรับคืนห้อง (ออกก่อนกำหนด / ยกเลิกสัญญา)') {
+      setRenewalSeparateFieldSchedule(false);
+      setTerminationReason('ยกเลิกก่อนกำหนด — ผู้เช่าขอออกก่อนครบสัญญา');
+    } else if (nextCaseType === 'ย้ายออก / ตรวจรับคืนห้อง (ครบกำหนดสัญญา)') {
+      setRenewalSeparateFieldSchedule(false);
+      setTerminationReason('ครบกำหนดสัญญา — ผู้เช่าย้ายงาน / ย้ายทำเล');
     } else {
       setRenewalSeparateFieldSchedule(false);
     }
@@ -1048,8 +1057,14 @@ export default function BookingPage() {
             )} (${effectiveFieldSlot})`
           : '';
 
+      const moveOutTag = isMoveOutCase
+        ? ` | ประเภทย้ายออก: ${
+            isEarlyTerminationMoveOut ? 'ออกก่อนกำหนด / ยกเลิกสัญญา' : 'ครบกำหนดสัญญา'
+          }`
+        : '';
+
       const tagText = !hasContractAdminStep
-        ? `[${locationTag}AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เฉพาะภาคสนาม (ไม่มีงานธุรการ) | ส่งงาน: เจ้าหน้าที่ BHub ภาคสนาม]`
+        ? `[${locationTag}AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties}${moveOutTag} | เฉพาะภาคสนาม (ไม่มีงานธุรการ) | ส่งงาน: เจ้าหน้าที่ BHub ภาคสนาม]`
         : needsFieldOfficer
         ? `[${locationTag}AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เอกสาร: ${documentIssuer}${separateFieldTag} | ส่งงาน: แอดมินฝ่ายออกสัญญา & เจ้าหน้าที่ BHub | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`
         : `[${locationTag}AG(PC): ${resolvedAgPc} | AG(FO): ${resolvedAgFo} | พบ: ${meetingParties} | เอกสาร: ${documentIssuer} | ส่งงาน: แอดมินฝ่ายออกสัญญาอย่างเดียว (ไม่ลงภาคสนาม) | สถานะสัญญา: รอแอดมินยืนยันรับงาน]`;
@@ -1506,13 +1521,27 @@ export default function BookingPage() {
               )}
 
               {isMoveOutCase && (
-                <div className="p-4 rounded-xl bg-amber-50/70 border border-[#E89D25] space-y-2">
-                  <div className="flex items-center justify-between">
+                <div
+                  className={`p-4 rounded-xl border space-y-2 ${
+                    isEarlyTerminationMoveOut
+                      ? 'bg-rose-50/70 border-rose-300'
+                      : 'bg-amber-50/70 border-[#E89D25]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-sm font-bold text-[#0B2545]">
-                      📊 สาเหตุการย้ายออก / ไม่ต่อสัญญา (บันทึกเพื่อวิเคราะห์ความยั่งยืน)
+                      {isEarlyTerminationMoveOut
+                        ? '⚠️ สาเหตุการออกก่อนกำหนด / ยกเลิกสัญญา (ตรวจเช็กเงื่อนไขเงินประกัน & ค่าปรับ)'
+                        : '📊 สาเหตุการย้ายออกตามกำหนดสัญญา (บันทึกเพื่อวิเคราะห์ความยั่งยืน)'}
                     </label>
-                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-white text-amber-800 border border-amber-300">
-                      Retention Tracking
+                    <span
+                      className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
+                        isEarlyTerminationMoveOut
+                          ? 'bg-rose-100 text-rose-800 border-rose-300'
+                          : 'bg-white text-amber-800 border-amber-300'
+                      }`}
+                    >
+                      {isEarlyTerminationMoveOut ? 'ออกก่อนกำหนด / ยกเลิกสัญญา' : 'ออกครบกำหนดสัญญา'}
                     </span>
                   </div>
                   <select
