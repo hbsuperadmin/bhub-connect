@@ -140,7 +140,7 @@ function parseTimeToMinutes(
   const trimmed = rawTime.trim();
 
   const rangeMatch = trimmed.match(
-    /(\d{1,2}):(\d{2})\s*[-–~ถึง]+\s*(\d{1,2}):(\d{2})/
+    /(\d{1,2})[:.](\d{2})\s*[-–~ถึง]+\s*(\d{1,2})[:.](\d{2})/
   );
   if (rangeMatch) {
     const startMinutes = Number(rangeMatch[1]) * 60 + Number(rangeMatch[2]);
@@ -154,7 +154,7 @@ function parseTimeToMinutes(
     };
   }
 
-  const singleMatch = trimmed.match(/(\d{1,2}):(\d{2})/);
+  const singleMatch = trimmed.match(/(\d{1,2})[:.](\d{2})/);
   if (singleMatch) {
     const startMinutes = Number(singleMatch[1]) * 60 + Number(singleMatch[2]);
     return {
@@ -164,6 +164,32 @@ function parseTimeToMinutes(
   }
 
   return null;
+}
+
+function formatSlotRangeLabel(rawSlot?: string | null): string {
+  const clean = String(rawSlot || '').trim();
+  if (!clean || clean === '-') return '-';
+  if (clean.includes('ทั้งวัน')) return clean;
+
+  const rangeMatch = clean.match(
+    /(\d{1,2})[:.](\d{2})\s*[-–~ถึง]+\s*(\d{1,2})[:.](\d{2})/
+  );
+  if (rangeMatch) {
+    const sH = rangeMatch[1].padStart(2, '0');
+    const sM = rangeMatch[2];
+    const eH = rangeMatch[3].padStart(2, '0');
+    const eM = rangeMatch[4];
+    return `${sH}:${sM} - ${eH}:${eM}`;
+  }
+
+  const parsed = parseTimeToMinutes(clean, 90);
+  if (!parsed) return clean;
+
+  const sH = String(Math.floor(parsed.startMinutes / 60) % 24).padStart(2, '0');
+  const sM = String(parsed.startMinutes % 60).padStart(2, '0');
+  const eH = String(Math.floor(parsed.endMinutes / 60) % 24).padStart(2, '0');
+  const eM = String(parsed.endMinutes % 60).padStart(2, '0');
+  return `${sH}:${sM} - ${eH}:${eM}`;
 }
 
 function calculateDistanceKm(
@@ -374,9 +400,16 @@ function cleanFieldOfficerName(rawOfficer?: string | null): string {
   return stripped || base;
 }
 
+function normalizeHhMm(raw?: string | null): string {
+  if (!raw) return '';
+  const m = String(raw).trim().match(/(\d{1,2})[:.](\d{2})/);
+  if (!m) return '';
+  return `${m[1].padStart(2, '0')}:${m[2]}`;
+}
+
 function extractExactAppointmentTime(item: Appointment): string {
   if (item.actual_time && String(item.actual_time).trim()) {
-    return String(item.actual_time).trim();
+    return normalizeHhMm(item.actual_time) || String(item.actual_time).trim();
   }
 
   const notes = String(item.notes || '');
@@ -385,12 +418,12 @@ function extractExactAppointmentTime(item: Appointment): string {
     notes.match(/นัดทำสัญญา\s*(\d{1,2}[:.]\d{2})/i);
 
   if (timeMatch && timeMatch[1]) {
-    return timeMatch[1].replace('.', ':');
+    return normalizeHhMm(timeMatch[1]) || timeMatch[1].replace('.', ':');
   }
 
   const rawTime = String(item.time || '').trim();
   if (rawTime && !rawTime.includes('-') && !rawTime.includes('–')) {
-    return rawTime.slice(0, 5);
+    return normalizeHhMm(rawTime) || rawTime.slice(0, 5);
   }
 
   return '';
@@ -748,8 +781,7 @@ function buildSummaryCardData(
   unitsLookup: BHubUnitContactLookup[] = []
 ) {
   const notes = item.notes || '';
-  const slotText =
-    item.time_slot || (item.time ? item.time.slice(0, 5) : '-');
+  const slotText = formatSlotRangeLabel(item.time_slot || item.time);
   const exactTimeText = extractExactAppointmentTime(item);
 
   const teamText =
@@ -1530,7 +1562,7 @@ export default function CalendarPage() {
                                   className={`w-2 h-2 rounded-full shrink-0 ${statusDot.dotClass}`}
                                 />
                                 <span className="truncate">
-                                  {exactTime || (appt.time || '').slice(0, 5)}{' '}
+                                  {exactTime || normalizeHhMm(appt.time) || (appt.time || '').slice(0, 5)}{' '}
                                   {appt.project_name || 'ไม่ระบุโครงการ'}
                                 </span>
                               </div>
