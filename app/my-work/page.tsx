@@ -16,6 +16,7 @@ const TIME_SLOTS = [
 
 const DASHBOARD_ROLES = new Set(['superadmin', 'admin', 'bhubadmin', 'bhub']);
 const CONTRACT_ROLES = new Set(['bhub_contract', 'contract_admin', 'admin_staff', 'staff']);
+const CLAIMABLE_CANCEL_STATUS = 'ยกเลิก (ไปหน้างานแล้ว • เคลมค่าบริการ)';
 
 interface Appointment {
   id: string;
@@ -39,6 +40,9 @@ interface Appointment {
   tracking_number?: string | null;
   inspection_file_url?: string | null;
   lease_contract_url?: string | null;
+  field_arrived_at?: string | null;
+  field_claim_status?: string | null;
+  field_claim_note?: string | null;
 }
 
 interface FieldAvailability {
@@ -61,6 +65,11 @@ interface UserProfile {
   email_prefix?: string;
   previous_names?: string[];
   role: string;
+}
+
+function isCancelledStatus(status?: string | null): boolean {
+  const s = String(status || '').trim();
+  return s === 'ยกเลิก' || s.startsWith('ยกเลิก');
 }
 
 function getCurrentYearMonth(): string {
@@ -509,7 +518,7 @@ export default function AgentDashboardPage() {
 
   function openCancelModal(job: Appointment) {
     setCancelTarget(job);
-    setCancelReason('');
+    setCancelReason(job.field_claim_note || '');
   }
 
   function openTrackingModal(job: Appointment) {
@@ -765,9 +774,15 @@ export default function AgentDashboardPage() {
     setSavingCancel(true);
     try {
       const actorName = currentUser?.full_name || currentUser?.name || 'AG';
+      const hasFieldArrived =
+        Boolean(cancelTarget.field_arrived_at) ||
+        cancelTarget.status === CLAIMABLE_CANCEL_STATUS ||
+        Boolean(cancelTarget.field_claim_status);
+
+      const reasonClean = cancelReason.trim();
       const cancelEntry = `[ยกเลิกเคสโดย ${actorName}${
-        cancelReason.trim() ? ` • เหตุผล: ${cancelReason.trim()}` : ''
-      }]`;
+        reasonClean ? ` • เหตุผล: ${reasonClean}` : ''
+      }${hasFieldArrived ? ' • เจ้าหน้าที่ไปหน้างานแล้ว (คงสิทธิ์เบิกเคลม)' : ''}]`;
 
       const existingAdmin = extractAdminAssignee(cancelTarget.notes);
       const cleanedExistingNotes = cleanAgTagFromText(cancelTarget.notes);
@@ -779,24 +794,49 @@ export default function AgentDashboardPage() {
         .filter(Boolean)
         .join('\n');
 
-      const updatePayload = {
-        status: 'ยกเลิก',
-        assign_status: 'ยกเลิก',
-        field_officer: null,
-        notes: updatedNotes,
-      };
+      const updatePayload: Record<string, any> = hasFieldArrived
+        ? {
+            status: CLAIMABLE_CANCEL_STATUS,
+            assign_status: 'ไปหน้างานแล้ว (เคลมค่าบริการ)',
+            field_officer: cancelTarget.field_officer,
+            field_claim_status:
+              cancelTarget.field_claim_status || 'อนุมัติเบิกเคลม (ไปหน้างานแล้ว)',
+            field_claim_note: reasonClean || cancelTarget.field_claim_note || null,
+            notes: updatedNotes,
+          }
+        : {
+            status: 'ยกเลิก',
+            assign_status: 'ยกเลิก',
+            field_officer: null,
+            notes: updatedNotes,
+          };
 
       const { error } = await supabase
         .from('appointments')
         .update(updatePayload)
         .eq('id', cancelTarget.id);
 
-      if (error) throw error;
+      if (error && hasFieldArrived) {
+        const fallbackRes = await supabase
+          .from('appointments')
+          .update({
+            status: CLAIMABLE_CANCEL_STATUS,
+            assign_status: 'ไปหน้างานแล้ว (เคลมค่าบริการ)',
+            field_officer: cancelTarget.field_officer,
+            notes: updatedNotes,
+          })
+          .eq('id', cancelTarget.id);
+        if (fallbackRes.error) throw fallbackRes.error;
+      } else if (error) {
+        throw error;
+      }
 
-      await supabase
-        .from('task_queue')
-        .update({ status: 'cancelled' })
-        .eq('appointment_id', cancelTarget.id);
+      if (!hasFieldArrived) {
+        await supabase
+          .from('task_queue')
+          .update({ status: 'cancelled' })
+          .eq('appointment_id', cancelTarget.id);
+      }
 
       setAppointments((prev) =>
         prev.map((a) =>
@@ -815,7 +855,9 @@ export default function AgentDashboardPage() {
             date: cancelTarget.date,
             time_slot: cancelTarget.time_slot || cancelTarget.time,
             cancelled_by: actorName,
-            reason: cancelReason.trim(),
+            field_arrived: hasFieldArrived,
+            field_officer: hasFieldArrived ? cancelTarget.field_officer : null,
+            reason: reasonClean,
           }),
         });
       } catch {
@@ -824,7 +866,11 @@ export default function AgentDashboardPage() {
 
       showToast(
         'success',
-        `ยกเลิกคิว ${cancelTarget.project_name} ห้อง ${cancelTarget.room_no} เรียบร้อยแล้ว`
+        hasFieldArrived
+          ? `ยกเลิกคิว ${cancelTarget.project_name} ห้อง ${cancelTarget.room_no} และคงชื่อเจ้าหน้าที่ ${
+              cancelTarget.field_officer || '-'
+            } ไว้เบิกเคลมแล้ว`
+          : `ยกเลิกคิว ${cancelTarget.project_name} ห้อง ${cancelTarget.room_no} เรียบร้อยแล้ว`
       );
       setCancelTarget(null);
     } catch (err: any) {
@@ -1000,7 +1046,7 @@ export default function AgentDashboardPage() {
     };
 
     return relatedBookings
-      .filter((item) => item.status !== 'ยกเลิก')
+      .filter((item) => !isCancelledStatus(item.status))
       .map((item) => {
         const roomTitle = `${item.project_name || 'โครงการ'} (${item.room_no || '-'})`;
         const adminName = extractAdminAssignee(item.notes);
@@ -1060,7 +1106,7 @@ export default function AgentDashboardPage() {
   const monthlySummary = useMemo(() => {
     const monthItems = relatedBookings.filter(
       (item) =>
-        item.status !== 'ยกเลิก' &&
+        !isCancelledStatus(item.status) &&
         (!selectedMonth || String(item.date || '').startsWith(selectedMonth))
     );
 
@@ -1080,7 +1126,7 @@ export default function AgentDashboardPage() {
 
   const filteredList = useMemo(() => {
     return relatedBookings.filter((item) => {
-      const isCancelled = item.status === 'ยกเลิก';
+      const isCancelled = isCancelledStatus(item.status);
       const hasOfficer = Boolean(item.field_officer && item.field_officer.trim());
       const hasAdmin = Boolean(extractAdminAssignee(item.notes));
       const hasPendingSign = /ยังไม่เซ็น|รอเจ้าของเซ็น|รอผู้เช่าเซ็น/i.test(item.notes || '');
@@ -1109,7 +1155,7 @@ export default function AgentDashboardPage() {
   }, [relatedBookings, statusFilter, searchTerm]);
 
   const stats = useMemo(() => {
-    const active = relatedBookings.filter((a) => a.status !== 'ยกเลิก');
+    const active = relatedBookings.filter((a) => !isCancelledStatus(a.status));
     const waiting = active.filter(
       (a) =>
         (!a.field_officer || !a.field_officer.trim()) &&
@@ -1422,7 +1468,8 @@ export default function AgentDashboardPage() {
             </div>
           ) : (
             filteredList.map((item) => {
-              const isCancelled = item.status === 'ยกเลิก';
+              const isCancelled = isCancelledStatus(item.status);
+              const isClaimableCancel = item.status === CLAIMABLE_CANCEL_STATUS;
               const hasOfficer = Boolean(item.field_officer && item.field_officer.trim());
               const assignedAdmin = extractAdminAssignee(item.notes);
               const hasAdmin = Boolean(assignedAdmin);
@@ -1460,7 +1507,7 @@ export default function AgentDashboardPage() {
                 <div
                   key={item.id}
                   className={`bg-white rounded-2xl border p-5 shadow-sm space-y-4 ${
-                    isCancelled ? 'border-rose-200 bg-rose-50/30 opacity-75' : 'border-slate-200'
+                    isCancelled ? 'border-rose-200 bg-rose-50/30 opacity-85' : 'border-slate-200'
                   }`}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
@@ -1477,6 +1524,11 @@ export default function AgentDashboardPage() {
                         <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
                           {item.case_type}
                         </span>
+                        {isClaimableCancel && (
+                          <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-900 border border-rose-300">
+                            💰 ไปหน้างานแล้ว (เบิกเคลมค่าบริการ)
+                          </span>
+                        )}
                         {cardMeta.meetingParties && (
                           <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/40">
                             🤝 พบ: {cardMeta.meetingParties}
@@ -1626,7 +1678,7 @@ export default function AgentDashboardPage() {
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {isCancelled ? (
                         <span className="px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700 w-fit">
-                          ❌ ยกเลิกเคสแล้ว
+                          {isClaimableCancel ? '💰 ยกเลิก (ไปหน้างานแล้ว • เคลมได้)' : '❌ ยกเลิกเคสแล้ว'}
                         </span>
                       ) : (
                         <>
@@ -2180,10 +2232,24 @@ export default function AgentDashboardPage() {
               </button>
             </div>
 
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 leading-relaxed">
-              เมื่อกดยืนยันยกเลิก ระบบจะยกเลิกคิวนัดวันที่ {formatDisplayDate(cancelTarget.date)}{' '}
-              (รอบ {cancelTarget.time_slot || cancelTarget.time || '-'}) และคืนคิวว่างให้ทีมภาคสนามทันที
-            </div>
+            {Boolean(cancelTarget.field_arrived_at) ||
+            cancelTarget.status === CLAIMABLE_CANCEL_STATUS ||
+            Boolean(cancelTarget.field_claim_status) ? (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 leading-relaxed space-y-1">
+                <div className="font-bold">
+                  💰 เคสนี้มีบันทึกการไปหน้างานแล้ว ({cancelTarget.field_officer || 'เจ้าหน้าที่ภาคสนาม'})
+                </div>
+                <div>
+                  เมื่อยืนยันยกเลิก ระบบจะตั้งสถานะเป็น{' '}
+                  <strong>{CLAIMABLE_CANCEL_STATUS}</strong> และคงชื่อเจ้าหน้าที่ไว้สำหรับเบิกค่าตอบแทนค่ะ
+                </div>
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 leading-relaxed">
+                เมื่อกดยืนยันยกเลิก ระบบจะยกเลิกคิวนัดวันที่ {formatDisplayDate(cancelTarget.date)}{' '}
+                (รอบ {cancelTarget.time_slot || cancelTarget.time || '-'}) และคืนคิวว่างให้ทีมภาคสนามทันที
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -2194,7 +2260,7 @@ export default function AgentDashboardPage() {
                 required
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
-                placeholder="เช่น ลูกค้ายกเลิกสัญญา, เจ้าของห้องปล่อยเช่าแล้ว..."
+                placeholder="เช่น ผู้เช่าเลื่อนเวลา เจ้าหน้าที่ไปรอหน้างาน / ลูกค้ายกเลิกสัญญา..."
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-500"
               />
             </div>
