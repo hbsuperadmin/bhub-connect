@@ -74,6 +74,15 @@ const CONTRACT_ADMIN_ROLES = new Set<NormalizedRole>([
 
 const FIELD_OFFICER_ROLES = new Set<NormalizedRole>(['bhubfo']);
 
+function isFieldOnlyCase(caseType?: string | null, docStatus?: string | null): boolean {
+  const doc = String(docStatus || '').trim();
+  if (doc.includes('ไม่ผ่านฝ่ายออกสัญญา') || doc.includes('งานภาคสนาม')) {
+    return true;
+  }
+  const c = String(caseType || '').trim();
+  return /ย้ายออก|คืนห้อง|ตรวจรับห้อง|ตรวจห้อง|ดูแลหลังการเช่า/i.test(c);
+}
+
 function normalizeSystemRole(rawRole?: string | null): NormalizedRole {
   const r = String(rawRole || '').trim().toLowerCase();
   if (r === 'superadmin') return 'superadmin';
@@ -360,6 +369,7 @@ export default function DashboardPage() {
   }, [currentUser]);
 
   function getAssignedAdminName(item: Appointment): string {
+    if (isFieldOnlyCase(item.case_type, item.doc_status)) return '';
     const linkedTask = queueTasks.find((t) => t.appointment_id === item.id);
     if (linkedTask?.assigned_to) {
       const matchedUser =
@@ -376,7 +386,8 @@ export default function DashboardPage() {
     appointments.forEach((item) => {
       const roomLabel = `${item.project_name || 'โครงการ'} (${item.room_no || '-'})`;
       const agReply = extractAgUpdateFromNotes(item.notes);
-      const hasAdmin = Boolean(getAssignedAdminName(item));
+      const needsAdmin = !isFieldOnlyCase(item.case_type, item.doc_status);
+      const hasAdmin = !needsAdmin || Boolean(getAssignedAdminName(item));
       const hasField = Boolean(item.field_officer && item.field_officer.trim());
 
       const resetToAllOverview = () => {
@@ -419,7 +430,7 @@ export default function DashboardPage() {
 
   async function handleAssignAdmin(appointmentId: string, adminName: string) {
     const targetAppt = appointments.find((a) => a.id === appointmentId);
-    if (!targetAppt) return;
+    if (!targetAppt || isFieldOnlyCase(targetAppt.case_type, targetAppt.doc_status)) return;
 
     const matchedAdmin =
       adminStaff.find((a) => a.name === adminName) ||
@@ -843,9 +854,16 @@ export default function DashboardPage() {
       ? active.filter((a) => a.date === todayStr)
       : [];
 
-    const activeAdminQueue = queueTasks.filter(
-      (t) => t.status === 'queued' || t.status === 'assigned' || t.status === 'in_progress'
-    );
+    const activeAdminQueue = queueTasks.filter((t) => {
+      if (t.status !== 'queued' && t.status !== 'assigned' && t.status !== 'in_progress') {
+        return false;
+      }
+      const linkedAppt = appointments.find((a) => a.id === t.appointment_id);
+      if (linkedAppt && isFieldOnlyCase(linkedAppt.case_type, linkedAppt.doc_status)) {
+        return false;
+      }
+      return true;
+    });
 
     return {
       total: active.length,
@@ -858,12 +876,14 @@ export default function DashboardPage() {
 
   const filteredAppointments = useMemo(() => {
     return appointments.filter((item) => {
+      const fieldOnly = isFieldOnlyCase(item.case_type, item.doc_status);
       if (statusFilter === 'ACTIVE' && item.status === 'ยกเลิก') return false;
       if (statusFilter === 'UNASSIGNED' && (item.field_officer || item.status === 'ยกเลิก'))
         return false;
       if (statusFilter === 'ADMIN_UNASSIGNED') {
+        if (fieldOnly || item.status === 'ยกเลิก') return false;
         const assignedAdmin = getAssignedAdminName(item);
-        if (assignedAdmin || item.status === 'ยกเลิก') return false;
+        if (assignedAdmin) return false;
       }
       if (statusFilter === 'CANCELLED' && item.status !== 'ยกเลิก') return false;
       if (dateFilter && item.date !== dateFilter) return false;
@@ -1265,8 +1285,9 @@ export default function DashboardPage() {
                     const isCancelled = item.status === 'ยกเลิก';
                     const isUnlocked = Boolean(unlockedRowIds[item.id]) && !isCancelled;
                     const isAccepted = Boolean(item.field_officer) && !isCancelled;
+                    const fieldOnly = isFieldOnlyCase(item.case_type, item.doc_status);
                     const assignedAdmin = getAssignedAdminName(item);
-                    const isAdminAccepted = Boolean(assignedAdmin) && !isCancelled;
+                    const isAdminAccepted = Boolean(assignedAdmin) && !isCancelled && !fieldOnly;
                     const docStatusValue = item.doc_status || 'รอตรวจสอบเอกสาร';
                     const trackingVal =
                       item.tracking_number || extractTrackingFromNotes(item.notes);
@@ -1350,39 +1371,45 @@ export default function DashboardPage() {
                         </td>
 
                         <td className="py-3.5 px-4 whitespace-nowrap">
-                          <div className="flex flex-col gap-1.5">
-                            {isUnlocked ? (
-                              <select
-                                disabled={isCancelled}
-                                value={assignedAdmin}
-                                onChange={(e) => handleAssignAdmin(item.id, e.target.value)}
-                                className="px-2.5 py-1.5 rounded-lg border border-amber-400 text-xs font-medium text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
-                              >
-                                <option value="">-- รอธุรการรับงาน --</option>
-                                {adminStaff.map((adm) => (
-                                  <option key={adm.id} value={adm.name}>
-                                    {adm.name} {adm.line_user_id ? '🟢' : ''}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <span className="text-xs font-bold text-slate-800">
-                                {assignedAdmin || 'รอธุรการรับงาน'}
-                              </span>
-                            )}
+                          {fieldOnly ? (
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200">
+                              ไม่ต้องผ่านธุรการ
+                            </span>
+                          ) : (
+                            <div className="flex flex-col gap-1.5">
+                              {isUnlocked ? (
+                                <select
+                                  disabled={isCancelled}
+                                  value={assignedAdmin}
+                                  onChange={(e) => handleAssignAdmin(item.id, e.target.value)}
+                                  className="px-2.5 py-1.5 rounded-lg border border-amber-400 text-xs font-medium text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                                >
+                                  <option value="">-- รอธุรการรับงาน --</option>
+                                  {adminStaff.map((adm) => (
+                                    <option key={adm.id} value={adm.name}>
+                                      {adm.name} {adm.line_user_id ? '🟢' : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="text-xs font-bold text-slate-800">
+                                  {assignedAdmin || 'รอธุรการรับงาน'}
+                                </span>
+                              )}
 
-                            {!isCancelled && (
-                              <span
-                                className={`inline-flex items-center w-fit px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                                  isAdminAccepted
-                                    ? 'bg-sky-50 text-[#0B2545] border border-[#2596BE]/40'
-                                    : 'bg-[#E89D25]/15 text-[#9A5B00] border border-[#E89D25]/40'
-                                }`}
-                              >
-                                {isAdminAccepted ? '✅ รับงานแล้ว' : '⏳ รอรับงาน'}
-                              </span>
-                            )}
-                          </div>
+                              {!isCancelled && (
+                                <span
+                                  className={`inline-flex items-center w-fit px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                    isAdminAccepted
+                                      ? 'bg-sky-50 text-[#0B2545] border border-[#2596BE]/40'
+                                      : 'bg-[#E89D25]/15 text-[#9A5B00] border border-[#E89D25]/40'
+                                  }`}
+                                >
+                                  {isAdminAccepted ? '✅ รับงานแล้ว' : '⏳ รอรับงาน'}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </td>
 
                         <td className="py-3.5 px-4 whitespace-nowrap">
