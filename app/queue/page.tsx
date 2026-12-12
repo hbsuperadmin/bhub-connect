@@ -26,6 +26,7 @@ interface Task {
   appt_time_slot?: string | null;
   appt_actual_time?: string | null;
   appt_time_confirmed?: boolean | null;
+  appt_case_type?: string | null;
   appt_notes?: string | null;
   appt_doc_status?: string | null;
   appt_status?: string | null;
@@ -90,6 +91,28 @@ const DOC_HOLDER_OPTIONS = [
 ] as const;
 
 const FILTER_TABS = ['queued', 'assigned', 'in_progress', 'completed', 'cancelled'] as const;
+
+function isFieldOnlyTask(task: Partial<Task>): boolean {
+  if (task.task_type === 'field_visit' || task.task_type === 'check_out') {
+    return true;
+  }
+  const docStatus = String(task.appt_doc_status || '').trim();
+  if (docStatus.includes('ไม่ผ่านฝ่ายออกสัญญา') || docStatus.includes('งานภาคสนาม')) {
+    return true;
+  }
+  const combinedText = `${task.appt_case_type || ''} ${task.notes || ''} ${task.appt_notes || ''}`;
+  if (/เฉพาะภาคสนาม \(ไม่มีงานธุรการ\)/i.test(combinedText)) {
+    return true;
+  }
+  const caseTypeStr = String(task.appt_case_type || '').trim();
+  if (caseTypeStr && /ย้ายออก|คืนห้อง|ตรวจรับห้อง|ตรวจห้อง|ดูแลหลังการเช่า/i.test(caseTypeStr)) {
+    return true;
+  }
+  if (!caseTypeStr && /ย้ายออก|ตรวจรับคืนห้อง|ตรวจรับห้อง|ดูแลหลังการเช่า/i.test(combinedText)) {
+    return true;
+  }
+  return false;
+}
 
 function buildMonthIso(d: Date): string {
   const yyyy = d.getFullYear();
@@ -488,31 +511,34 @@ export default function QueuePage() {
         });
       }
 
-      const enrichedTasks = rawTasks.map((t) => {
-        const linked = t.appointment_id ? apptMap[t.appointment_id] : undefined;
-        return {
-          ...t,
-          agent_name: linked?.agent_name ?? null,
-          ag_pc: linked?.ag_pc ?? t.ag_pc ?? null,
-          ag_fo: linked?.ag_fo ?? t.ag_fo ?? null,
-          field_officer: linked?.field_officer ?? null,
-          contract_location: linked?.contract_location ?? null,
-          need_postal_delivery: linked?.need_postal_delivery ?? null,
-          appt_date: linked?.date ?? null,
-          appt_time_slot: linked?.time_slot ?? linked?.time ?? null,
-          appt_actual_time: linked?.actual_time ?? null,
-          appt_time_confirmed: linked?.time_confirmed ?? null,
-          appt_notes: linked?.notes ?? null,
-          appt_doc_status: linked?.doc_status ?? null,
-          appt_status: linked?.status ?? null,
-          inspection_file_url: linked?.inspection_file_url ?? null,
-          booking_slip_url: linked?.booking_slip_url ?? null,
-          lease_contract_url: linked?.lease_contract_url ?? null,
-          tracking_number: linked?.tracking_number ?? null,
-          tenant_nationality: linked?.tenant_nationality ?? null,
-          requires_tm30: linked?.requires_tm30 ?? null,
-        };
-      });
+      const enrichedTasks = rawTasks
+        .map((t) => {
+          const linked = t.appointment_id ? apptMap[t.appointment_id] : undefined;
+          return {
+            ...t,
+            agent_name: linked?.agent_name ?? null,
+            ag_pc: linked?.ag_pc ?? t.ag_pc ?? null,
+            ag_fo: linked?.ag_fo ?? t.ag_fo ?? null,
+            field_officer: linked?.field_officer ?? null,
+            contract_location: linked?.contract_location ?? null,
+            need_postal_delivery: linked?.need_postal_delivery ?? null,
+            appt_date: linked?.date ?? null,
+            appt_time_slot: linked?.time_slot ?? linked?.time ?? null,
+            appt_actual_time: linked?.actual_time ?? null,
+            appt_time_confirmed: linked?.time_confirmed ?? null,
+            appt_case_type: linked?.case_type ?? null,
+            appt_notes: linked?.notes ?? null,
+            appt_doc_status: linked?.doc_status ?? null,
+            appt_status: linked?.status ?? null,
+            inspection_file_url: linked?.inspection_file_url ?? null,
+            booking_slip_url: linked?.booking_slip_url ?? null,
+            lease_contract_url: linked?.lease_contract_url ?? null,
+            tracking_number: linked?.tracking_number ?? null,
+            tenant_nationality: linked?.tenant_nationality ?? null,
+            requires_tm30: linked?.requires_tm30 ?? null,
+          };
+        })
+        .filter((t) => !isFieldOnlyTask(t));
 
       setAllTasks(enrichedTasks);
 
@@ -686,6 +712,11 @@ export default function QueuePage() {
   };
 
   const handleUpdateStatus = async (task: Task, nextStatus: string) => {
+    if (isFieldOnlyTask(task)) {
+      showToast('error', 'เคสนี้เป็นงานภาคสนามโดยตรง ไม่ต้องให้ฝ่ายออกสัญญารับงานค่ะ');
+      return;
+    }
+
     setBusyId(task.id);
     try {
       const payload: Record<string, any> = { status: nextStatus };
