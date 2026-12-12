@@ -59,7 +59,7 @@ const CLAIM_RATE_OPTIONS = [
 const FILTER_INPUT_CLASS =
   'w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-950 font-semibold text-sm focus:outline-none focus:border-[#2596BE] focus:ring-2 focus:ring-[#2596BE]/25 transition';
 
-function getCurrentYearMonth(): string {
+function buildCurrentYearMonth(): string {
   const now = new Date();
   const yyyy = now.getFullYear();
   const mm = String(now.getMonth() + 1).padStart(2, '0');
@@ -94,12 +94,12 @@ export default function CompensationPage() {
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
-  const [selectedMonth, setSelectedMonth] = useState(getCurrentYearMonth());
+  const [selectedMonth, setSelectedMonth] = useState('');
   const [selectedOfficer, setSelectedOfficer] = useState('ALL');
   const [fallbackRate, setFallbackRate] = useState<number>(400);
 
   useEffect(() => {
-    setSelectedMonth(getCurrentYearMonth());
+    setSelectedMonth(buildCurrentYearMonth());
     loadData();
   }, []);
 
@@ -354,7 +354,6 @@ export default function CompensationPage() {
   return (
     <div className="min-h-screen bg-[#F3F7FB] text-slate-900 p-4 md:p-8">
       <div className="max-w-5xl mx-auto space-y-6">
-        {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-[#0B2545] text-white border-b-4 border-[#E89D25] p-6 rounded-2xl shadow-sm">
           <div>
             <div className="text-xs text-[#F5B041] font-bold">
@@ -385,7 +384,6 @@ export default function CompensationPage() {
           </div>
         </div>
 
-        {/* Filter Bar */}
         <div className="bg-white p-4 rounded-2xl border border-[#0B2545]/15 shadow-xs flex flex-col sm:flex-row gap-3 items-end">
           <div className="w-full sm:w-auto">
             <label className="block text-xs font-bold text-slate-800 mb-1">
@@ -430,7 +428,6 @@ export default function CompensationPage() {
           </div>
         </div>
 
-        {/* Summary Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white p-5 rounded-2xl border border-[#0B2545]/15 shadow-xs">
             <div className="text-xs font-bold text-slate-700">
@@ -481,7 +478,6 @@ export default function CompensationPage() {
           </div>
         </div>
 
-        {/* ตารางสรุปแยกรายบุคคล */}
         {selectedOfficer === 'ALL' && perOfficerSummary.length > 0 && (
           <div className="bg-white rounded-2xl border border-[#0B2545]/15 shadow-xs overflow-hidden">
             <div className="px-5 py-3.5 bg-[#0B2545]/5 border-b border-slate-200 font-bold text-sm text-[#0B2545]">
@@ -508,7 +504,6 @@ export default function CompensationPage() {
           </div>
         )}
 
-        {/* รายละเอียดเคสทั้งหมด */}
         <div className="bg-white rounded-2xl border border-[#0B2545]/15 shadow-xs overflow-hidden">
           <div className="px-5 py-3.5 bg-[#0B2545]/5 border-b border-slate-200 font-bold text-sm text-[#0B2545]">
             รายละเอียดเคสและอัตราค่าตอบแทน
