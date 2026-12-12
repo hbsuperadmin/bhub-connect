@@ -29,6 +29,9 @@ interface Appointment {
   equipment_return_location?: string | null;
   need_postal_delivery?: boolean | null;
   postal_recipient_note?: string | null;
+  field_arrived_at?: string | null;
+  field_claim_status?: string | null;
+  field_claim_note?: string | null;
   lat?: number | null;
   lng?: number | null;
 }
@@ -92,6 +95,8 @@ const ADMIN_DASHBOARD_ROLES = new Set([
   'bhubadmin',
   'bhub',
 ]);
+
+const CLAIMABLE_CANCEL_STATUS = 'ยกเลิก (ไปหน้างานแล้ว • เคลมค่าบริการ)';
 
 const CONTRACT_LOCATION_OPTIONS = [
   'อยู่ที่เจ้าของ',
@@ -189,6 +194,11 @@ const THAI_MONTHS = [
 ];
 
 const WEEK_DAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+
+function isCancelledStatus(status?: string | null): boolean {
+  const s = String(status || '').trim();
+  return s === 'ยกเลิก' || s.startsWith('ยกเลิก');
+}
 
 function isInspectionOrReturnCase(caseType?: string): boolean {
   const clean = String(caseType || '').trim();
@@ -304,7 +314,7 @@ function evaluateJobForOfficer(
   let nearestDistanceKm: number | null = null;
 
   for (const bookedJob of bookedJobsSameDay) {
-    if (bookedJob.id === job.id || bookedJob.status === 'ยกเลิก') continue;
+    if (bookedJob.id === job.id || isCancelledStatus(bookedJob.status)) continue;
     const booked = appointmentToCandidate(bookedJob);
     if (!booked || booked.date !== candidate.date) continue;
 
@@ -502,6 +512,13 @@ function extractPostalNoteFromNotes(rawNotes?: string | null): string {
   return match ? match[1].trim() : '';
 }
 
+function formatThaiTimeFromIso(isoStr?: string | null): string {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+}
+
 function parseFieldCardMeta(item: Appointment): FieldCardMeta {
   const rawNotes = String(item.notes || '');
 
@@ -542,11 +559,19 @@ function parseFieldCardMeta(item: Appointment): FieldCardMeta {
 
 function FieldCardDispatchTags({ item }: { item: Appointment }) {
   const meta = parseFieldCardMeta(item);
+  const arrivedTime =
+    formatThaiTimeFromIso(item.field_arrived_at) ||
+    extractNoteTag(item.notes, ['เช็กอินถึงหน้างาน']);
+  const isClaimable =
+    item.status === CLAIMABLE_CANCEL_STATUS || Boolean(item.field_claim_status);
+
   const hasAnyBadge =
     Boolean(meta.locationBadge) ||
     Boolean(meta.meetingParties) ||
     meta.isSeparateFieldRenewal ||
-    Boolean(meta.exactTime);
+    Boolean(meta.exactTime) ||
+    Boolean(arrivedTime) ||
+    isClaimable;
 
   if (!hasAnyBadge) return null;
 
@@ -587,6 +612,18 @@ function FieldCardDispatchTags({ item }: { item: Appointment }) {
           🕒 นัดจริง {meta.exactTime} น. ({meta.isTimeConfirmed ? 'ยืนยันแล้ว' : 'รอยืนยัน'})
         </span>
       )}
+
+      {arrivedTime && (
+        <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-950 border border-emerald-400">
+          📍 ถึงหน้างานแล้ว ({arrivedTime} น.)
+        </span>
+      )}
+
+      {isClaimable && (
+        <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-rose-100 text-rose-900 border border-rose-300">
+          💰 เคลมค่าเดินทาง/เสียเวลา
+        </span>
+      )}
     </div>
   );
 }
@@ -611,6 +648,7 @@ export default function FieldOfficerDashboardPage() {
   const [equipmentReturnInputs, setEquipmentReturnInputs] = useState<Record<string, string>>({});
   const [needPostalInputs, setNeedPostalInputs] = useState<Record<string, boolean>>({});
   const [postalNoteInputs, setPostalNoteInputs] = useState<Record<string, string>>({});
+  const [cancelClaimReasonInputs, setCancelClaimReasonInputs] = useState<Record<string, string>>({});
 
   const [signStatusInputs, setSignStatusInputs] = useState<Record<string, string>>({});
   const [docBranchInputs, setDocBranchInputs] = useState<Record<string, string>>({});
@@ -718,6 +756,7 @@ export default function FieldOfficerDashboardPage() {
       const initialEqReturnLocs: Record<string, string> = {};
       const initialPostals: Record<string, boolean> = {};
       const initialPostalNotes: Record<string, string> = {};
+      const initialClaimReasons: Record<string, string> = {};
       const initialSignStatus: Record<string, string> = {};
       const initialDocBranch: Record<string, string> = {};
 
@@ -742,6 +781,10 @@ export default function FieldOfficerDashboardPage() {
         initialPostals[r.id] = Boolean(r.need_postal_delivery);
         initialPostalNotes[r.id] =
           r.postal_recipient_note || extractPostalNoteFromNotes(r.notes) || '';
+        initialClaimReasons[r.id] =
+          r.field_claim_note ||
+          extractNoteTag(r.notes, ['สาเหตุเคลมภาคสนาม']) ||
+          '';
         initialSignStatus[r.id] =
           r.doc_status === 'ทำสัญญาเรียบร้อย' ? SIGN_STATUS_OPTIONS[0] : '';
         initialDocBranch[r.id] = DOC_STORAGE_BRANCH_OPTIONS[0];
@@ -755,6 +798,7 @@ export default function FieldOfficerDashboardPage() {
       setEquipmentReturnInputs(initialEqReturnLocs);
       setNeedPostalInputs(initialPostals);
       setPostalNoteInputs(initialPostalNotes);
+      setCancelClaimReasonInputs(initialClaimReasons);
       setSignStatusInputs(initialSignStatus);
       setDocBranchInputs(initialDocBranch);
     } catch (err) {
@@ -804,7 +848,7 @@ export default function FieldOfficerDashboardPage() {
   const openJobs = useMemo(() => {
     return appointments
       .filter((item) => {
-        if (item.status === 'ยกเลิก') return false;
+        if (isCancelledStatus(item.status)) return false;
         const hasFO = Boolean(item.field_officer && item.field_officer.trim());
         if (hasFO) return false;
 
@@ -820,7 +864,7 @@ export default function FieldOfficerDashboardPage() {
       })
       .map((job) => {
         const sameDayBooked = myJobs.filter(
-          (m) => m.date === job.date && m.status !== 'ยกเลิก'
+          (m) => m.date === job.date && !isCancelledStatus(m.status)
         );
         const slotEval = evaluateJobForOfficer(job, sameDayBooked);
         return { job, slotEval };
@@ -887,7 +931,7 @@ export default function FieldOfficerDashboardPage() {
   const myJobsCountByDate = useMemo(() => {
     const map: Record<string, number> = {};
     myJobs.forEach((j) => {
-      if (j.date && j.status !== 'ยกเลิก') {
+      if (j.date && !isCancelledStatus(j.status)) {
         map[j.date] = (map[j.date] || 0) + 1;
       }
     });
@@ -1023,7 +1067,7 @@ export default function FieldOfficerDashboardPage() {
     if (!displayName) return;
 
     const sameDayBooked = myJobs.filter(
-      (m) => m.date === job.date && m.status !== 'ยกเลิก'
+      (m) => m.date === job.date && !isCancelledStatus(m.status)
     );
     const slotEval = evaluateJobForOfficer(job, sameDayBooked);
     if (!slotEval.allowed) {
@@ -1105,6 +1149,145 @@ export default function FieldOfficerDashboardPage() {
       showToast('success', `คืนงาน ${job.project_name} ห้อง ${job.room_no} กลับเข้าระบบแล้ว`);
     } catch (err: any) {
       showToast('error', err?.message || 'คืนงานไม่สำเร็จ');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleCheckInArrival(job: Appointment) {
+    setBusyId(job.id);
+    try {
+      const arrivedIso = new Date().toISOString();
+      const arrivedTimeStr = formatThaiTimeFromIso(arrivedIso) || 'ถึงหน้างานแล้ว';
+      const cleanedNotes = String(job.notes || '')
+        .replace(/\n?\[เช็กอินถึงหน้างาน:\s*[^\]]*\]/gi, '')
+        .trim();
+      const updatedNotes = [
+        cleanedNotes,
+        `[เช็กอินถึงหน้างาน: ${arrivedTimeStr} โดย ${displayName}]`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const { error } = await supabase
+        .from('appointments')
+        .update({
+          field_arrived_at: arrivedIso,
+          field_officer: job.field_officer || displayName,
+          notes: updatedNotes,
+        })
+        .eq('id', job.id);
+
+      if (error) {
+        const fallback = await supabase
+          .from('appointments')
+          .update({
+            field_officer: job.field_officer || displayName,
+            notes: updatedNotes,
+          })
+          .eq('id', job.id);
+        if (fallback.error) throw fallback.error;
+      }
+
+      setAppointments((prev) =>
+        prev.map((a) =>
+          a.id === job.id
+            ? {
+                ...a,
+                field_arrived_at: arrivedIso,
+                field_officer: a.field_officer || displayName,
+                notes: updatedNotes,
+              }
+            : a
+        )
+      );
+
+      showToast(
+        'success',
+        `📍 บันทึกเวลาถึงหน้างาน ${job.project_name} ห้อง ${job.room_no} (${arrivedTimeStr} น.) เรียบร้อยแล้ว`
+      );
+    } catch (err: any) {
+      showToast('error', err?.message || 'บันทึกเวลาถึงหน้างานไม่สำเร็จ');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleCancelAfterArrivalClaim(job: Appointment) {
+    const reasonText = (cancelClaimReasonInputs[job.id] || '').trim();
+    if (!reasonText) {
+      showToast(
+        'error',
+        'กรุณาระบุสาเหตุการยกเลิก/รอหน้างาน (เช่น ผู้เช่าเลื่อนเวลา ไปรอหน้างาน 3 ชม.) ก่อนบันทึกเคลมค่ะ'
+      );
+      return;
+    }
+
+    setBusyId(job.id);
+    try {
+      const arrivedIso = job.field_arrived_at || new Date().toISOString();
+      const claimStatusText = 'อนุมัติเบิกเคลม (ไปหน้างานแล้ว)';
+      const cleanedNotes = String(job.notes || '')
+        .replace(/\n?\[เคลมค่าเดินทาง\/เสียเวลา:[^\]]*\]/gi, '')
+        .trim();
+      const updatedNotes = [
+        cleanedNotes,
+        `[เคลมค่าเดินทาง/เสียเวลา: ${claimStatusText} | เจ้าหน้าที่: ${displayName} | สาเหตุเคลมภาคสนาม: ${reasonText}]`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const { error } = await supabase
+        .from('appointments')
+        .update({
+          status: CLAIMABLE_CANCEL_STATUS,
+          assign_status: 'ไปหน้างานแล้ว (เคลมค่าบริการ)',
+          field_officer: job.field_officer || displayName,
+          field_arrived_at: arrivedIso,
+          field_claim_status: claimStatusText,
+          field_claim_note: reasonText,
+          notes: updatedNotes,
+        })
+        .eq('id', job.id);
+
+      if (error) {
+        const fallback = await supabase
+          .from('appointments')
+          .update({
+            status: CLAIMABLE_CANCEL_STATUS,
+            assign_status: 'ไปหน้างานแล้ว (เคลมค่าบริการ)',
+            field_officer: job.field_officer || displayName,
+            notes: updatedNotes,
+          })
+          .eq('id', job.id);
+        if (fallback.error) throw fallback.error;
+      }
+
+      setAppointments((prev) =>
+        prev.map((a) =>
+          a.id === job.id
+            ? {
+                ...a,
+                status: CLAIMABLE_CANCEL_STATUS,
+                assign_status: 'ไปหน้างานแล้ว (เคลมค่าบริการ)',
+                field_officer: a.field_officer || displayName,
+                field_arrived_at: arrivedIso,
+                field_claim_status: claimStatusText,
+                field_claim_note: reasonText,
+                notes: updatedNotes,
+              }
+            : a
+        )
+      );
+
+      showToast(
+        'success',
+        `💰 บันทึกสถานะ "${CLAIMABLE_CANCEL_STATUS}" และคงชื่อเจ้าหน้าที่ ${
+          job.field_officer || displayName
+        } ไว้สำหรับเบิกค่าตอบแทนแล้ว`
+      );
+    } catch (err: any) {
+      showToast('error', err?.message || 'บันทึกเคลมค่าเดินทางไม่สำเร็จ');
     } finally {
       setBusyId(null);
     }
@@ -1768,6 +1951,7 @@ export default function FieldOfficerDashboardPage() {
             <div className="space-y-4">
               {myJobs.map((job) => {
                 const isJobDone = job.doc_status === 'ทำสัญญาเรียบร้อย';
+                const isClaimedCancel = job.status === CLAIMABLE_CANCEL_STATUS;
                 const needsAdmin = requiresContractAdmin(job.case_type);
                 const isInspectionCase = isInspectionOrReturnCase(job.case_type);
                 const assignedAdmin = extractAdminAssignee(job.notes);
@@ -1787,6 +1971,8 @@ export default function FieldOfficerDashboardPage() {
                     className={`p-4 rounded-2xl border space-y-3 ${
                       isJobDone
                         ? 'border-emerald-300 bg-emerald-50/40'
+                        : isClaimedCancel
+                        ? 'border-rose-300 bg-rose-50/40'
                         : 'border-[#2596BE]/40 bg-sky-50/40'
                     }`}
                   >
@@ -1804,7 +1990,7 @@ export default function FieldOfficerDashboardPage() {
                               🕒 นัดจริง {actualTimeInputs[job.id]} น.
                             </span>
                           )}
-                          {needsAdmin && !hasAdmin && !isJobDone && (
+                          {needsAdmin && !hasAdmin && !isJobDone && !isClaimedCancel && (
                             <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
                               ⏳ รอธุรการรับงาน
                             </span>
@@ -1871,7 +2057,7 @@ export default function FieldOfficerDashboardPage() {
                           ))}
                         </select>
 
-                        {!isJobDone && (
+                        {!isJobDone && !isClaimedCancel && (
                           <button
                             type="button"
                             disabled={busyId === job.id}
@@ -1884,20 +2070,30 @@ export default function FieldOfficerDashboardPage() {
                       </div>
                     </div>
 
-                    {/* ขั้นตอนที่ 1: เตรียมงาน / ยืนยันเวลานัดจริง & จุดรับเอกสาร (ยังไม่ปิดงานของ AG) */}
+                    {/* ขั้นตอนที่ 1: เช็กอินหน้างาน & เตรียมงาน / ยืนยันเวลานัดจริง & จุดรับเอกสาร */}
                     <div className="pt-3 border-t border-sky-200/70 space-y-3 bg-white/90 p-3.5 rounded-xl">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-extrabold text-[#0B2545]">
-                          ขั้นตอนที่ 1: ยืนยันเวลานัดจริง &amp; จุดรับเอกสาร (ก่อนออกหน้างาน — ไม่ปิดงานของ AG)
+                          ขั้นตอนที่ 1: เช็กอินหน้างาน • ยืนยันเวลานัดจริง &amp; จุดรับเอกสาร
                         </span>
-                        <button
-                          type="button"
-                          disabled={busyId === job.id}
-                          onClick={() => handleSavePrepBeforeMeeting(job)}
-                          className="px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-                        >
-                          💾 บันทึกเวลานัด &amp; จุดรับเอกสาร
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busyId === job.id}
+                            onClick={() => handleCheckInArrival(job)}
+                            className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                          >
+                            📍 ถึงหน้างานแล้ว
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === job.id}
+                            onClick={() => handleSavePrepBeforeMeeting(job)}
+                            className="px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                          >
+                            💾 บันทึกเวลานัด &amp; จุดรับเอกสาร
+                          </button>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
@@ -1960,15 +2156,15 @@ export default function FieldOfficerDashboardPage() {
                       </div>
                     </div>
 
-                    {/* ขั้นตอนที่ 2: บันทึกผลหลังทำสัญญาเสร็จ (พับเก็บไว้เพื่อกันกดผิดตอนยังไม่ได้ทำสัญญา) */}
+                    {/* ขั้นตอนที่ 2: บันทึกผลหลังทำสัญญาเสร็จ หรือ แจ้งยกเลิกหลังไปหน้างานเพื่อเบิกเคลม */}
                     <div className="border border-amber-300/80 bg-amber-50/40 rounded-xl p-3.5 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <div className="text-xs font-extrabold text-[#0B2545]">
-                            ขั้นตอนที่ 2: บันทึกผลหลังทำสัญญา / ตรวจห้องเสร็จ
+                            ขั้นตอนที่ 2: บันทึกผลหลังทำสัญญา / ตรวจห้อง หรือ เคลมกรณีไปหน้างานแล้วถูกยกเลิก/เลื่อน
                           </div>
                           <div className="text-[11px] text-slate-600">
-                            กรอกเฉพาะเมื่อทำสัญญา/ตรวจห้องหน้างานแล้วเท่านั้น (กดส่งงานหลังเซ็นแล้วจะแจ้ง AG &amp; ธุรการ)
+                            หากไปหน้างานแล้วลูกค้าเลื่อน/ยกเลิก ให้เปิดฟอร์มด้านล่างเพื่อระบุสาเหตุและบันทึกสิทธิ์เบิกค่าเดินทาง/เสียเวลาโดยไม่ลบชื่อเจ้าหน้าที่
                           </div>
                         </div>
 
@@ -1978,13 +2174,50 @@ export default function FieldOfficerDashboardPage() {
                           className="px-3.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-400 text-xs font-extrabold transition cursor-pointer"
                         >
                           {isPostSignOpen
-                            ? '▲ พับเก็บฟอร์มหลังทำสัญญา'
-                            : '▼ เปิดกรอกผลหลังทำสัญญา / ตรวจห้องเสร็จ'}
+                            ? '▲ พับเก็บฟอร์มหลังทำสัญญา / เคลม'
+                            : '▼ เปิดฟอร์มหลังทำสัญญา / เคลมหน้างาน'}
                         </button>
                       </div>
 
                       {isPostSignOpen && (
                         <div className="pt-2 border-t border-amber-200 space-y-3">
+                          {/* กล่องเคลมกรณีไปหน้างานแล้วเคสถูกยกเลิก/ลูกค้าเลื่อน */}
+                          <div className="p-3.5 rounded-xl bg-rose-50/90 border border-rose-300 space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-extrabold text-rose-950">
+                                💰 แจ้งยกเลิกหลังไปหน้างาน (เบิกเคลมค่าเดินทาง/เสียเวลา — คงชื่อเจ้าหน้าที่ไว้ในระบบ)
+                              </span>
+                              {job.field_claim_status && (
+                                <span className="px-2.5 py-0.5 rounded-full bg-rose-700 text-white text-[11px] font-bold">
+                                  {job.field_claim_status}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <input
+                                type="text"
+                                value={cancelClaimReasonInputs[job.id] || ''}
+                                onChange={(e) =>
+                                  setCancelClaimReasonInputs((prev) => ({
+                                    ...prev,
+                                    [job.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="เช่น ผู้เช่าเลื่อนเวลา เจ้าหน้าที่ไปรอหน้างาน 3 ชม. / ยกเลิกกะทันหันหลังถึงหน้างาน..."
+                                className="flex-1 px-3 py-2 rounded-xl border border-rose-300 bg-white text-xs font-semibold text-slate-900 placeholder:text-slate-400"
+                              />
+                              <button
+                                type="button"
+                                disabled={busyId === job.id}
+                                onClick={() => handleCancelAfterArrivalClaim(job)}
+                                className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-extrabold transition disabled:opacity-50 cursor-pointer shrink-0"
+                              >
+                                💰 บันทึกยกเลิก &amp; เคลมค่าบริการ
+                              </button>
+                            </div>
+                          </div>
+
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                             <div>
                               <label className="block text-[11px] font-bold text-[#0B2545] mb-1">
@@ -2301,7 +2534,7 @@ export default function FieldOfficerDashboardPage() {
                                 📤 ส่งงานภาคสนาม (แจ้ง AG &amp; ธุรการ)
                               </button>
 
-                              {!isJobDone && canDirectClose && (
+                              {!isJobDone && !isClaimedCancel && canDirectClose && (
                                 <button
                                   type="button"
                                   disabled={busyId === job.id}
