@@ -77,9 +77,8 @@ function getLocalTodayIso(): string {
 
 function isFutureAppointmentDate(dateStr?: string | null, todayIso?: string): boolean {
   const cleanDate = String(dateStr || '').slice(0, 10);
-  const base = todayIso || getLocalTodayIso();
-  if (!cleanDate || !base) return false;
-  return cleanDate > base;
+  if (!cleanDate || !todayIso) return false;
+  return cleanDate > todayIso;
 }
 
 function isCancelledStatus(status?: string | null): boolean {
@@ -261,7 +260,7 @@ export default function AgentDashboardPage() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
-  const [todayIso, setTodayIso] = useState<string>(() => getLocalTodayIso());
+  const [todayIso, setTodayIso] = useState<string>('');
 
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'WAITING' | 'IN_PROGRESS' | 'DONE'>('ALL');
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentYearMonth());
