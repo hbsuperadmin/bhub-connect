@@ -759,7 +759,7 @@ export default function QueuePage() {
         } else if (nextStatus === 'completed') {
           await supabase
             .from('appointments')
-            .update({ doc_status: 'ทำสัญญาเรียบร้อย' })
+            .update({ doc_status: 'ออกสัญญาเสร็จแล้ว / รอเซ็นสัญญา' })
             .eq('id', task.appointment_id);
         } else if (nextStatus === 'cancelled') {
           await supabase
