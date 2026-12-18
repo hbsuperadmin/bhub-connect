@@ -81,6 +81,16 @@ function isFutureAppointmentDate(dateStr?: string | null, todayIso?: string): bo
   return cleanDate > todayIso;
 }
 
+function isFieldOnlyCaseType(item: Appointment): boolean {
+  const doc = String(item.doc_status || '').trim();
+  if (doc.includes('ไม่ผ่านฝ่ายออกสัญญา') || doc.includes('งานภาคสนาม')) {
+    return true;
+  }
+  return /ย้ายออก|คืนห้อง|ตรวจรับห้อง|ตรวจห้อง|ดูแลหลังการเช่า/i.test(
+    String(item.case_type || '')
+  );
+}
+
 function isCancelledStatus(status?: string | null): boolean {
   const s = String(status || '').trim();
   return s === 'ยกเลิก' || s.startsWith('ยกเลิก');
@@ -263,7 +273,7 @@ export default function AgentDashboardPage() {
   const [todayIso, setTodayIso] = useState<string>('');
 
   const [statusFilter, setStatusFilter] = useState<
-    'ALL' | 'WAITING' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED'
+    'ALL' | 'PENDING_ADMIN' | 'PENDING_FIELD' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED'
   >('ALL');
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentYearMonth());
   const [searchTerm, setSearchTerm] = useState('');
@@ -1132,12 +1142,6 @@ export default function AgentDashboardPage() {
     const monthItems = inMonthAll.filter((item) => !isCancelledStatus(item.status));
     const cancelledItems = inMonthAll.filter((item) => isCancelledStatus(item.status));
 
-    const byCaseType = monthItems.reduce<Record<string, number>>((acc, item) => {
-      const key = item.case_type || 'ไม่ระบุประเภท';
-      acc[key] = (acc[key] || 0) + 1;
-      return acc;
-    }, {});
-
     return {
       totalCount: monthItems.length,
       doneCount: monthItems.filter(
@@ -1147,13 +1151,13 @@ export default function AgentDashboardPage() {
         (i) => !(i.doc_status === 'ทำสัญญาเรียบร้อย' && !isFutureAppointmentDate(i.date, todayIso))
       ).length,
       cancelledCount: cancelledItems.length,
-      byCaseTypeList: Object.entries(byCaseType).sort((a, b) => b[1] - a[1]),
     };
   }, [relatedBookings, selectedMonth, todayIso]);
 
   const filteredList = useMemo(() => {
     return relatedBookings.filter((item) => {
       const isCancelled = isCancelledStatus(item.status);
+      const isFieldOnly = isFieldOnlyCaseType(item);
       const hasOfficer = Boolean(item.field_officer && item.field_officer.trim());
       const hasAdmin = Boolean(extractAdminAssignee(item.notes));
       const hasPendingSign = /ยังไม่เซ็น|รอเจ้าของเซ็น|รอผู้เช่าเซ็น/i.test(item.notes || '');
@@ -1161,11 +1165,16 @@ export default function AgentDashboardPage() {
       const isDone =
         item.doc_status === 'ทำสัญญาเรียบร้อย' && !hasPendingSign && !isFutureDate;
 
-      if (statusFilter === 'WAITING' && ((hasOfficer && hasAdmin) || isCancelled)) return false;
-      if (statusFilter === 'IN_PROGRESS' && ((!hasOfficer && !hasAdmin) || isDone || isCancelled))
-        return false;
-      if (statusFilter === 'DONE' && (!isDone || isCancelled)) return false;
-      if (statusFilter === 'CANCELLED' && !isCancelled) return false;
+      if (statusFilter === 'CANCELLED') return isCancelled;
+      if (isCancelled) return false;
+
+      if (statusFilter === 'PENDING_ADMIN') return !isFieldOnly && !hasAdmin;
+      if (statusFilter === 'PENDING_FIELD') return !hasOfficer;
+      if (statusFilter === 'DONE') return isDone;
+      if (statusFilter === 'IN_PROGRESS') {
+        const adminReady = isFieldOnly || hasAdmin;
+        return adminReady && hasOfficer && !isDone;
+      }
 
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase();
@@ -1187,30 +1196,33 @@ export default function AgentDashboardPage() {
   const stats = useMemo(() => {
     const active = relatedBookings.filter((a) => !isCancelledStatus(a.status));
     const cancelled = relatedBookings.filter((a) => isCancelledStatus(a.status));
-    const waiting = active.filter(
-      (a) =>
-        (!a.field_officer || !a.field_officer.trim()) &&
-        !extractAdminAssignee(a.notes)
+
+    const pendingAdmin = active.filter(
+      (a) => !isFieldOnlyCaseType(a) && !extractAdminAssignee(a.notes)
     );
-    const inProgress = active.filter((a) => {
-      const hasAnyAssignee =
-        Boolean(a.field_officer && a.field_officer.trim()) ||
-        Boolean(extractAdminAssignee(a.notes));
-      const pendingSign = /ยังไม่เซ็น|รอเจ้าของเซ็น|รอผู้เช่าเซ็น/i.test(a.notes || '');
-      const isFutureDate = isFutureAppointmentDate(a.date, todayIso);
-      const signedComplete =
-        a.doc_status === 'ทำสัญญาเรียบร้อย' && !pendingSign && !isFutureDate;
-      return hasAnyAssignee && !signedComplete;
-    });
+    const pendingField = active.filter(
+      (a) => !a.field_officer || !a.field_officer.trim()
+    );
+
     const done = active.filter((a) => {
       const pendingSign = /ยังไม่เซ็น|รอเจ้าของเซ็น|รอผู้เช่าเซ็น/i.test(a.notes || '');
       const isFutureDate = isFutureAppointmentDate(a.date, todayIso);
       return a.doc_status === 'ทำสัญญาเรียบร้อย' && !pendingSign && !isFutureDate;
     });
 
+    const inProgress = active.filter((a) => {
+      const adminReady = isFieldOnlyCaseType(a) || Boolean(extractAdminAssignee(a.notes));
+      const fieldReady = Boolean(a.field_officer && a.field_officer.trim());
+      const pendingSign = /ยังไม่เซ็น|รอเจ้าของเซ็น|รอผู้เช่าเซ็น/i.test(a.notes || '');
+      const isFutureDate = isFutureAppointmentDate(a.date, todayIso);
+      const isDone = a.doc_status === 'ทำสัญญาเรียบร้อย' && !pendingSign && !isFutureDate;
+      return adminReady && fieldReady && !isDone;
+    });
+
     return {
       total: active.length,
-      waiting: waiting.length,
+      pendingAdmin: pendingAdmin.length,
+      pendingField: pendingField.length,
       inProgress: inProgress.length,
       done: done.length,
       cancelled: cancelled.length,
@@ -1364,7 +1376,7 @@ export default function AgentDashboardPage() {
                 📊 สรุปคิวงานของฉันประจำเดือน
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                ดูจำนวนเคสที่ลงระบบและสัดส่วนแยกตามประเภทงานในเดือนที่เลือก
+                ดูจำนวนเคสที่ลงระบบในเดือนที่เลือก
               </p>
             </div>
 
@@ -1411,92 +1423,79 @@ export default function AgentDashboardPage() {
               </div>
             </div>
           </div>
-
-          <div className="space-y-2">
-            <div className="text-xs font-bold text-slate-700">แยกตามประเภทงานในเดือนนี้:</div>
-            {monthlySummary.byCaseTypeList.length === 0 ? (
-              <div className="text-xs text-slate-400">ไม่มีรายการเคสในเดือนที่เลือก</div>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {monthlySummary.byCaseTypeList.map(([caseLabel, count]) => (
-                  <span
-                    key={caseLabel}
-                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-800"
-                  >
-                    <span>{caseLabel}</span>
-                    <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[11px] font-bold">
-                      {count}
-                    </span>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
           <button
             onClick={() => setStatusFilter('ALL')}
-            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+            className={`text-left p-3.5 rounded-2xl border transition cursor-pointer ${
               statusFilter === 'ALL'
                 ? 'bg-white border-slate-900 ring-2 ring-slate-900/10 shadow-sm'
                 : 'bg-white border-slate-200 hover:border-slate-300'
             }`}
           >
-            <div className="text-xs text-slate-500">งานทั้งหมดของฉัน</div>
-            <div className="text-2xl font-bold text-slate-900 mt-1">{stats.total}</div>
+            <div className="text-[11px] text-slate-500">ทั้งหมด</div>
+            <div className="text-xl font-bold text-slate-900 mt-1">{stats.total}</div>
           </button>
 
           <button
-            onClick={() => setStatusFilter('WAITING')}
-            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
-              statusFilter === 'WAITING'
-                ? 'bg-amber-50/60 border-amber-500 ring-2 ring-amber-500/15 shadow-sm'
+            onClick={() => setStatusFilter('PENDING_ADMIN')}
+            className={`text-left p-3.5 rounded-2xl border transition cursor-pointer ${
+              statusFilter === 'PENDING_ADMIN'
+                ? 'bg-amber-50/70 border-amber-500 ring-2 ring-amber-500/15 shadow-sm'
                 : 'bg-white border-slate-200 hover:border-slate-300'
             }`}
           >
-            <div className="text-xs text-amber-700 font-medium">
-              1. รอรับงาน (ธุรการ &amp; ภาคสนาม)
-            </div>
-            <div className="text-2xl font-bold text-amber-600 mt-1">{stats.waiting}</div>
+            <div className="text-[11px] text-amber-800 font-semibold">รอธุรการรับ</div>
+            <div className="text-xl font-bold text-amber-600 mt-1">{stats.pendingAdmin}</div>
+          </button>
+
+          <button
+            onClick={() => setStatusFilter('PENDING_FIELD')}
+            className={`text-left p-3.5 rounded-2xl border transition cursor-pointer ${
+              statusFilter === 'PENDING_FIELD'
+                ? 'bg-orange-50/70 border-orange-500 ring-2 ring-orange-500/15 shadow-sm'
+                : 'bg-white border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <div className="text-[11px] text-orange-800 font-semibold">รอภาคสนามรับ</div>
+            <div className="text-xl font-bold text-orange-600 mt-1">{stats.pendingField}</div>
           </button>
 
           <button
             onClick={() => setStatusFilter('IN_PROGRESS')}
-            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+            className={`text-left p-3.5 rounded-2xl border transition cursor-pointer ${
               statusFilter === 'IN_PROGRESS'
-                ? 'bg-blue-50/60 border-blue-500 ring-2 ring-blue-500/15 shadow-sm'
+                ? 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/15 shadow-sm'
                 : 'bg-white border-slate-200 hover:border-slate-300'
             }`}
           >
-            <div className="text-xs text-blue-700 font-medium">
-              2. รับงานแล้ว / กำลังดำเนินการ
-            </div>
-            <div className="text-2xl font-bold text-blue-600 mt-1">{stats.inProgress}</div>
+            <div className="text-[11px] text-blue-800 font-semibold">กำลังดำเนินการ</div>
+            <div className="text-xl font-bold text-blue-600 mt-1">{stats.inProgress}</div>
           </button>
 
           <button
             onClick={() => setStatusFilter('DONE')}
-            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+            className={`text-left p-3.5 rounded-2xl border transition cursor-pointer ${
               statusFilter === 'DONE'
-                ? 'bg-emerald-50/60 border-emerald-500 ring-2 ring-emerald-500/15 shadow-sm'
+                ? 'bg-emerald-50/70 border-emerald-500 ring-2 ring-emerald-500/15 shadow-sm'
                 : 'bg-white border-slate-200 hover:border-slate-300'
             }`}
           >
-            <div className="text-xs text-emerald-700 font-medium">3. เซ็นสัญญาเรียบร้อย</div>
-            <div className="text-2xl font-bold text-emerald-600 mt-1">{stats.done}</div>
+            <div className="text-[11px] text-emerald-800 font-semibold">เซ็นสัญญาแล้ว</div>
+            <div className="text-xl font-bold text-emerald-600 mt-1">{stats.done}</div>
           </button>
 
           <button
             onClick={() => setStatusFilter('CANCELLED')}
-            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+            className={`text-left p-3.5 rounded-2xl border transition cursor-pointer ${
               statusFilter === 'CANCELLED'
-                ? 'bg-rose-50/60 border-rose-500 ring-2 ring-rose-500/15 shadow-sm'
+                ? 'bg-rose-50/70 border-rose-500 ring-2 ring-rose-500/15 shadow-sm'
                 : 'bg-white border-slate-200 hover:border-slate-300'
             }`}
           >
-            <div className="text-xs text-rose-700 font-medium">4. ยกเลิกเคส</div>
-            <div className="text-2xl font-bold text-rose-600 mt-1">{stats.cancelled}</div>
+            <div className="text-[11px] text-rose-800 font-semibold">ยกเลิกเคส</div>
+            <div className="text-xl font-bold text-rose-600 mt-1">{stats.cancelled}</div>
           </button>
         </div>
 
@@ -1531,9 +1530,11 @@ export default function AgentDashboardPage() {
             filteredList.map((item) => {
               const isCancelled = isCancelledStatus(item.status);
               const isClaimableCancel = item.status === CLAIMABLE_CANCEL_STATUS;
+              const isFieldOnly = isFieldOnlyCaseType(item);
               const hasOfficer = Boolean(item.field_officer && item.field_officer.trim());
               const assignedAdmin = extractAdminAssignee(item.notes);
               const hasAdmin = Boolean(assignedAdmin);
+              const adminReady = isFieldOnly || hasAdmin;
               const isFutureDate = isFutureAppointmentDate(item.date, todayIso);
               const isDocReady =
                 item.doc_status === 'เอกสารครบพร้อมทำสัญญา' ||
@@ -1657,7 +1658,7 @@ export default function AgentDashboardPage() {
                         <span>
                           📋 ธุรการ:{' '}
                           <strong className="text-slate-900">
-                            {hasAdmin ? assignedAdmin : 'รอรับงาน'}
+                            {isFieldOnly ? 'ไม่ต้องผ่าน' : hasAdmin ? assignedAdmin : 'รอรับงาน'}
                           </strong>
                         </span>
                         <span>
@@ -1809,23 +1810,29 @@ export default function AgentDashboardPage() {
 
                       <div
                         className={`p-2.5 rounded-xl border ${
-                          hasAdmin && hasOfficer
+                          adminReady && hasOfficer
                             ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                            : hasAdmin || hasOfficer
+                            : adminReady || hasOfficer
                             ? 'bg-sky-50 border-sky-200 text-sky-900'
                             : 'bg-amber-50 border-amber-200 text-amber-800'
                         }`}
                       >
                         <div className="font-bold">
-                          {hasAdmin && hasOfficer
-                            ? '✓ 2. รับงานครบทั้ง 2 ฝ่าย'
-                            : hasAdmin || hasOfficer
-                            ? '• 2. รับงานแล้วบางส่วน'
-                            : '⏳ 2. รอรับงาน'}
+                          {isFieldOnly
+                            ? hasOfficer
+                              ? '✓ 2. ภาคสนามรับแล้ว'
+                              : '⏳ 2. รอภาคสนามรับ'
+                            : adminReady && hasOfficer
+                            ? '✓ 2. รับครบทั้ง 2 ฝ่าย'
+                            : !adminReady && !hasOfficer
+                            ? '⏳ 2. รอรับทั้ง 2 ฝ่าย'
+                            : !adminReady
+                            ? '⏳ 2. รอธุรการรับ'
+                            : '⏳ 2. รอภาคสนามรับ'}
                         </div>
                         <div className="text-[11px] mt-0.5 truncate">
-                          ธุรการ: {hasAdmin ? assignedAdmin : 'รอรับ'} • ภาคสนาม:{' '}
-                          {hasOfficer ? item.field_officer : 'รอรับ'}
+                          ธุรการ: {isFieldOnly ? 'ไม่ต้องผ่าน' : hasAdmin ? assignedAdmin : 'รอรับ'} •{' '}
+                          ภาคสนาม: {hasOfficer ? item.field_officer : 'รอรับ'}
                         </div>
                       </div>
 
