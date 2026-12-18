@@ -67,6 +67,21 @@ interface UserProfile {
   role: string;
 }
 
+function getLocalTodayIso(): string {
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function isFutureAppointmentDate(dateStr?: string | null, todayIso?: string): boolean {
+  const cleanDate = String(dateStr || '').slice(0, 10);
+  const base = todayIso || getLocalTodayIso();
+  if (!cleanDate || !base) return false;
+  return cleanDate > base;
+}
+
 function isCancelledStatus(status?: string | null): boolean {
   const s = String(status || '').trim();
   return s === 'ยกเลิก' || s.startsWith('ยกเลิก');
@@ -246,6 +261,7 @@ export default function AgentDashboardPage() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
+  const [todayIso, setTodayIso] = useState<string>(() => getLocalTodayIso());
 
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'WAITING' | 'IN_PROGRESS' | 'DONE'>('ALL');
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentYearMonth());
@@ -284,6 +300,7 @@ export default function AgentDashboardPage() {
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
+    setTodayIso(getLocalTodayIso());
     setSelectedMonth(buildYearMonthFromDate(new Date()));
     loadAgentDashboard();
   }, []);
@@ -1055,6 +1072,8 @@ export default function AgentDashboardPage() {
           item.lease_contract_url || extractLeaseContractUrlFromNotes(item.notes);
         const trackingNo =
           item.tracking_number || extractTrackingFromNotes(item.notes);
+        const isFutureDate = isFutureAppointmentDate(item.date, todayIso);
+        const isCompletedNow = item.doc_status === 'ทำสัญญาเรียบร้อย' && !isFutureDate;
 
         if (item.doc_status === 'ต้องแก้ไขเอกสาร') {
           return {
@@ -1066,10 +1085,12 @@ export default function AgentDashboardPage() {
           };
         }
 
-        if (contractNo || leaseUrl || trackingNo || item.doc_status === 'ทำสัญญาเรียบร้อย') {
+        if (contractNo || leaseUrl || trackingNo || isCompletedNow) {
           return {
             id: `${item.id}:doc:${item.doc_status || ''}:${contractNo || ''}:${leaseUrl || trackingNo || ''}`,
-            title: `📑 ${roomTitle} — ${item.doc_status || 'อัปเดตเอกสาร'}`,
+            title: `📑 ${roomTitle} — ${
+              isCompletedNow ? 'ทำสัญญาเรียบร้อย' : item.doc_status || 'อัปเดตเอกสาร'
+            }`,
             subtitle: [
               contractNo ? `เลขที่สัญญา ${contractNo}` : '',
               leaseUrl ? 'มีไฟล์ PDF สัญญาเช่าแล้ว' : '',
@@ -1101,7 +1122,7 @@ export default function AgentDashboardPage() {
         return null;
       })
       .filter(Boolean) as BellNotificationItem[];
-  }, [relatedBookings]);
+  }, [relatedBookings, todayIso]);
 
   const monthlySummary = useMemo(() => {
     const monthItems = relatedBookings.filter(
@@ -1118,11 +1139,15 @@ export default function AgentDashboardPage() {
 
     return {
       totalCount: monthItems.length,
-      doneCount: monthItems.filter((i) => i.doc_status === 'ทำสัญญาเรียบร้อย').length,
-      activeCount: monthItems.filter((i) => i.doc_status !== 'ทำสัญญาเรียบร้อย').length,
+      doneCount: monthItems.filter(
+        (i) => i.doc_status === 'ทำสัญญาเรียบร้อย' && !isFutureAppointmentDate(i.date, todayIso)
+      ).length,
+      activeCount: monthItems.filter(
+        (i) => !(i.doc_status === 'ทำสัญญาเรียบร้อย' && !isFutureAppointmentDate(i.date, todayIso))
+      ).length,
       byCaseTypeList: Object.entries(byCaseType).sort((a, b) => b[1] - a[1]),
     };
-  }, [relatedBookings, selectedMonth]);
+  }, [relatedBookings, selectedMonth, todayIso]);
 
   const filteredList = useMemo(() => {
     return relatedBookings.filter((item) => {
@@ -1130,7 +1155,9 @@ export default function AgentDashboardPage() {
       const hasOfficer = Boolean(item.field_officer && item.field_officer.trim());
       const hasAdmin = Boolean(extractAdminAssignee(item.notes));
       const hasPendingSign = /ยังไม่เซ็น|รอเจ้าของเซ็น|รอผู้เช่าเซ็น/i.test(item.notes || '');
-      const isDone = item.doc_status === 'ทำสัญญาเรียบร้อย' && !hasPendingSign;
+      const isFutureDate = isFutureAppointmentDate(item.date, todayIso);
+      const isDone =
+        item.doc_status === 'ทำสัญญาเรียบร้อย' && !hasPendingSign && !isFutureDate;
 
       if (statusFilter === 'WAITING' && ((hasOfficer && hasAdmin) || isCancelled)) return false;
       if (statusFilter === 'IN_PROGRESS' && ((!hasOfficer && !hasAdmin) || isDone || isCancelled))
@@ -1152,7 +1179,7 @@ export default function AgentDashboardPage() {
 
       return true;
     });
-  }, [relatedBookings, statusFilter, searchTerm]);
+  }, [relatedBookings, statusFilter, searchTerm, todayIso]);
 
   const stats = useMemo(() => {
     const active = relatedBookings.filter((a) => !isCancelledStatus(a.status));
@@ -1166,12 +1193,15 @@ export default function AgentDashboardPage() {
         Boolean(a.field_officer && a.field_officer.trim()) ||
         Boolean(extractAdminAssignee(a.notes));
       const pendingSign = /ยังไม่เซ็น|รอเจ้าของเซ็น|รอผู้เช่าเซ็น/i.test(a.notes || '');
-      const signedComplete = a.doc_status === 'ทำสัญญาเรียบร้อย' && !pendingSign;
+      const isFutureDate = isFutureAppointmentDate(a.date, todayIso);
+      const signedComplete =
+        a.doc_status === 'ทำสัญญาเรียบร้อย' && !pendingSign && !isFutureDate;
       return hasAnyAssignee && !signedComplete;
     });
     const done = active.filter((a) => {
       const pendingSign = /ยังไม่เซ็น|รอเจ้าของเซ็น|รอผู้เช่าเซ็น/i.test(a.notes || '');
-      return a.doc_status === 'ทำสัญญาเรียบร้อย' && !pendingSign;
+      const isFutureDate = isFutureAppointmentDate(a.date, todayIso);
+      return a.doc_status === 'ทำสัญญาเรียบร้อย' && !pendingSign && !isFutureDate;
     });
 
     return {
@@ -1180,7 +1210,7 @@ export default function AgentDashboardPage() {
       inProgress: inProgress.length,
       done: done.length,
     };
-  }, [relatedBookings]);
+  }, [relatedBookings, todayIso]);
 
   if (loading) {
     return (
@@ -1473,14 +1503,16 @@ export default function AgentDashboardPage() {
               const hasOfficer = Boolean(item.field_officer && item.field_officer.trim());
               const assignedAdmin = extractAdminAssignee(item.notes);
               const hasAdmin = Boolean(assignedAdmin);
+              const isFutureDate = isFutureAppointmentDate(item.date, todayIso);
               const isDocReady =
                 item.doc_status === 'เอกสารครบพร้อมทำสัญญา' ||
+                item.doc_status === 'ออกสัญญาเสร็จแล้ว / รอเซ็นสัญญา' ||
                 item.doc_status === 'ทำสัญญาเรียบร้อย';
               const hasPendingSign = /ยังไม่เซ็น|รอเจ้าของเซ็น|รอผู้เช่าเซ็น/i.test(
                 item.notes || ''
               );
               const isSignedComplete =
-                item.doc_status === 'ทำสัญญาเรียบร้อย' && !hasPendingSign;
+                item.doc_status === 'ทำสัญญาเรียบร้อย' && !hasPendingSign && !isFutureDate;
               const isDocIssue = item.doc_status === 'ต้องแก้ไขเอกสาร';
               const { baseNote, historyItems } = parseNotesAndHistory(item.notes);
               const cardMeta = parseMyWorkCardMeta(item.notes);
@@ -1783,7 +1815,9 @@ export default function AgentDashboardPage() {
                             : '📄 3. ตรวจสอบเอกสาร'}
                         </div>
                         <div className="text-[11px] mt-0.5 truncate">
-                          {item.doc_status || 'รอตรวจสอบเอกสาร'}
+                          {isFutureDate && item.doc_status === 'ทำสัญญาเรียบร้อย'
+                            ? 'ออกสัญญาเสร็จแล้ว / รอเซ็นสัญญา'
+                            : item.doc_status || 'รอตรวจสอบเอกสาร'}
                         </div>
                       </div>
 
@@ -1791,6 +1825,8 @@ export default function AgentDashboardPage() {
                         className={`p-2.5 rounded-xl border ${
                           isSignedComplete
                             ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : isFutureDate
+                            ? 'bg-sky-50 border-sky-300 text-sky-950'
                             : hasPendingSign
                             ? 'bg-amber-50 border-amber-300 text-amber-900'
                             : 'bg-slate-50 border-slate-200 text-slate-500'
@@ -1799,6 +1835,8 @@ export default function AgentDashboardPage() {
                         <div className="font-bold">
                           {isSignedComplete
                             ? '🎉 4. เซ็นสัญญาเรียบร้อย'
+                            : isFutureDate
+                            ? '⏳ 4. รอเซ็นสัญญาตามวันนัด'
                             : hasPendingSign
                             ? '⏳ 4. รอเซ็นสัญญาครบ'
                             : '4. ทำสัญญา & ประสานต่อ'}
@@ -1806,6 +1844,8 @@ export default function AgentDashboardPage() {
                         <div className="text-[11px] mt-0.5">
                           {isSignedComplete
                             ? 'เซ็นสัญญาเรียบร้อยแล้ว'
+                            : isFutureDate
+                            ? `นัดเซ็น ${formatDisplayDate(item.date)}`
                             : hasPendingSign
                             ? 'ยังมีคู่สัญญาที่รอเซ็น / ตรวจห้อง'
                             : 'ติดตาม / ส่งเอกสารต่อ'}
