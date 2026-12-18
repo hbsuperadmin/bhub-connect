@@ -1133,413 +1133,416 @@ export default function DashboardPage() {
       </aside>
 
       <main className="flex-1 p-5 sm:p-7 lg:p-8 min-w-0">
-        <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 shadow-2xs mb-6 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
-          <div>
-            <div className="text-xs font-bold text-[#2596BE] mb-1">
-              BHub Connect • ภาพรวมระบบงาน
-            </div>
-            <h2 className="text-xl sm:text-2xl font-extrabold text-[#0B2545]">
-              ภาพรวมคิวทำสัญญา &amp; สถานะการรับงาน
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              วันที่แสดงในตารางคือ &ldquo;วันนัดทำสัญญา&rdquo; • โหมดรับทราบข้อมูล (Read-only) เป็นค่าเริ่มต้น — กด &ldquo;ปลดล็อกแก้ไข&rdquo; เฉพาะแถวที่มีการแจ้งขอให้ช่วยแก้ไขเปลี่ยนแปลง
-            </p>
-          </div>
+        <div className="max-w-6xl mx-auto space-y-6">
+          <div className="bg-white px-5 py-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold text-[#2596BE]">
+                  BHub Connect • ภาพรวมระบบงาน
+                </div>
+                <h2 className="text-lg sm:text-xl font-extrabold text-[#0B2545] tracking-tight">
+                  ภาพรวมคิวทำสัญญา &amp; สถานะการรับงาน
+                </h2>
+              </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <div className="bg-[#0B2545] rounded-xl p-0.5">
-              <NotificationBell
-                roleScope="admin"
-                storageKey={currentUser ? `bhub_bell_main_${currentUser.id}` : 'bhub_bell_main'}
-                panelTitle="🔔 แจ้งเตือนความเคลื่อนไหวภาพรวม"
-                items={adminBellItems}
-                emptyText="ยังไม่มีรายการแจ้งเตือนใหม่ในขณะนี้"
-              />
+              <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                <div className="bg-[#0B2545] rounded-xl p-0.5">
+                  <NotificationBell
+                    roleScope="admin"
+                    storageKey={currentUser ? `bhub_bell_main_${currentUser.id}` : 'bhub_bell_main'}
+                    panelTitle="🔔 แจ้งเตือนความเคลื่อนไหวภาพรวม"
+                    items={adminBellItems}
+                    emptyText="ยังไม่มีรายการแจ้งเตือนใหม่ในขณะนี้"
+                  />
+                </div>
+                <Link
+                  href="/booking"
+                  className="inline-flex items-center justify-center px-3.5 py-2 rounded-xl bg-[#0B2545] text-white border-b-2 border-[#E89D25] text-xs font-bold hover:bg-[#143968] transition whitespace-nowrap"
+                >
+                  + ลงคิวทำสัญญาใหม่
+                </Link>
+              </div>
             </div>
 
-            <Link
-              href="/booking"
-              className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#0B2545] text-white border-b-2 border-[#E89D25] text-xs sm:text-sm font-bold hover:bg-[#143968] transition whitespace-nowrap"
-            >
-              + ลงคิวทำสัญญาใหม่
-            </Link>
-            <Link
-              href="/assistant"
-              className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-amber-400 text-[#0B2545] text-xs sm:text-sm font-extrabold hover:bg-amber-500 transition whitespace-nowrap"
-            >
-              🤖 BHub Assistant
-            </Link>
-            <Link
-              href="/field"
-              className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#2596BE] text-white text-xs sm:text-sm font-bold hover:bg-[#1E7FA2] transition whitespace-nowrap"
-            >
-              🧑‍💼 กระดานภาคสนาม
-            </Link>
-            <Link
-              href="/queue"
-              className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#E89D25] text-[#0B2545] text-xs sm:text-sm font-extrabold hover:bg-[#d88e19] transition whitespace-nowrap"
-            >
-              🗂️ คิวงานธุรการ ({stats.adminQueueCount})
-            </Link>
-            {canViewExecReports && (
+            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
               <Link
-                href="/reports"
-                className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs sm:text-sm font-bold hover:bg-emerald-700 transition whitespace-nowrap"
+                href="/assistant"
+                className="inline-flex items-center justify-center px-3 py-1.5 rounded-lg bg-amber-50 text-[#0B2545] border border-amber-300 text-xs font-bold hover:bg-amber-100 transition whitespace-nowrap"
               >
-                📈 รายงานฝ่ายบริหาร
+                🤖 BHub Assistant
               </Link>
-            )}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-6">
-          <button
-            type="button"
-            onClick={() => setStatusFilter('ALL')}
-            className={`text-left bg-white p-4 rounded-2xl border shadow-2xs transition cursor-pointer ${
-              statusFilter === 'ALL'
-                ? 'border-[#0B2545] ring-2 ring-[#0B2545]/10'
-                : 'border-slate-200 hover:border-slate-300'
-            }`}
-          >
-            <div className="text-xs font-medium text-slate-600">เคสทั้งหมด</div>
-            <div className="text-2xl font-extrabold text-[#0B2545] mt-1">{stats.total}</div>
-          </button>
-
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-            <div className="text-xs font-medium text-slate-600">วันนัดทำสัญญาวันนี้</div>
-            <div className="text-2xl font-extrabold text-[#2596BE] mt-1">{stats.today}</div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setStatusFilter('UNASSIGNED')}
-            className={`text-left bg-white p-4 rounded-2xl border shadow-2xs transition cursor-pointer ${
-              statusFilter === 'UNASSIGNED'
-                ? 'border-[#E89D25] ring-2 ring-[#E89D25]/20'
-                : 'border-slate-200 hover:border-slate-300'
-            }`}
-          >
-            <div className="text-xs font-medium text-slate-600">รอภาคสนามรับงาน</div>
-            <div className="text-2xl font-extrabold text-[#E89D25] mt-1">{stats.unassigned}</div>
-          </button>
-
-          <Link
-            href="/queue"
-            className="bg-[#0B2545] hover:bg-[#143968] text-white p-4 rounded-2xl border-b-4 border-[#E89D25] shadow-2xs transition flex flex-col justify-between"
-          >
-            <div className="text-xs font-bold text-[#F5B041]">คิวงานธุรการค้างทำ</div>
-            <div className="flex items-baseline justify-between mt-1">
-              <span className="text-2xl font-extrabold text-white">{stats.adminQueueCount}</span>
-              <span className="text-xs font-bold text-sky-200">ไปหน้าธุรการ →</span>
+              <Link
+                href="/field"
+                className="inline-flex items-center justify-center px-3 py-1.5 rounded-lg bg-sky-50 text-[#0B2545] border border-[#2596BE]/40 text-xs font-bold hover:bg-sky-100 transition whitespace-nowrap"
+              >
+                🧑‍💼 กระดานภาคสนาม
+              </Link>
+              <Link
+                href="/queue"
+                className="inline-flex items-center justify-center px-3 py-1.5 rounded-lg bg-[#0B2545]/5 text-[#0B2545] border border-slate-300 text-xs font-bold hover:bg-[#0B2545]/10 transition whitespace-nowrap"
+              >
+                🗂️ คิวงานธุรการ ({stats.adminQueueCount})
+              </Link>
+              {canViewExecReports && (
+                <Link
+                  href="/reports"
+                  className="inline-flex items-center justify-center px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 text-xs font-bold hover:bg-emerald-100 transition whitespace-nowrap"
+                >
+                  📈 รายงานฝ่ายบริหาร
+                </Link>
+              )}
             </div>
-          </Link>
-        </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs mb-6 flex flex-col md:flex-row gap-3">
-          <input
-            type="text"
-            placeholder="ค้นหาโครงการ, เลขห้อง, AG(PC/FO), เลขพัสดุ, ผู้รับเคส..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
-          />
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs font-bold text-slate-600 whitespace-nowrap">
-              วันนัดทำสัญญา:
-            </span>
-            <input
-              type="date"
-              title="กรองตามวันนัดทำสัญญา"
-              value={dateFilter}
-              onChange={(e) => setDateFilter(e.target.value)}
-              className="px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
-            />
           </div>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm font-semibold text-[#0B2545] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
-          >
-            <option value="ALL">ทุกสถานะ</option>
-            <option value="ACTIVE">เคสที่ดำเนินการอยู่</option>
-            <option value="ADMIN_UNASSIGNED">รอธุรการกดรับงาน</option>
-            <option value="UNASSIGNED">รอเจ้าหน้าที่ BHub กดรับงาน</option>
-            <option value="CANCELLED">เคสที่ยกเลิก</option>
-          </select>
-          {(searchQuery || dateFilter || statusFilter !== 'ALL') && (
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
             <button
               type="button"
-              onClick={() => {
-                setSearchQuery('');
-                setDateFilter('');
-                setStatusFilter('ALL');
-              }}
-              className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B2545] border border-slate-300 text-xs sm:text-sm font-bold transition cursor-pointer whitespace-nowrap"
+              onClick={() => setStatusFilter('ALL')}
+              className={`text-left bg-white p-4 rounded-2xl border shadow-2xs transition cursor-pointer ${
+                statusFilter === 'ALL'
+                  ? 'border-[#0B2545] ring-2 ring-[#0B2545]/10'
+                  : 'border-slate-200 hover:border-slate-300'
+              }`}
             >
-              ล้างตัวกรอง (ดูทั้งหมด)
+              <div className="text-xs font-medium text-slate-600">เคสทั้งหมด</div>
+              <div className="text-2xl font-extrabold text-[#0B2545] mt-1">{stats.total}</div>
             </button>
-          )}
-        </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="bg-[#0B2545] text-white border-b-2 border-[#E89D25]">
-                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">วันนัดทำสัญญา / เวลา</th>
-                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">โครงการ / ห้อง</th>
-                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">ประเภทเคส</th>
-                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">เซลล์ (PC / FO)</th>
-                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">ธุรการ</th>
-                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">เจ้าหน้าที่ BHub</th>
-                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">สถานะเอกสาร / เซ็นสัญญา</th>
-                  <th className="py-3.5 px-4 font-bold text-right whitespace-nowrap">จัดการ</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {filteredAppointments.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="py-10 text-center text-sm text-slate-500">
-                      ไม่พบรายการนัดหมายตามเงื่อนไขที่เลือก
-                    </td>
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+              <div className="text-xs font-medium text-slate-600">วันนัดทำสัญญาวันนี้</div>
+              <div className="text-2xl font-extrabold text-[#2596BE] mt-1">{stats.today}</div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setStatusFilter('UNASSIGNED')}
+              className={`text-left bg-white p-4 rounded-2xl border shadow-2xs transition cursor-pointer ${
+                statusFilter === 'UNASSIGNED'
+                  ? 'border-[#E89D25] ring-2 ring-[#E89D25]/20'
+                  : 'border-slate-200 hover:border-slate-300'
+              }`}
+            >
+              <div className="text-xs font-medium text-slate-600">รอภาคสนามรับงาน</div>
+              <div className="text-2xl font-extrabold text-[#E89D25] mt-1">{stats.unassigned}</div>
+            </button>
+
+            <Link
+              href="/queue"
+              className="bg-[#0B2545] hover:bg-[#143968] text-white p-4 rounded-2xl border-b-4 border-[#E89D25] shadow-2xs transition flex flex-col justify-between"
+            >
+              <div className="text-xs font-bold text-[#F5B041]">คิวงานธุรการค้างทำ</div>
+              <div className="flex items-baseline justify-between mt-1">
+                <span className="text-2xl font-extrabold text-white">{stats.adminQueueCount}</span>
+                <span className="text-xs font-bold text-sky-200">ไปหน้าธุรการ →</span>
+              </div>
+            </Link>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row gap-3">
+            <input
+              type="text"
+              placeholder="ค้นหาโครงการ, เลขห้อง, AG(PC/FO), เลขพัสดุ, ผู้รับเคส..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+            />
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-bold text-slate-600 whitespace-nowrap">
+                วันนัดทำสัญญา:
+              </span>
+              <input
+                type="date"
+                title="กรองตามวันนัดทำสัญญา"
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value)}
+                className="px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+              />
+            </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#F4F8FC] text-sm font-semibold text-[#0B2545] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+            >
+              <option value="ALL">ทุกสถานะ</option>
+              <option value="ACTIVE">เคสที่ดำเนินการอยู่</option>
+              <option value="ADMIN_UNASSIGNED">รอธุรการกดรับงาน</option>
+              <option value="UNASSIGNED">รอเจ้าหน้าที่ BHub กดรับงาน</option>
+              <option value="CANCELLED">เคสที่ยกเลิก</option>
+            </select>
+            {(searchQuery || dateFilter || statusFilter !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setDateFilter('');
+                  setStatusFilter('ALL');
+                }}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B2545] border border-slate-300 text-xs sm:text-sm font-bold transition cursor-pointer whitespace-nowrap"
+              >
+                ล้างตัวกรอง (ดูทั้งหมด)
+              </button>
+            )}
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="bg-[#0B2545] text-white border-b-2 border-[#E89D25]">
+                    <th className="py-3.5 px-4 font-bold whitespace-nowrap">วันนัดทำสัญญา / เวลา</th>
+                    <th className="py-3.5 px-4 font-bold whitespace-nowrap">โครงการ / ห้อง</th>
+                    <th className="py-3.5 px-4 font-bold whitespace-nowrap">ประเภทเคส</th>
+                    <th className="py-3.5 px-4 font-bold whitespace-nowrap">เซลล์ (PC / FO)</th>
+                    <th className="py-3.5 px-4 font-bold whitespace-nowrap">ธุรการ</th>
+                    <th className="py-3.5 px-4 font-bold whitespace-nowrap">เจ้าหน้าที่ BHub</th>
+                    <th className="py-3.5 px-4 font-bold whitespace-nowrap">สถานะเอกสาร / เซ็นสัญญา</th>
+                    <th className="py-3.5 px-4 font-bold text-right whitespace-nowrap">จัดการ</th>
                   </tr>
-                ) : (
-                  filteredAppointments.map((item) => {
-                    const isCancelled = item.status === 'ยกเลิก';
-                    const isUnlocked = Boolean(unlockedRowIds[item.id]) && !isCancelled;
-                    const isAccepted = Boolean(item.field_officer) && !isCancelled;
-                    const fieldOnly = isFieldOnlyCase(item.case_type, item.doc_status);
-                    const assignedAdmin = getAssignedAdminName(item);
-                    const isAdminAccepted = Boolean(assignedAdmin) && !isCancelled && !fieldOnly;
-                    const docStatusValue = item.doc_status || 'รอตรวจสอบเอกสาร';
-                    const docStatusDisplay = formatFieldDocStatusDisplay(item, todayStr);
-                    const trackingVal =
-                      item.tracking_number || extractTrackingFromNotes(item.notes);
-                    const inspectionVal =
-                      item.inspection_file_url || extractInspectionFromNotes(item.notes);
-                    const exactTimeVal = extractExactTimeFromAppt(item);
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {filteredAppointments.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-10 text-center text-sm text-slate-500">
+                        ไม่พบรายการนัดหมายตามเงื่อนไขที่เลือก
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredAppointments.map((item) => {
+                      const isCancelled = item.status === 'ยกเลิก';
+                      const isUnlocked = Boolean(unlockedRowIds[item.id]) && !isCancelled;
+                      const isAccepted = Boolean(item.field_officer) && !isCancelled;
+                      const fieldOnly = isFieldOnlyCase(item.case_type, item.doc_status);
+                      const assignedAdmin = getAssignedAdminName(item);
+                      const isAdminAccepted = Boolean(assignedAdmin) && !isCancelled && !fieldOnly;
+                      const docStatusValue = item.doc_status || 'รอตรวจสอบเอกสาร';
+                      const docStatusDisplay = formatFieldDocStatusDisplay(item, todayStr);
+                      const trackingVal =
+                        item.tracking_number || extractTrackingFromNotes(item.notes);
+                      const inspectionVal =
+                        item.inspection_file_url || extractInspectionFromNotes(item.notes);
+                      const exactTimeVal = extractExactTimeFromAppt(item);
 
-                    return (
-                      <tr
-                        key={item.id}
-                        className={
-                          isCancelled
-                            ? 'bg-rose-50/50 text-slate-400'
-                            : isUnlocked
-                            ? 'bg-amber-50/40 transition'
-                            : 'hover:bg-sky-50/40 transition'
-                        }
-                      >
-                        <td className="py-3.5 px-4 whitespace-nowrap">
-                          <div className="font-bold text-[#0B2545]">
-                            {formatDisplayDate(item.date)}
-                          </div>
-                          <div className="text-xs text-slate-600">
-                            {item.time_slot || item.time || '-'}
-                          </div>
-                          {exactTimeVal && !isCancelled && (
-                            <div className="text-[11px] font-bold text-emerald-700 mt-0.5">
-                              🕒 นัดจริง {exactTimeVal} น.
+                      return (
+                        <tr
+                          key={item.id}
+                          className={
+                            isCancelled
+                              ? 'bg-rose-50/50 text-slate-400'
+                              : isUnlocked
+                              ? 'bg-amber-50/40 transition'
+                              : 'hover:bg-sky-50/40 transition'
+                          }
+                        >
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <div className="font-bold text-[#0B2545]">
+                              {formatDisplayDate(item.date)}
                             </div>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className="font-bold text-[#0B2545]">
-                            {item.project_name || '-'}
-                          </div>
-                          <div className="text-xs text-slate-600">
-                            ห้อง {item.room_no || '-'}
-                          </div>
-                          {trackingVal && (
-                            <div className="text-[11px] font-bold text-emerald-700 mt-0.5">
-                              📮 {trackingVal}
+                            <div className="text-xs text-slate-600">
+                              {item.time_slot || item.time || '-'}
                             </div>
-                          )}
-                          {inspectionVal && (
-                            <div className="text-[11px] mt-0.5">
-                              {inspectionVal.startsWith('http') ? (
-                                <a
-                                  href={inspectionVal}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-[#2596BE] hover:underline font-semibold"
-                                >
-                                  📄 ใบตรวจห้อง ↗
-                                </a>
-                              ) : (
-                                <span className="text-slate-500">📄 {inspectionVal}</span>
-                              )}
+                            {exactTimeVal && !isCancelled && (
+                              <div className="text-[11px] font-bold text-emerald-700 mt-0.5">
+                                🕒 นัดจริง {exactTimeVal} น.
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="font-bold text-[#0B2545]">
+                              {item.project_name || '-'}
                             </div>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 whitespace-nowrap">
-                          <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[#F4F8FC] text-[#0B2545] border border-slate-200">
-                            {item.case_type || '-'}
-                          </span>
-                          {isCancelled && (
-                            <span className="ml-1.5 px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-700">
-                              ยกเลิก
+                            <div className="text-xs text-slate-600">
+                              ห้อง {item.room_no || '-'}
+                            </div>
+                            {trackingVal && (
+                              <div className="text-[11px] font-bold text-emerald-700 mt-0.5">
+                                📮 {trackingVal}
+                              </div>
+                            )}
+                            {inspectionVal && (
+                              <div className="text-[11px] mt-0.5">
+                                {inspectionVal.startsWith('http') ? (
+                                  <a
+                                    href={inspectionVal}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-[#2596BE] hover:underline font-semibold"
+                                  >
+                                    📄 ใบตรวจห้อง ↗
+                                  </a>
+                                ) : (
+                                  <span className="text-slate-500">📄 {inspectionVal}</span>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[#F4F8FC] text-[#0B2545] border border-slate-200">
+                              {item.case_type || '-'}
                             </span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 whitespace-nowrap text-xs text-slate-800">
-                          <div className="font-bold text-[#0B2545]">
-                            {item.agent_name || '-'}
-                          </div>
-                          {(item.ag_pc || item.ag_fo) && (
-                            <div className="text-[11px] text-slate-600 mt-0.5">
-                              PC: <strong>{item.ag_pc || '-'}</strong> • FO:{' '}
-                              <strong>{item.ag_fo || '-'}</strong>
+                            {isCancelled && (
+                              <span className="ml-1.5 px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-700">
+                                ยกเลิก
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap text-xs text-slate-800">
+                            <div className="font-bold text-[#0B2545]">
+                              {item.agent_name || '-'}
                             </div>
-                          )}
-                        </td>
+                            {(item.ag_pc || item.ag_fo) && (
+                              <div className="text-[11px] text-slate-600 mt-0.5">
+                                PC: <strong>{item.ag_pc || '-'}</strong> • FO:{' '}
+                                <strong>{item.ag_fo || '-'}</strong>
+                              </div>
+                            )}
+                          </td>
 
-                        <td className="py-3.5 px-4 whitespace-nowrap">
-                          {fieldOnly ? (
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200">
-                              ไม่ต้องผ่านธุรการ
-                            </span>
-                          ) : (
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            {fieldOnly ? (
+                              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200">
+                                ไม่ต้องผ่านธุรการ
+                              </span>
+                            ) : (
+                              <div className="flex flex-col gap-1.5">
+                                {isUnlocked ? (
+                                  <select
+                                    disabled={isCancelled}
+                                    value={assignedAdmin}
+                                    onChange={(e) => handleAssignAdmin(item.id, e.target.value)}
+                                    className="px-2.5 py-1.5 rounded-lg border border-amber-400 text-xs font-medium text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
+                                  >
+                                    <option value="">-- รอธุรการรับงาน --</option>
+                                    {adminStaff.map((adm) => (
+                                      <option key={adm.id} value={adm.name}>
+                                        {adm.name} {adm.line_user_id ? '🟢' : ''}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <span className="text-xs font-bold text-slate-800">
+                                    {assignedAdmin || 'รอธุรการรับงาน'}
+                                  </span>
+                                )}
+
+                                {!isCancelled && (
+                                  <span
+                                    className={`inline-flex items-center w-fit px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                      isAdminAccepted
+                                        ? 'bg-sky-50 text-[#0B2545] border border-[#2596BE]/40'
+                                        : 'bg-[#E89D25]/15 text-[#9A5B00] border border-[#E89D25]/40'
+                                    }`}
+                                  >
+                                    {isAdminAccepted ? '✅ รับงานแล้ว' : '⏳ รอรับงาน'}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="py-3.5 px-4 whitespace-nowrap">
                             <div className="flex flex-col gap-1.5">
                               {isUnlocked ? (
                                 <select
                                   disabled={isCancelled}
-                                  value={assignedAdmin}
-                                  onChange={(e) => handleAssignAdmin(item.id, e.target.value)}
+                                  value={item.field_officer || ''}
+                                  onChange={(e) => handleAssignOfficer(item.id, e.target.value)}
                                   className="px-2.5 py-1.5 rounded-lg border border-amber-400 text-xs font-medium text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
                                 >
-                                  <option value="">-- รอธุรการรับงาน --</option>
-                                  {adminStaff.map((adm) => (
-                                    <option key={adm.id} value={adm.name}>
-                                      {adm.name} {adm.line_user_id ? '🟢' : ''}
+                                  <option value="">-- รอภาคสนามรับงาน --</option>
+                                  {officers.map((off) => (
+                                    <option key={off.id} value={off.name}>
+                                      {off.name} {off.line_user_id ? '🟢' : ''}
                                     </option>
                                   ))}
                                 </select>
                               ) : (
                                 <span className="text-xs font-bold text-slate-800">
-                                  {assignedAdmin || 'รอธุรการรับงาน'}
+                                  {item.field_officer || 'รอภาคสนามรับงาน'}
                                 </span>
                               )}
 
                               {!isCancelled && (
                                 <span
                                   className={`inline-flex items-center w-fit px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                                    isAdminAccepted
+                                    isAccepted
                                       ? 'bg-sky-50 text-[#0B2545] border border-[#2596BE]/40'
                                       : 'bg-[#E89D25]/15 text-[#9A5B00] border border-[#E89D25]/40'
                                   }`}
                                 >
-                                  {isAdminAccepted ? '✅ รับงานแล้ว' : '⏳ รอรับงาน'}
+                                  {isAccepted
+                                    ? `✅ ${item.assign_status || 'ยืนยันรับงานแล้ว'}`
+                                    : '⏳ รอรับงาน'}
                                 </span>
                               )}
                             </div>
-                          )}
-                        </td>
+                          </td>
 
-                        <td className="py-3.5 px-4 whitespace-nowrap">
-                          <div className="flex flex-col gap-1.5">
+                          <td className="py-3.5 px-4 whitespace-nowrap">
                             {isUnlocked ? (
                               <select
                                 disabled={isCancelled}
-                                value={item.field_officer || ''}
-                                onChange={(e) => handleAssignOfficer(item.id, e.target.value)}
+                                value={
+                                  docStatusValue === 'ทำสัญญาเรียบร้อย' ||
+                                  docStatusValue === 'ต้องแก้ไขเอกสาร'
+                                    ? docStatusValue
+                                    : 'เซ็นสัญญา / รอเซ็นสัญญา'
+                                }
+                                onChange={(e) => handleUpdateDocStatus(item.id, e.target.value)}
                                 className="px-2.5 py-1.5 rounded-lg border border-amber-400 text-xs font-medium text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
                               >
-                                <option value="">-- รอภาคสนามรับงาน --</option>
-                                {officers.map((off) => (
-                                  <option key={off.id} value={off.name}>
-                                    {off.name} {off.line_user_id ? '🟢' : ''}
-                                  </option>
-                                ))}
+                                <option value="เซ็นสัญญา / รอเซ็นสัญญา">
+                                  เซ็นสัญญา / รอเซ็นสัญญา
+                                </option>
+                                <option value="ต้องแก้ไขเอกสาร">ต้องแก้ไขเอกสาร</option>
+                                <option value="ทำสัญญาเรียบร้อย">ทำสัญญาเรียบร้อย</option>
                               </select>
                             ) : (
-                              <span className="text-xs font-bold text-slate-800">
-                                {item.field_officer || 'รอภาคสนามรับงาน'}
-                              </span>
-                            )}
-
-                            {!isCancelled && (
                               <span
-                                className={`inline-flex items-center w-fit px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                                  isAccepted
-                                    ? 'bg-sky-50 text-[#0B2545] border border-[#2596BE]/40'
-                                    : 'bg-[#E89D25]/15 text-[#9A5B00] border border-[#E89D25]/40'
+                                className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                                  docStatusDisplay === 'ทำสัญญาเรียบร้อย' ||
+                                  docStatusDisplay === 'ตรวจห้อง / คืนห้องเรียบร้อย'
+                                    ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                    : docStatusDisplay === 'ต้องแก้ไขเอกสาร'
+                                    ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                    : 'bg-sky-50 text-[#0B2545] border-[#2596BE]/35'
                                 }`}
                               >
-                                {isAccepted
-                                  ? `✅ ${item.assign_status || 'ยืนยันรับงานแล้ว'}`
-                                  : '⏳ รอรับงาน'}
+                                {docStatusDisplay}
                               </span>
                             )}
-                          </div>
-                        </td>
+                          </td>
 
-                        <td className="py-3.5 px-4 whitespace-nowrap">
-                          {isUnlocked ? (
-                            <select
-                              disabled={isCancelled}
-                              value={
-                                docStatusValue === 'ทำสัญญาเรียบร้อย' ||
-                                docStatusValue === 'ต้องแก้ไขเอกสาร'
-                                  ? docStatusValue
-                                  : 'เซ็นสัญญา / รอเซ็นสัญญา'
-                              }
-                              onChange={(e) => handleUpdateDocStatus(item.id, e.target.value)}
-                              className="px-2.5 py-1.5 rounded-lg border border-amber-400 text-xs font-medium text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
-                            >
-                              <option value="เซ็นสัญญา / รอเซ็นสัญญา">
-                                เซ็นสัญญา / รอเซ็นสัญญา
-                              </option>
-                              <option value="ต้องแก้ไขเอกสาร">ต้องแก้ไขเอกสาร</option>
-                              <option value="ทำสัญญาเรียบร้อย">ทำสัญญาเรียบร้อย</option>
-                            </select>
-                          ) : (
-                            <span
-                              className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border ${
-                                docStatusDisplay === 'ทำสัญญาเรียบร้อย' ||
-                                docStatusDisplay === 'ตรวจห้อง / คืนห้องเรียบร้อย'
-                                  ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
-                                  : docStatusDisplay === 'ต้องแก้ไขเอกสาร'
-                                  ? 'bg-rose-50 text-rose-800 border-rose-200'
-                                  : 'bg-sky-50 text-[#0B2545] border-[#2596BE]/35'
-                              }`}
-                            >
-                              {docStatusDisplay}
-                            </span>
-                          )}
-                        </td>
-
-                        <td className="py-3.5 px-4 whitespace-nowrap text-right">
-                          <div className="inline-flex flex-col sm:flex-row items-end sm:items-center justify-end gap-1.5">
-                            {!isCancelled && (
+                          <td className="py-3.5 px-4 whitespace-nowrap text-right">
+                            <div className="inline-flex flex-col sm:flex-row items-end sm:items-center justify-end gap-1.5">
+                              {!isCancelled && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleRowLock(item.id)}
+                                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold transition cursor-pointer ${
+                                    isUnlocked
+                                      ? 'border-amber-500 bg-amber-100 text-amber-950 hover:bg-amber-200'
+                                      : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {isUnlocked ? '🔒 ล็อกกลับ' : '🔓 ปลดล็อกแก้ไข'}
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => toggleRowLock(item.id)}
-                                className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold transition cursor-pointer ${
-                                  isUnlocked
-                                    ? 'border-amber-500 bg-amber-100 text-amber-950 hover:bg-amber-200'
-                                    : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                                }`}
+                                onClick={() => openEditModal(item)}
+                                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-sky-50 text-xs font-bold text-[#0B2545] transition cursor-pointer"
                               >
-                                {isUnlocked ? '🔒 ล็อกกลับ' : '🔓 ปลดล็อกแก้ไข'}
+                                แก้ไข / เลื่อนวันนัด
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(item)}
-                              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-sky-50 text-xs font-bold text-[#0B2545] transition cursor-pointer"
-                            >
-                              แก้ไข / เลื่อนวันนัด
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </main>
