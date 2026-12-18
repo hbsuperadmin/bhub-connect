@@ -83,6 +83,20 @@ function isFieldOnlyCase(caseType?: string | null, docStatus?: string | null): b
   return /ย้ายออก|คืนห้อง|ตรวจรับห้อง|ตรวจห้อง|ดูแลหลังการเช่า/i.test(c);
 }
 
+function formatFieldDocStatusDisplay(item: Appointment): string {
+  if (item.status === 'ยกเลิก') return 'ยกเลิก';
+  const raw = String(item.doc_status || '').trim();
+  if (raw === 'ต้องแก้ไขเอกสาร') return 'ต้องแก้ไขเอกสาร';
+  if (raw === 'ทำสัญญาเรียบร้อย') return 'ทำสัญญาเรียบร้อย';
+  if (isFieldOnlyCase(item.case_type, item.doc_status)) {
+    if (raw.includes('เรียบร้อย') || raw.includes('เสร็จสิ้น')) {
+      return 'ตรวจห้อง / คืนห้องเรียบร้อย';
+    }
+    return 'เซ็นสัญญา / รอเซ็นสัญญา';
+  }
+  return 'เซ็นสัญญา / รอเซ็นสัญญา';
+}
+
 function normalizeSystemRole(rawRole?: string | null): NormalizedRole {
   const r = String(rawRole || '').trim().toLowerCase();
   if (r === 'superadmin') return 'superadmin';
@@ -575,19 +589,24 @@ export default function DashboardPage() {
   }
 
   async function handleUpdateDocStatus(appointmentId: string, newDocStatus: string) {
+    const dbDocStatus =
+      newDocStatus === 'เซ็นสัญญา / รอเซ็นสัญญา'
+        ? 'รับงานแล้ว / กำลังออกสัญญา'
+        : newDocStatus;
+
     const { error } = await supabase
       .from('appointments')
-      .update({ doc_status: newDocStatus })
+      .update({ doc_status: dbDocStatus })
       .eq('id', appointmentId);
 
     if (!error) {
       setAppointments((prev) =>
         prev.map((item) =>
-          item.id === appointmentId ? { ...item, doc_status: newDocStatus } : item
+          item.id === appointmentId ? { ...item, doc_status: dbDocStatus } : item
         )
       );
 
-      if (newDocStatus === 'ทำสัญญาเรียบร้อย') {
+      if (dbDocStatus === 'ทำสัญญาเรียบร้อย') {
         const linkedTask = queueTasks.find((t) => t.appointment_id === appointmentId);
         if (linkedTask && linkedTask.status !== 'completed') {
           await supabase
@@ -609,7 +628,7 @@ export default function DashboardPage() {
 
       await sendLineNotify(
         [
-          '📄 BHub Connect: อัปเดตสถานะเอกสาร',
+          '📄 BHub Connect: อัปเดตสถานะเอกสาร / เซ็นสัญญา',
           `โครงการ: ${targetAppt?.project_name || '-'} ห้อง ${targetAppt?.room_no || '-'}`,
           `สถานะใหม่: ${newDocStatus}`,
           `ผู้รับเคส: ${targetAppt?.field_officer || 'รอรับงาน'}`,
@@ -1269,7 +1288,7 @@ export default function DashboardPage() {
                   <th className="py-3.5 px-4 font-bold whitespace-nowrap">เซลล์ (PC / FO)</th>
                   <th className="py-3.5 px-4 font-bold whitespace-nowrap">ธุรการ</th>
                   <th className="py-3.5 px-4 font-bold whitespace-nowrap">เจ้าหน้าที่ BHub</th>
-                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">สถานะเอกสาร</th>
+                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">สถานะเอกสาร / เซ็นสัญญา</th>
                   <th className="py-3.5 px-4 font-bold text-right whitespace-nowrap">จัดการ</th>
                 </tr>
               </thead>
@@ -1289,6 +1308,7 @@ export default function DashboardPage() {
                     const assignedAdmin = getAssignedAdminName(item);
                     const isAdminAccepted = Boolean(assignedAdmin) && !isCancelled && !fieldOnly;
                     const docStatusValue = item.doc_status || 'รอตรวจสอบเอกสาร';
+                    const docStatusDisplay = formatFieldDocStatusDisplay(item);
                     const trackingVal =
                       item.tracking_number || extractTrackingFromNotes(item.notes);
                     const inspectionVal =
@@ -1454,22 +1474,33 @@ export default function DashboardPage() {
                           {isUnlocked ? (
                             <select
                               disabled={isCancelled}
-                              value={docStatusValue}
+                              value={
+                                docStatusValue === 'ทำสัญญาเรียบร้อย' ||
+                                docStatusValue === 'ต้องแก้ไขเอกสาร'
+                                  ? docStatusValue
+                                  : 'เซ็นสัญญา / รอเซ็นสัญญา'
+                              }
                               onChange={(e) => handleUpdateDocStatus(item.id, e.target.value)}
                               className="px-2.5 py-1.5 rounded-lg border border-amber-400 text-xs font-medium text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
                             >
-                              <option value="รอแอดมินยืนยันรับงาน">รอแอดมินยืนยันรับงาน</option>
-                              <option value="รับงานแล้ว / กำลังออกสัญญา">
-                                รับงานแล้ว / กำลังออกสัญญา
+                              <option value="เซ็นสัญญา / รอเซ็นสัญญา">
+                                เซ็นสัญญา / รอเซ็นสัญญา
                               </option>
-                              <option value="รอตรวจสอบเอกสาร">รอตรวจสอบเอกสาร</option>
-                              <option value="เอกสารครบพร้อมทำสัญญา">เอกสารครบพร้อมทำสัญญา</option>
-                              <option value="ทำสัญญาเรียบร้อย">ทำสัญญาเรียบร้อย</option>
                               <option value="ต้องแก้ไขเอกสาร">ต้องแก้ไขเอกสาร</option>
+                              <option value="ทำสัญญาเรียบร้อย">ทำสัญญาเรียบร้อย</option>
                             </select>
                           ) : (
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 text-xs font-semibold border border-slate-200">
-                              {docStatusValue}
+                            <span
+                              className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                                docStatusDisplay === 'ทำสัญญาเรียบร้อย' ||
+                                docStatusDisplay === 'ตรวจห้อง / คืนห้องเรียบร้อย'
+                                  ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                  : docStatusDisplay === 'ต้องแก้ไขเอกสาร'
+                                  ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                  : 'bg-sky-50 text-[#0B2545] border-[#2596BE]/35'
+                              }`}
+                            >
+                              {docStatusDisplay}
                             </span>
                           )}
                         </td>
