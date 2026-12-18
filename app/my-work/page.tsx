@@ -262,7 +262,9 @@ export default function AgentDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [todayIso, setTodayIso] = useState<string>('');
 
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'WAITING' | 'IN_PROGRESS' | 'DONE'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<
+    'ALL' | 'WAITING' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED'
+  >('ALL');
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentYearMonth());
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -1124,11 +1126,11 @@ export default function AgentDashboardPage() {
   }, [relatedBookings, todayIso]);
 
   const monthlySummary = useMemo(() => {
-    const monthItems = relatedBookings.filter(
-      (item) =>
-        !isCancelledStatus(item.status) &&
-        (!selectedMonth || String(item.date || '').startsWith(selectedMonth))
+    const inMonthAll = relatedBookings.filter(
+      (item) => !selectedMonth || String(item.date || '').startsWith(selectedMonth)
     );
+    const monthItems = inMonthAll.filter((item) => !isCancelledStatus(item.status));
+    const cancelledItems = inMonthAll.filter((item) => isCancelledStatus(item.status));
 
     const byCaseType = monthItems.reduce<Record<string, number>>((acc, item) => {
       const key = item.case_type || 'ไม่ระบุประเภท';
@@ -1144,6 +1146,7 @@ export default function AgentDashboardPage() {
       activeCount: monthItems.filter(
         (i) => !(i.doc_status === 'ทำสัญญาเรียบร้อย' && !isFutureAppointmentDate(i.date, todayIso))
       ).length,
+      cancelledCount: cancelledItems.length,
       byCaseTypeList: Object.entries(byCaseType).sort((a, b) => b[1] - a[1]),
     };
   }, [relatedBookings, selectedMonth, todayIso]);
@@ -1162,6 +1165,7 @@ export default function AgentDashboardPage() {
       if (statusFilter === 'IN_PROGRESS' && ((!hasOfficer && !hasAdmin) || isDone || isCancelled))
         return false;
       if (statusFilter === 'DONE' && (!isDone || isCancelled)) return false;
+      if (statusFilter === 'CANCELLED' && !isCancelled) return false;
 
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase();
@@ -1182,6 +1186,7 @@ export default function AgentDashboardPage() {
 
   const stats = useMemo(() => {
     const active = relatedBookings.filter((a) => !isCancelledStatus(a.status));
+    const cancelled = relatedBookings.filter((a) => isCancelledStatus(a.status));
     const waiting = active.filter(
       (a) =>
         (!a.field_officer || !a.field_officer.trim()) &&
@@ -1208,6 +1213,7 @@ export default function AgentDashboardPage() {
       waiting: waiting.length,
       inProgress: inProgress.length,
       done: done.length,
+      cancelled: cancelled.length,
     };
   }, [relatedBookings, todayIso]);
 
@@ -1234,112 +1240,120 @@ export default function AgentDashboardPage() {
           </div>
         )}
 
-        <div className="bg-slate-900 text-white p-6 rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="text-xs font-semibold text-amber-400">
-              AG Personal Dashboard • คิวงานที่เพิ่งส่งเข้าระบบ &amp; สรุปรายเดือน
-            </div>
-            <h1 className="text-xl md:text-2xl font-bold">
-              สรุปคิวงานประจำเดือน &amp; ติดตามคิวที่เพิ่งลงระบบ
-            </h1>
-
-            {!isEditingName ? (
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 pt-0.5">
-                <span>
-                  ผู้ใช้งาน:{' '}
-                  <span className="font-semibold text-white">
-                    {currentUser?.full_name || currentUser?.name}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditNameInput(currentUser?.full_name || currentUser?.name || '');
-                    setIsEditingName(true);
-                  }}
-                  className="px-2.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-medium border border-slate-700 transition cursor-pointer"
-                >
-                  ✏️ แก้ไขชื่อ
-                </button>
+        <div className="bg-slate-900 text-white p-5 sm:p-6 rounded-2xl shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+            <div className="space-y-1.5 min-w-0">
+              <div className="text-[11px] font-semibold text-amber-400">
+                AG Personal Dashboard • คิวงานที่เพิ่งส่งเข้าระบบ &amp; สรุปรายเดือน
               </div>
-            ) : (
-              <form onSubmit={handleSaveMyName} className="flex flex-wrap items-center gap-2 pt-1">
-                <input
-                  type="text"
-                  required
-                  value={editNameInput}
-                  onChange={(e) => setEditNameInput(e.target.value)}
-                  placeholder="ระบุชื่อเล่นที่ใช้ในระบบ..."
-                  className="px-3 py-1 rounded-lg bg-slate-800 border border-slate-600 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-amber-400"
-                />
-                <button
-                  type="submit"
-                  disabled={savingName}
-                  className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-                >
-                  {savingName ? 'กำลังบันทึก...' : 'บันทึก'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsEditingName(false)}
-                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs transition cursor-pointer"
-                >
-                  ยกเลิก
-                </button>
-              </form>
-            )}
+              <h1 className="text-lg sm:text-xl font-bold leading-snug">
+                สรุปคิวงานประจำเดือน &amp; ติดตามคิวที่เพิ่งลงระบบ
+              </h1>
+
+              {!isEditingName ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 pt-0.5">
+                  <span>
+                    ผู้ใช้งาน:{' '}
+                    <span className="font-semibold text-white">
+                      {currentUser?.full_name || currentUser?.name}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditNameInput(currentUser?.full_name || currentUser?.name || '');
+                      setIsEditingName(true);
+                    }}
+                    className="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-medium border border-slate-700 transition cursor-pointer"
+                  >
+                    ✏️ แก้ไขชื่อ
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleSaveMyName} className="flex flex-wrap items-center gap-2 pt-1">
+                  <input
+                    type="text"
+                    required
+                    value={editNameInput}
+                    onChange={(e) => setEditNameInput(e.target.value)}
+                    placeholder="ระบุชื่อเล่นที่ใช้ในระบบ..."
+                    className="px-3 py-1 rounded-lg bg-slate-800 border border-slate-600 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-amber-400"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingName}
+                    className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingName ? 'กำลังบันทึก...' : 'บันทึก'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingName(false)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs transition cursor-pointer"
+                  >
+                    ยกเลิก
+                  </button>
+                </form>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 self-start">
+              <NotificationBell
+                roleScope="agent"
+                storageKey={currentUser ? `bhub_bell_agent_${currentUser.id}` : 'bhub_bell_agent'}
+                panelTitle="🔔 แจ้งเตือนอัปเดตงานของ AG"
+                items={agentBellItems}
+                emptyText="ยังไม่มีรายการอัปเดตใหม่ในเคสของคุณ"
+              />
+              <Link
+                href="/booking"
+                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition whitespace-nowrap"
+              >
+                ➕ ลงคิวทำสัญญาใหม่
+              </Link>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <NotificationBell
-              roleScope="agent"
-              storageKey={currentUser ? `bhub_bell_agent_${currentUser.id}` : 'bhub_bell_agent'}
-              panelTitle="🔔 แจ้งเตือนอัปเดตงานของ AG"
-              items={agentBellItems}
-              emptyText="ยังไม่มีรายการอัปเดตใหม่ในเคสของคุณ"
-            />
-
-            <Link
-              href="/my-work/portfolio"
-              className="px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold transition"
-            >
-              🏠 พอร์ทลูกค้าเก่า &amp; เตือนหมดสัญญา
-            </Link>
-
-            {isContractUser && (
+          <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Link
-                href="/queue"
-                className="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold transition"
+                href="/my-work/portfolio"
+                className="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/30 text-xs font-semibold transition whitespace-nowrap"
               >
-                ← กลับคิวงานธุรการ
+                🏠 พอร์ทลูกค้าเก่า &amp; เตือนหมดสัญญา
               </Link>
-            )}
-            {canAccessDashboard && (
-              <Link
-                href="/"
-                className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold transition"
+              {isContractUser && (
+                <Link
+                  href="/queue"
+                  className="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 text-xs font-semibold transition whitespace-nowrap"
+                >
+                  ← กลับคิวงานธุรการ
+                </Link>
+              )}
+              {canAccessDashboard && (
+                <Link
+                  href="/"
+                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-semibold transition whitespace-nowrap"
+                >
+                  ← กลับ Dashboard
+                </Link>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={loadAgentDashboard}
+                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 text-xs font-medium transition cursor-pointer"
               >
-                ← กลับ Dashboard
-              </Link>
-            )}
-            <Link
-              href="/booking"
-              className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition"
-            >
-              ➕ ลงคิวทำสัญญาใหม่
-            </Link>
-            <button
-              onClick={loadAgentDashboard}
-              className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition cursor-pointer"
-            >
-              รีเฟรช
-            </button>
-            <button
-              onClick={handleLogout}
-              className="px-3.5 py-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-medium transition cursor-pointer"
-            >
-              ออกจากระบบ
-            </button>
+                รีเฟรช
+              </button>
+              <button
+                onClick={handleLogout}
+                className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-xs font-medium transition cursor-pointer"
+              >
+                ออกจากระบบ
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1370,7 +1384,7 @@ export default function AgentDashboardPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
               <div className="text-xs text-slate-500">จำนวนเคสเดือนนี้</div>
               <div className="text-2xl font-extrabold text-slate-900 mt-1">
@@ -1388,6 +1402,12 @@ export default function AgentDashboardPage() {
               <div className="text-xs text-emerald-700 font-medium">เซ็นสัญญาเรียบร้อย</div>
               <div className="text-2xl font-extrabold text-emerald-700 mt-1">
                 {monthlySummary.doneCount} <span className="text-xs font-normal">เคส</span>
+              </div>
+            </div>
+            <div className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200">
+              <div className="text-xs text-rose-700 font-medium">ยกเลิกเคส</div>
+              <div className="text-2xl font-extrabold text-rose-700 mt-1">
+                {monthlySummary.cancelledCount} <span className="text-xs font-normal">เคส</span>
               </div>
             </div>
           </div>
@@ -1414,7 +1434,7 @@ export default function AgentDashboardPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           <button
             onClick={() => setStatusFilter('ALL')}
             className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
@@ -1465,6 +1485,18 @@ export default function AgentDashboardPage() {
           >
             <div className="text-xs text-emerald-700 font-medium">3. เซ็นสัญญาเรียบร้อย</div>
             <div className="text-2xl font-bold text-emerald-600 mt-1">{stats.done}</div>
+          </button>
+
+          <button
+            onClick={() => setStatusFilter('CANCELLED')}
+            className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+              statusFilter === 'CANCELLED'
+                ? 'bg-rose-50/60 border-rose-500 ring-2 ring-rose-500/15 shadow-sm'
+                : 'bg-white border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <div className="text-xs text-rose-700 font-medium">4. ยกเลิกเคส</div>
+            <div className="text-2xl font-bold text-rose-600 mt-1">{stats.cancelled}</div>
           </button>
         </div>
 
