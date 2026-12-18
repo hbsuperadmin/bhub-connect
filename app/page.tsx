@@ -83,13 +83,18 @@ function isFieldOnlyCase(caseType?: string | null, docStatus?: string | null): b
   return /ย้ายออก|คืนห้อง|ตรวจรับห้อง|ตรวจห้อง|ดูแลหลังการเช่า/i.test(c);
 }
 
-function formatFieldDocStatusDisplay(item: Appointment): string {
+function formatFieldDocStatusDisplay(item: Appointment, todayIso?: string): string {
   if (item.status === 'ยกเลิก') return 'ยกเลิก';
   const raw = String(item.doc_status || '').trim();
   if (raw === 'ต้องแก้ไขเอกสาร') return 'ต้องแก้ไขเอกสาร';
-  if (raw === 'ทำสัญญาเรียบร้อย') return 'ทำสัญญาเรียบร้อย';
+
+  const isFutureDate = Boolean(item.date && todayIso && item.date > todayIso);
+
+  if (raw === 'ทำสัญญาเรียบร้อย' && !isFutureDate) {
+    return 'ทำสัญญาเรียบร้อย';
+  }
   if (isFieldOnlyCase(item.case_type, item.doc_status)) {
-    if (raw.includes('เรียบร้อย') || raw.includes('เสร็จสิ้น')) {
+    if (!isFutureDate && (raw.includes('เรียบร้อย') || raw.includes('เสร็จสิ้น'))) {
       return 'ตรวจห้อง / คืนห้องเรียบร้อย';
     }
     return 'เซ็นสัญญา / รอเซ็นสัญญา';
@@ -1308,7 +1313,7 @@ export default function DashboardPage() {
                     const assignedAdmin = getAssignedAdminName(item);
                     const isAdminAccepted = Boolean(assignedAdmin) && !isCancelled && !fieldOnly;
                     const docStatusValue = item.doc_status || 'รอตรวจสอบเอกสาร';
-                    const docStatusDisplay = formatFieldDocStatusDisplay(item);
+                    const docStatusDisplay = formatFieldDocStatusDisplay(item, todayStr);
                     const trackingVal =
                       item.tracking_number || extractTrackingFromNotes(item.notes);
                     const inspectionVal =
