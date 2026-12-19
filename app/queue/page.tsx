@@ -92,6 +92,29 @@ const DOC_HOLDER_OPTIONS = [
 
 const FILTER_TABS = ['queued', 'assigned', 'in_progress', 'completed', 'cancelled'] as const;
 
+function extractStoragePathFromUrl(rawUrl: string, bucket: string): string | null {
+  try {
+    const u = new URL(rawUrl);
+    const marker = `/object/public/${bucket}/`;
+    const idx = u.pathname.indexOf(marker);
+    if (idx === -1) return null;
+    return decodeURIComponent(u.pathname.slice(idx + marker.length));
+  } catch {
+    return null;
+  }
+}
+
+async function tryDeleteFileFromStorage(url?: string | null) {
+  if (!url) return;
+  const candidates = ['inspections', 'inspection-files', 'bhub-files', 'contracts'];
+  for (const bucket of candidates) {
+    const path = extractStoragePathFromUrl(url, bucket);
+    if (path) {
+      await supabase.storage.from(bucket).remove([path]);
+    }
+  }
+}
+
 function isFieldOnlyTask(task: Partial<Task>): boolean {
   if (task.task_type === 'field_visit' || task.task_type === 'check_out') {
     return true;
@@ -424,6 +447,9 @@ export default function QueuePage() {
   const [docHolderInput, setDocHolderInput] = useState<string>(DOC_HOLDER_OPTIONS[0]);
   const [contractNoInput, setContractNoInput] = useState<string>('');
   const [leasePdfUrlInput, setLeasePdfUrlInput] = useState<string>('');
+  const [clearLeasePdfInput, setClearLeasePdfInput] = useState<boolean>(false);
+  const [inspectionUrlInput, setInspectionUrlInput] = useState<string>('');
+  const [clearInspectionInput, setClearInspectionInput] = useState<boolean>(false);
   const [trackingInput, setTrackingInput] = useState<string>('');
   const [docNoteInput, setDocNoteInput] = useState<string>('');
   const [savingDocUpdate, setSavingDocUpdate] = useState<boolean>(false);
@@ -923,6 +949,9 @@ export default function QueuePage() {
     setDocHolderInput(info.docHolder || DOC_HOLDER_OPTIONS[0]);
     setContractNoInput(info.contractNo || '');
     setLeasePdfUrlInput(info.leaseContractUrl || '');
+    setClearLeasePdfInput(false);
+    setInspectionUrlInput(info.inspectionUrl || '');
+    setClearInspectionInput(false);
     setTrackingInput(info.tracking || '');
     setDocNoteInput('');
   }
@@ -934,14 +963,16 @@ export default function QueuePage() {
     setSavingDocUpdate(true);
     try {
       const trimmedContractNo = contractNoInput.trim();
-      const trimmedLeasePdf = leasePdfUrlInput.trim();
+      const effectiveLeasePdf = clearLeasePdfInput ? '' : leasePdfUrlInput.trim();
+      const effectiveInspectionUrl = clearInspectionInput ? '' : inspectionUrlInput.trim();
       const trimmedTracking = trackingInput.trim();
       const trimmedNote = docNoteInput.trim();
 
       const stampParts = [
         `ตำแหน่งเอกสาร: ${docHolderInput}`,
         trimmedContractNo ? `เลขที่สัญญา: ${trimmedContractNo}` : '',
-        trimmedLeasePdf ? `ไฟล์สัญญาเช่า: ${trimmedLeasePdf}` : '',
+        effectiveLeasePdf ? `ไฟล์สัญญาเช่า: ${effectiveLeasePdf}` : '',
+        effectiveInspectionUrl ? `ไฟล์ตรวจห้อง: ${effectiveInspectionUrl}` : '',
         trimmedTracking ? `เลขพัสดุไปรษณีย์: ${trimmedTracking}` : '',
         trimmedNote ? `หมายเหตุนำส่ง: ${trimmedNote}` : '',
       ].filter(Boolean);
@@ -949,6 +980,8 @@ export default function QueuePage() {
       const cleanedBase = String(docModalTask.notes || '')
         .replace(/\[ตำแหน่งเอกสาร:[^\]]+\]/g, '')
         .replace(/\[เลขที่สัญญา:[^\]]+\]/g, '')
+        .replace(/\|?\s*ไฟล์สัญญาเช่า:\s*[^|•\]\n]+/gi, '')
+        .replace(/\|?\s*ไฟล์ตรวจห้อง:\s*[^|•\]\n]+/gi, '')
         .trim();
       const updatedNotes = `${cleanedBase} [${stampParts.join(' | ')}]`.trim();
 
@@ -961,22 +994,30 @@ export default function QueuePage() {
       if (docModalTask.appointment_id) {
         const { data: appt } = await supabase
           .from('appointments')
-          .select('notes, doc_status')
+          .select('notes, doc_status, lease_contract_url, inspection_file_url')
           .eq('id', docModalTask.appointment_id)
           .maybeSingle();
+
+        if (clearLeasePdfInput && appt?.lease_contract_url) {
+          await tryDeleteFileFromStorage(appt.lease_contract_url);
+        }
+        if (clearInspectionInput && appt?.inspection_file_url) {
+          await tryDeleteFileFromStorage(appt.inspection_file_url);
+        }
 
         const apptBase = String(appt?.notes || '')
           .replace(/\[ตำแหน่งเอกสาร:[^\]]+\]/g, '')
           .replace(/\[เลขที่สัญญา:[^\]]+\]/g, '')
+          .replace(/\|?\s*ไฟล์สัญญาเช่า:\s*[^|•\]\n]+/gi, '')
+          .replace(/\|?\s*ไฟล์ตรวจห้อง:\s*[^|•\]\n]+/gi, '')
           .trim();
         const updatedApptNotes = `${apptBase}\n[${stampParts.join(' | ')}]`.trim();
 
         const apptPatch: Record<string, any> = {
           notes: updatedApptNotes,
+          lease_contract_url: effectiveLeasePdf || null,
+          inspection_file_url: effectiveInspectionUrl || null,
         };
-        if (trimmedLeasePdf) {
-          apptPatch.lease_contract_url = trimmedLeasePdf;
-        }
         if (trimmedTracking) {
           apptPatch.tracking_number = trimmedTracking;
         }
@@ -1004,8 +1045,10 @@ export default function QueuePage() {
 
       showToast(
         'success',
-        trimmedContractNo || trimmedLeasePdf
-          ? 'บันทึกข้อมูลสัญญา (เลขที่สัญญา / ไฟล์ PDF) เรียบร้อยแล้ว'
+        clearLeasePdfInput || clearInspectionInput
+          ? 'ลบไฟล์ที่เลือกและอัปเดตข้อมูลสัญญาเรียบร้อยแล้ว'
+          : trimmedContractNo || effectiveLeasePdf || effectiveInspectionUrl
+          ? 'บันทึกข้อมูลสัญญาและไฟล์เอกสารเรียบร้อยแล้ว'
           : 'บันทึกสถานะเอกสารเรียบร้อยแล้ว'
       );
       setDocModalTask(null);
@@ -2239,7 +2282,7 @@ export default function QueuePage() {
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveDocTracking}
-            className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl"
+            className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
@@ -2247,7 +2290,7 @@ export default function QueuePage() {
                   📎 แนบไฟล์ PDF สัญญาเช่า &amp; ติดตามเอกสาร
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                  กรอกข้อมูลสัญญาที่ออกแล้วและลิงก์ PDF สัญญาเช่าเพื่อให้ AG และทีมภาคสนามเปิดดูได้ทันที
+                  กรอก แก้ไข หรือลบไฟล์สัญญาเช่าและใบตรวจห้องเพื่อให้ AG และทีมภาคสนามเห็นข้อมูลล่าสุดทันที
                 </p>
               </div>
               <button
@@ -2278,17 +2321,74 @@ export default function QueuePage() {
               </div>
 
               <div>
-                <label className="block text-sm font-bold text-[#0B2545] mb-1">
-                  ลิงก์แนบไฟล์สัญญา (PDF)
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-sm font-bold text-[#0B2545]">
+                    ลิงก์แนบไฟล์สัญญา (PDF)
+                  </label>
+                  {(leasePdfUrlInput || clearLeasePdfInput) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLeasePdfUrlInput('');
+                        setClearLeasePdfInput(true);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer"
+                    >
+                      🗑️ ล้างลิงก์ / ลบไฟล์นี้
+                    </button>
+                  )}
+                </div>
                 <input
                   type="url"
                   value={leasePdfUrlInput}
-                  onChange={(e) => setLeasePdfUrlInput(e.target.value)}
+                  onChange={(e) => {
+                    setLeasePdfUrlInput(e.target.value);
+                    setClearLeasePdfInput(false);
+                  }}
                   placeholder="วางลิงก์ Google Drive / PDF สัญญาเช่าที่นี่..."
                   className="w-full px-3.5 py-2.5 rounded-xl border border-sky-300 bg-white text-slate-950 text-sm font-semibold placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2596BE]"
                 />
+                {clearLeasePdfInput && (
+                  <p className="text-xs font-semibold text-rose-700 mt-1">
+                    จะลบไฟล์/ลิงก์สัญญาเช่าออกจากเคสนี้เมื่อกด &quot;บันทึกและส่งไฟล์สัญญา&quot;
+                  </p>
+                )}
               </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-300 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-sm font-bold text-emerald-950">
+                  🏠 ลิงก์ / ไฟล์ใบตรวจห้อง (inspection_file_url)
+                </label>
+                {(inspectionUrlInput || clearInspectionInput) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInspectionUrlInput('');
+                      setClearInspectionInput(true);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer"
+                  >
+                    🗑️ ลบ/ล้างใบตรวจห้อง
+                  </button>
+                )}
+              </div>
+              <input
+                type="url"
+                value={inspectionUrlInput}
+                onChange={(e) => {
+                  setInspectionUrlInput(e.target.value);
+                  setClearInspectionInput(false);
+                }}
+                placeholder="วางลิงก์ไฟล์ตรวจห้อง (Google Drive / PDF / รูป)..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-white text-slate-950 text-sm font-semibold placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+              {clearInspectionInput && (
+                <p className="text-xs font-semibold text-rose-700">
+                  จะลบไฟล์/ลิงก์ใบตรวจห้องออกจากเคสนี้เมื่อกด &quot;บันทึกและส่งไฟล์สัญญา&quot;
+                </p>
+              )}
             </div>
 
             <div>
