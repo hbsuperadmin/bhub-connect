@@ -92,6 +92,18 @@ const DOC_HOLDER_OPTIONS = [
 
 const FILTER_TABS = ['queued', 'assigned', 'in_progress', 'completed', 'cancelled'] as const;
 
+function formatDateTimeThai(isoOrRaw?: string | null): string {
+  if (!isoOrRaw) return '';
+  const d = new Date(isoOrRaw);
+  if (Number.isNaN(d.getTime())) return String(isoOrRaw).trim();
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear() + 543;
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh}:${min} น.`;
+}
+
 function extractStoragePathFromUrl(rawUrl: string, bucket: string): string | null {
   try {
     const u = new URL(rawUrl);
@@ -598,6 +610,14 @@ export default function QueuePage() {
         if (!hasAgReply && !docFixed) return null;
 
         const notifKey = `${t.id}:${info.latestAgReply || t.appt_doc_status || ''}`;
+        const rawTimeFromReply = info.latestAgReply?.match(
+          /(\d{1,2}\/\d{1,2}\/\d{4}\s+\d{1,2}:\d{2})/
+        )?.[1];
+        const sentAtLabel =
+          rawTimeFromReply ||
+          formatDateTimeThai(t.completed_at || t.created_at) ||
+          '';
+
         return {
           key: notifKey,
           task: t,
@@ -606,6 +626,7 @@ export default function QueuePage() {
           issueNote: info.issueNote,
           replyText:
             info.latestAgReply || `สถานะเอกสารอัปเดตเป็น "${t.appt_doc_status}"`,
+          sentAtLabel,
           isUnread: !acknowledgedNotifKeys.includes(notifKey),
         };
       })
@@ -616,6 +637,7 @@ export default function QueuePage() {
       agName: string;
       issueNote: string;
       replyText: string;
+      sentAtLabel: string;
       isUnread: boolean;
     }>;
   }, [allTasks, acknowledgedNotifKeys]);
@@ -1193,13 +1215,13 @@ export default function QueuePage() {
         </div>
       )}
 
-      <nav className="bg-[#0B2545] text-white border-b-4 border-[#E89D25] px-4 sm:px-6 py-4 shadow-xs">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="text-xs font-bold text-[#F5B041]">
-              BHub Connect • Bhub Contract (รับงาน • ออกสัญญา • แจ้งปัญหา AG • ส่งไฟล์ PDF สัญญา)
+      <nav className="bg-[#0B2545] text-white border-b-4 border-[#E89D25] px-4 sm:px-6 py-3.5 shadow-2xs">
+        <div className="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[11px] font-bold text-[#F5B041] truncate">
+              BHub Connect • Contract Queue
             </div>
-            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
+            <h1 className="text-lg sm:text-xl font-extrabold tracking-tight truncate">
               คิวงานธุรการ &amp; ฝ่ายออกสัญญา
             </h1>
           </div>
@@ -1210,11 +1232,11 @@ export default function QueuePage() {
                 type="button"
                 onClick={() => setBellOpen((prev) => !prev)}
                 title="แจ้งเตือนเมื่อ AG แก้ไขเอกสาร/ประสานงานกลับแล้ว"
-                className="relative inline-flex items-center justify-center w-10 h-10 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/20 transition cursor-pointer"
+                className="relative inline-flex items-center justify-center w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/20 transition cursor-pointer"
               >
-                <span className="text-lg">🔔</span>
+                <span className="text-base">🔔</span>
                 {unreadBellCount > 0 && (
-                  <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white text-[11px] font-extrabold flex items-center justify-center border-2 border-[#0B2545]">
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center border-2 border-[#0B2545]">
                     {unreadBellCount}
                   </span>
                 )}
@@ -1270,6 +1292,11 @@ export default function QueuePage() {
                           <div className="text-[11px] font-bold text-emerald-700">
                             ✓ {notif.replyText}
                           </div>
+                          {notif.sentAtLabel && (
+                            <div className="text-[10px] font-medium text-slate-400">
+                              🕒 ส่งเมื่อ: {notif.sentAtLabel}
+                            </div>
+                          )}
                         </button>
                       ))
                     )}
@@ -1278,36 +1305,37 @@ export default function QueuePage() {
               )}
             </div>
 
-            <Link
-              href="/queue/summary"
-              className="px-4 py-2.5 rounded-xl bg-[#E89D25] hover:bg-[#d88e19] text-[#0B2545] text-xs sm:text-sm font-extrabold transition"
-            >
-              📊 สรุปยอด &amp; ค่าตอบแทน ↗
-            </Link>
-
             <button
               type="button"
               onClick={() => setShowCreateForm((prev) => !prev)}
-              className="px-4 py-2.5 rounded-xl bg-[#2596BE] hover:bg-[#1E7FA2] text-white text-xs sm:text-sm font-bold transition cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-[#2596BE] hover:bg-[#1E7FA2] text-white text-xs font-bold transition cursor-pointer whitespace-nowrap"
             >
-              {showCreateForm ? 'ปิดฟอร์มเพิ่มคิว' : '+ เพิ่มคิวออกสัญญา'}
+              {showCreateForm ? 'ปิดฟอร์ม' : '+ เพิ่มคิวออกสัญญา'}
             </button>
+
+            <Link
+              href="/queue/summary"
+              className="px-3.5 py-2 rounded-xl bg-[#E89D25] hover:bg-[#d88e19] text-[#0B2545] text-xs font-extrabold transition whitespace-nowrap"
+            >
+              📊 สรุปยอด &amp; ค่าตอบแทน
+            </Link>
+
+            <span className="hidden sm:inline-block h-5 w-px bg-white/20 mx-0.5" />
 
             {canBackToMainDashboard && (
               <button
                 type="button"
                 onClick={() => router.push('/')}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#2596BE]/25 hover:bg-[#2596BE]/40 text-white border border-[#2596BE]/50 text-xs sm:text-sm font-bold transition cursor-pointer"
+                className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
               >
-                <span>←</span>
-                <span>กลับหน้า Dashboard</span>
+                ← Dashboard
               </button>
             )}
 
             <button
               type="button"
               onClick={fetchAllTasks}
-              className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs sm:text-sm font-semibold transition cursor-pointer"
+              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-100 border border-white/15 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
             >
               รีเฟรช
             </button>
@@ -1315,7 +1343,7 @@ export default function QueuePage() {
             <button
               type="button"
               onClick={handleLogout}
-              className="px-3.5 py-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/25 text-xs sm:text-sm font-semibold transition cursor-pointer"
+              className="px-3 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/25 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
             >
               ออกจากระบบ
             </button>
@@ -1536,14 +1564,14 @@ export default function QueuePage() {
                     </div>
                   )}
 
-                  <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-4 border-b border-slate-100 pb-4">
-                    <div className="space-y-2.5 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 border-b border-slate-100 pb-4">
+                    <div className="space-y-2 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
                         <select
                           value={task.priority}
                           disabled={isBusy}
                           onChange={(e) => handlePriorityChange(task, e.target.value)}
-                          className={`px-3 py-1 rounded-lg text-xs font-extrabold cursor-pointer ${
+                          className={`px-2.5 py-1 rounded-lg text-xs font-extrabold cursor-pointer ${
                             PRIORITY_BADGE[task.priority] || PRIORITY_BADGE.normal
                           }`}
                         >
@@ -1566,113 +1594,96 @@ export default function QueuePage() {
                               : TASK_LABEL[task.task_type] || task.task_type)}
                         </button>
 
-                        <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-[#0B2545] border border-slate-200">
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
                           {info.contractKindLabel}
                         </span>
 
                         {info.docIssuer && (
-                          <span className="px-3 py-1 rounded-full text-xs font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/40">
-                            📄 {info.docIssuer}
+                          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-50 text-[#0B2545] border border-sky-200">
+                            {info.docIssuer}
                           </span>
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        {info.pc ? (
-                          <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs sm:text-sm font-extrabold bg-[#E89D25] text-[#0B2545] border border-[#C88212]">
-                            👑 AG (PC): {info.pc}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-500">
-                            PC: ไม่ระบุ
-                          </span>
-                        )}
-
-                        {info.fo && (
-                          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs sm:text-sm font-bold bg-sky-50 text-[#0B2545] border border-[#2596BE]/40">
-                            🚶 AG (FO): {info.fo}
-                          </span>
-                        )}
-
-                        {info.isNoFieldNeeded ? (
-                          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs sm:text-sm font-semibold bg-slate-100 text-slate-600">
-                            🛠️ ภาคสนาม: ไม่ลงภาคสนาม
-                          </span>
-                        ) : info.fieldOfficer ? (
-                          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs sm:text-sm font-bold bg-sky-100 text-[#0B2545] border border-[#2596BE]/50">
-                            🛠️ ภาคสนาม: {info.fieldOfficer}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs sm:text-sm font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                            ⏳ ภาคสนาม: รอรับงาน
-                          </span>
-                        )}
-
-                        {info.contractLocation && (
-                          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs sm:text-sm font-bold bg-emerald-50 text-emerald-900 border border-emerald-300">
-                            📍 สัญญาฉบับจริง: {info.contractLocation}
-                          </span>
-                        )}
-
-                        {info.needPostalDelivery && (
-                          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs sm:text-sm font-bold bg-orange-50 text-orange-900 border border-orange-300">
-                            📮 ต้องส่งไปรษณีย์ให้เจ้าของ
-                          </span>
-                        )}
-
-                        {info.tracking && (
-                          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs sm:text-sm font-bold bg-emerald-600 text-white">
-                            🚚 พัสดุ: {info.tracking}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
-                        <span className="px-3 py-1 rounded-lg bg-indigo-50 text-indigo-950 border border-indigo-200 font-bold">
-                          📦 สถานะเอกสาร: {info.docHolder || 'อยู่กับธุรการ (รอจัดทำ)'}
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-slate-700">
+                        <span>
+                          👑 PC: <strong className="text-[#0B2545]">{info.pc || '-'}</strong>
                         </span>
-                        <span className="px-3 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold">
-                          📅 วันนัดทำสัญญา: {formatDisplayDate(info.signingDateIso)}
+                        <span>
+                          🚶 FO: <strong className="text-slate-900">{info.fo || '-'}</strong>
+                        </span>
+                        <span>
+                          🛠️ ภาคสนาม:{' '}
+                          <strong className="text-[#0B2545]">
+                            {info.isNoFieldNeeded
+                              ? 'ไม่ลงภาคสนาม'
+                              : info.fieldOfficer || 'รอรับงาน'}
+                          </strong>
+                        </span>
+                        <span>
+                          📅 นัด: <strong>{formatDisplayDate(info.signingDateIso)}</strong>
                         </span>
                         {info.exactTimeFromTag && (
                           <span
-                            className={`px-3 py-1 rounded-lg font-bold border ${
+                            className={`px-2 py-0.5 rounded-md text-xs font-bold border ${
                               info.isTimeConfirmed
-                                ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
-                                : 'bg-amber-50 text-amber-900 border-amber-300'
+                                ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                : 'bg-amber-50 text-amber-900 border-amber-200'
                             }`}
                           >
-                            🕒 นัดจริง {info.exactTimeFromTag} น. (
-                            {info.isTimeConfirmed ? '✓ ยืนยันเวลาแล้ว' : '⏳ รอยืนยันเวลา'})
+                            🕒 {info.exactTimeFromTag} น. ({info.isTimeConfirmed ? 'ยืนยันแล้ว' : 'รอยืนยัน'})
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 bg-[#F8FAFC] border border-slate-200/80 rounded-xl px-3 py-2">
+                        <span>
+                          📦 เอกสาร:{' '}
+                          <strong className="text-slate-900">
+                            {info.docHolder || 'อยู่กับธุรการ'}
+                          </strong>
+                        </span>
+                        {info.contractLocation && (
+                          <span>
+                            • 📍 ฉบับจริง: <strong>{info.contractLocation}</strong>
+                          </span>
+                        )}
+                        {info.needPostalDelivery && (
+                          <span className="text-orange-800 font-bold">
+                            • 📮 ส่งไปรษณีย์ให้เจ้าของ
+                          </span>
+                        )}
+                        {info.tracking && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-600 text-white font-bold">
+                            🚚 {info.tracking}
                           </span>
                         )}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap lg:grid-cols-2 gap-2 shrink-0 lg:w-64">
                       <button
                         type="button"
                         onClick={() => setInspectTask(task)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-amber-100 hover:bg-amber-200 text-[#0B2545] border border-[#E89D25] rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer shadow-2xs"
+                        className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-[#0B2545] border border-amber-300 rounded-xl text-xs font-bold transition cursor-pointer"
                       >
-                        <span>🔍</span>
-                        <span>ขยายดูเต็มจอ</span>
+                        🔍 ขยายดูเต็มจอ
                       </button>
 
                       <button
                         type="button"
                         disabled={isBusy}
                         onClick={() => openRescheduleModal(task)}
-                        className="px-3.5 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer"
+                        className="px-3 py-2 bg-white hover:bg-amber-50 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition cursor-pointer"
                       >
-                        🕒 เลื่อนนัด / ยืนยันเวลาจริง
+                        🕒 เลื่อนนัด/เวลา
                       </button>
 
                       <button
                         type="button"
                         disabled={isBusy}
                         onClick={() => openIssueModal(task)}
-                        className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer"
+                        className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-xl text-xs font-bold transition cursor-pointer"
                       >
                         ⚠️ แจ้งปัญหา AG
                       </button>
@@ -1681,9 +1692,9 @@ export default function QueuePage() {
                         type="button"
                         disabled={isBusy}
                         onClick={() => openDocModal(task)}
-                        className="px-3.5 py-2.5 bg-white hover:bg-sky-50 text-[#0B2545] border border-[#2596BE] rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer"
+                        className="px-3 py-2 bg-white hover:bg-sky-50 text-[#0B2545] border border-[#2596BE] rounded-xl text-xs font-bold transition cursor-pointer"
                       >
-                        📎 แนบ PDF สัญญา / พัสดุ
+                        📎 ไฟล์/พัสดุ
                       </button>
 
                       {(task.status === 'queued' || task.status === 'assigned') && (
@@ -1691,9 +1702,9 @@ export default function QueuePage() {
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleUpdateStatus(task, 'in_progress')}
-                          className="px-4 py-2.5 bg-[#2596BE] hover:bg-[#1E7FA2] text-white rounded-xl text-xs sm:text-sm font-bold transition disabled:opacity-50 cursor-pointer"
+                          className="col-span-2 px-4 py-2 bg-[#2596BE] hover:bg-[#1E7FA2] text-white rounded-xl text-xs font-bold transition disabled:opacity-50 cursor-pointer"
                         >
-                          {isBusy ? 'กำลังบันทึก...' : 'รับงาน'}
+                          {isBusy ? 'กำลังบันทึก...' : '✓ รับงาน'}
                         </button>
                       )}
 
@@ -1703,7 +1714,7 @@ export default function QueuePage() {
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleUpdateStatus(task, 'completed')}
-                            className="px-4 py-2.5 bg-[#0B2545] hover:bg-[#143968] text-white border-b-2 border-[#E89D25] rounded-xl text-xs sm:text-sm font-bold transition disabled:opacity-50 cursor-pointer"
+                            className="px-3 py-2 bg-[#0B2545] hover:bg-[#143968] text-white border-b-2 border-[#E89D25] rounded-xl text-xs font-bold transition disabled:opacity-50 cursor-pointer"
                           >
                             {isBusy ? 'กำลังบันทึก...' : 'เสร็จสิ้น'}
                           </button>
@@ -1711,7 +1722,7 @@ export default function QueuePage() {
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleUpdateStatus(task, 'cancelled')}
-                            className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer"
+                            className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition cursor-pointer"
                           >
                             ยกเลิก
                           </button>
