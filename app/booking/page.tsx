@@ -211,7 +211,7 @@ function extractStartTimeForDb(
   slotText: string,
   hasFieldSlot: boolean,
   exactTime?: string
-): string | null {
+): string {
   const cleanExact = String(exactTime || '').trim();
   if (cleanExact) {
     const exactMatch = cleanExact.match(/(\d{1,2}):(\d{2})/);
@@ -219,11 +219,14 @@ function extractStartTimeForDb(
       return `${exactMatch[1].padStart(2, '0')}:${exactMatch[2].padStart(2, '0')}:00`;
     }
   }
-  if (!hasFieldSlot || !slotText) return null;
-  const match = slotText.match(/(\d{1,2}:\d{2})/);
-  if (!match) return null;
-  const [hh, mm] = match[1].split(':');
-  return `${hh.padStart(2, '0')}:${mm.padStart(2, '0')}:00`;
+  if (hasFieldSlot && slotText) {
+    const match = slotText.match(/(\d{1,2}:\d{2})/);
+    if (match) {
+      const [hh, mm] = match[1].split(':');
+      return `${hh.padStart(2, '0')}:${mm.padStart(2, '0')}:00`;
+    }
+  }
+  return '00:00:00';
 }
 
 function formatThaiDateFromIso(isoStr?: string): string {
@@ -376,7 +379,6 @@ export default function BookingPage() {
   const [agFoMode, setAgFoMode] = useState<CoAgentMode>('none');
   const [agFoCustom, setAgFoCustom] = useState<string>('');
 
-  // วันนัดทำสัญญา
   const [date, setDate] = useState<string>('');
   const [selectedSlot, setSelectedSlot] = useState<string>('09:00 - 10:30');
   const [actualClientTime, setActualClientTime] = useState<string>('');
@@ -1094,8 +1096,8 @@ export default function BookingPage() {
         tenant_nationality: isForeignTenant ? 'ชาวต่างชาติ' : 'คนไทย',
         requires_tm30: hasContractAdminStep ? isForeignTenant : false,
         termination_reason: isMoveOutCase ? terminationReason : null,
-        date: effectiveFieldDate,
-        time: dbStartTime,
+        date: effectiveFieldDate || date,
+        time: dbStartTime || '00:00:00',
         time_slot: resolvedSlotText,
         agent_name: agentName.trim() || 'Agent',
         ag_pc: resolvedAgPc,
@@ -1275,7 +1277,6 @@ export default function BookingPage() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-6">
-            {/* หมวด 1: ข้อมูลห้อง & ประเภทเคส */}
             <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h2 className="text-lg font-extrabold text-[#0B2545]">
@@ -1697,7 +1698,6 @@ export default function BookingPage() {
               </div>
             </div>
 
-            {/* หมวด 2: ข้อมูลสำหรับ Admin ฝ่ายออกสัญญา */}
             {hasContractAdminStep && (
               <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
@@ -1714,7 +1714,6 @@ export default function BookingPage() {
                   </span>
                 </div>
 
-                {/* วันนัดทำสัญญา */}
                 <div className="p-4 rounded-xl bg-amber-50/60 border border-[#E89D25] space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-sm font-bold text-[#0B2545]">
@@ -2509,7 +2508,6 @@ export default function BookingPage() {
               </div>
             )}
 
-            {/* หมวด 3: นัดวันและลงคิวเวลา (B-HUB Slot) */}
             <div className="bg-white rounded-2xl border border-[#0B2545]/15 p-6 shadow-xs space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
                 <div>
@@ -2648,7 +2646,6 @@ export default function BookingPage() {
                     </div>
                   </div>
 
-                  {/* ส่วนระบุเวลานัดจริงกับลูกค้า & สถานะการยืนยันเวลา */}
                   <div className="p-4 rounded-xl bg-amber-50/50 border border-[#E89D25] space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="text-sm font-extrabold text-[#0B2545]">
