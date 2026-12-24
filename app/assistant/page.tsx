@@ -191,6 +191,38 @@ const CARE_CATEGORY_OPTIONS = [
   'ออก TM30',
 ] as const;
 
+function escapeCsvCell(val: unknown): string {
+  const s = String(val ?? '');
+  if (/[",\n\r]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+function parseCsvLine(line: string): string[] {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      result.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current);
+  return result.map((c) => c.trim());
+}
+
 function getTodayIso(referenceDate?: Date): string {
   const now = referenceDate ?? new Date();
   const yyyy = now.getFullYear();
@@ -344,6 +376,7 @@ function isInvoiceForUnit(inv: SalesInvoiceRow, unit: BHubUnit): boolean {
 
 export default function BHubAssistantPage() {
   const projectDropdownRef = useRef<HTMLDivElement | null>(null);
+  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [units, setUnits] = useState<BHubUnit[]>([]);
   const [masterProjects, setMasterProjects] = useState<ProjectOption[]>([]);
@@ -355,6 +388,7 @@ export default function BHubAssistantPage() {
   const [editLogs, setEditLogs] = useState<UnitEditLogRow[]>([]);
   const [salesInvoices, setSalesInvoices] = useState<SalesInvoiceRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [importingCsv, setImportingCsv] = useState(false);
 
   const [currentAccountLabel, setCurrentAccountLabel] = useState<string>('ผู้ใช้งานในระบบ');
 
@@ -591,6 +625,147 @@ export default function BHubAssistantPage() {
       setErrorMessage(err?.message || 'เกิดข้อผิดพลาดในการโหลดข้อมูล');
     } finally {
       setLoading(false);
+    }
+  }
+
+  function handleExportUnitsCsv(rows: BHubUnit[]) {
+    setStatusMessage(null);
+    setErrorMessage(null);
+    if (!rows || rows.length === 0) {
+      setErrorMessage('ไม่มีรายการห้องให้ Export ค่ะ');
+      return;
+    }
+
+    const headers = [
+      'id',
+      'bhub_code',
+      'room_no',
+      'floor_no',
+      'project_name',
+      'project_name_raw',
+      'ag_pc',
+      'portfolio_status',
+      'current_rent',
+    ];
+
+    const csvLines = [
+      headers.join(','),
+      ...rows.map((u) =>
+        [
+          escapeCsvCell(u.id),
+          escapeCsvCell(u.bhub_code),
+          escapeCsvCell(u.room_no),
+          escapeCsvCell(u.floor_no || ''),
+          escapeCsvCell(u.project_name),
+          escapeCsvCell(u.project_name_raw || ''),
+          escapeCsvCell(u.ag_pc || ''),
+          escapeCsvCell(u.portfolio_status),
+          escapeCsvCell(u.current_rent ?? ''),
+        ].join(',')
+      ),
+    ];
+
+    const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bhub-units-${getTodayIso(new Date())}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setStatusMessage(`Export CSV สำเร็จ ${rows.length} ห้อง`);
+  }
+
+  async function handleImportUnitsCsv(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setImportingCsv(true);
+    setStatusMessage(null);
+    setErrorMessage(null);
+
+    try {
+      const text = (await file.text()).replace(/^\uFEFF/, '');
+      const lines = text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+
+      if (lines.length < 2) {
+        setErrorMessage('ไฟล์ CSV ไม่มีข้อมูลแถวสำหรับอัปเดต');
+        return;
+      }
+
+      const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+      const idIdx = headers.indexOf('id');
+      const codeIdx = headers.indexOf('bhub_code');
+      const roomIdx = headers.indexOf('room_no');
+      const projIdx = headers.indexOf('project_name');
+
+      if (projIdx === -1 || (idIdx === -1 && codeIdx === -1 && roomIdx === -1)) {
+        setErrorMessage('ไฟล์ CSV ต้องมีคอลัมน์ project_name และ id (หรือ bhub_code / room_no)');
+        return;
+      }
+
+      const unitById = new Map(units.map((u) => [u.id, u]));
+      const nowIso = new Date().toISOString();
+
+      let updated = 0;
+      let skipped = 0;
+      let failed = 0;
+
+      for (let i = 1; i < lines.length; i++) {
+        const cols = parseCsvLine(lines[i]);
+        const id = idIdx >= 0 ? cols[idIdx] : '';
+        const code = codeIdx >= 0 ? cols[codeIdx] : '';
+        const roomNo = roomIdx >= 0 ? cols[roomIdx] : '';
+        const newProj = cols[projIdx] || '';
+
+        if (!newProj || newProj === 'คอนโดอื่นๆ') {
+          skipped++;
+          continue;
+        }
+
+        const existingUnit = id ? unitById.get(id) : undefined;
+        const patch: Record<string, any> = {
+          project_name: newProj,
+          updated_at: nowIso,
+        };
+        if (existingUnit && !existingUnit.project_name_raw) {
+          patch.project_name_raw = existingUnit.project_name;
+        }
+
+        let query = supabase.from('bhub_units').update(patch);
+        if (id) {
+          query = query.eq('id', id);
+        } else if (code) {
+          query = query.eq('bhub_code', code);
+        } else {
+          query = query.eq('room_no', roomNo).eq('project_name', 'คอนโดอื่นๆ');
+        }
+
+        const { error } = await query;
+        if (error) {
+          failed++;
+        } else {
+          updated++;
+        }
+      }
+
+      setStatusMessage(
+        `Import CSV เสร็จสิ้น • อัปเดต ${updated} ห้อง • ข้าม ${skipped} แถว${
+          failed > 0 ? ` • ไม่สำเร็จ ${failed} แถว` : ''
+        }`
+      );
+      await loadAllTables();
+    } catch (err: any) {
+      setErrorMessage(`อ่านไฟล์ CSV ไม่สำเร็จ: ${err?.message || 'ไม่ทราบสาเหตุ'}`);
+    } finally {
+      setImportingCsv(false);
+      if (csvFileInputRef.current) csvFileInputRef.current.value = '';
     }
   }
 
@@ -2276,7 +2451,34 @@ export default function BHubAssistantPage() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={csvFileInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                onChange={handleImportUnitsCsv}
+                className="hidden"
+              />
+
+              <button
+                type="button"
+                onClick={() => handleExportUnitsCsv(filteredUnits)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-bold transition cursor-pointer"
+              >
+                <span>⬇️</span>
+                <span>Export CSV</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={importingCsv}
+                onClick={() => csvFileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 text-[#0B2545] border border-[#2596BE] text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+              >
+                <span>⬆️</span>
+                <span>{importingCsv ? 'กำลังนำเข้า...' : 'Import CSV'}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={loadAllTables}
